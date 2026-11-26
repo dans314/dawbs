@@ -17,6 +17,7 @@
 #include "../PreviewProtocol.h"
 #include "../Caption.h"
 #include "../SessionName.h"
+#include "../QuickEdits.h"
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreMedia/CoreMedia.h>
@@ -250,9 +251,10 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   // Global shortcuts (work while the plug-in window is minimised): tell the
   // plug-in, which starts / stops / pauses with its current settings.
   HotKeys::setCallback([this](const juce::String &action) {
-    if (action == "record")
-      HotKeys::playSound(recordingActive.load() ? "Pop" : "Tink");
-    else if (recordingActive.load())
+    if (action == "record") {
+      if (recordingActive.load())
+        HotKeys::playSound("Pop"); // a start makes its own count-in ticks
+    } else if (recordingActive.load())
       HotKeys::playSound(paused ? "Tink" : "Morse");
     juce::Logger::writeToLog("DawBSRecorder: shortcut " + action);
     if (ipcServer)
@@ -515,6 +517,8 @@ void RecorderApp::handleCommand(const juce::String &jsonStr) {
     stopPreview();
   else if (cmd == "list_sources")
     listSources();
+  else if (cmd == "sound")
+    HotKeys::playSound(parsed["name"].toString().toRawUTF8());
   else if (cmd == "set_hotkeys")
     HotKeys::setPreset(static_cast<int>(parsed["preset"]));
   else if (cmd == "session_info") {
@@ -646,6 +650,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.crop.centreY =
         json.hasProperty("cropCentreY") ? (double)json["cropCentreY"] : 0.5;
     muxSettings.followMouse = static_cast<bool>(json["followMouse"]);
+    dawcast::followParams(json.hasProperty("followSpeed") ? static_cast<int>(json["followSpeed"]) : 1, muxSettings.followEase,
+                          muxSettings.followDeadZone);
     followMouse = muxSettings.followMouse && !fromCamera;
     muxSettings.crop.zoom =
         json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
@@ -686,6 +692,10 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
         json.hasProperty("pipSize") ? static_cast<double>(json["pipSize"]) : 0.3;
     muxSettings.pip.circle =
         json.hasProperty("pipCircle") ? static_cast<bool>(json["pipCircle"]) : true;
+    if (json.hasProperty("pipPosX")) { // dragged in the preview
+      muxSettings.pip.posX = static_cast<double>(json["pipPosX"]);
+      muxSettings.pip.posY = static_cast<double>(json["pipPosY"]);
+    }
     if (zone.active()) {
       muxSettings.pip.safeTop = zone.top;
       muxSettings.pip.safeBottom = zone.bottom;
@@ -763,6 +773,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       EffectsEngine::Config fx;
       fx.visualizer.style = static_cast<int>(json["visStyle"]);
       fx.visualizer.position = static_cast<int>(json["visPosition"]);
+      if (json.hasProperty("visY"))
+        fx.visualizer.customY = (float)static_cast<double>(json["visY"]);
       if (json.hasProperty("visColour"))
         fx.visualizer.colour = (uint32_t)json["visColour"].toString().getHexValue64();
       fx.sampleRate = muxSettings.sampleRate;

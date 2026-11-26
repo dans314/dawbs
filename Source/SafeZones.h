@@ -10,13 +10,32 @@
 //   Reels   14% top, 35% bottom, 6% each side      (Meta's Reels guide)
 //   Shorts  15% top, 35% bottom, 4% left, 18% right
 //   Universal = the strictest edge of all three, so one file works everywhere.
+//   Instagram post: the profile grid previews a centred 3:4 crop.
+//   Instagram Story: ~250 px top and bottom (profile / progress, reply bar).
 // Pure C++ (no JUCE) so the recorder, the previews and the tests share it.
 
+#include <algorithm>
 #include <string>
 
 namespace dawcast {
 
-enum Platform { kUniversal = 0, kTikTok = 1, kReels = 2, kShorts = 3, kAllApps = 4 };
+/** Where the clip is going (decides format + the areas the app covers). */
+enum Platform {
+  kUniversal = 0, ///< any vertical app: strictest of TikTok / Reels / Shorts
+  kTikTok = 1,
+  kReels = 2,
+  kShorts = 3,
+  kAllApps = 4,   ///< one file each for TikTok, Reels, Shorts
+  kIgPost = 5,    ///< Instagram feed post (4:5); profile grid shows a centred 3:4
+  kIgStory = 6,   ///< Instagram Story (9:16); top + bottom bars
+  kYouTube = 7,   ///< regular YouTube video (16:9); no overlay
+  kNumPlatforms = 8
+};
+
+/** Output shape each placement wants: 0 = 9:16, 1 = 4:5, 2 = 16:9. */
+inline int platformShape(int p) noexcept {
+  return p == kIgPost ? 1 : p == kYouTube ? 2 : 0;
+}
 
 struct SafeZone {
   double top = 0.0, bottom = 0.0, left = 0.0, right = 0.0; ///< fractions of H / W
@@ -27,8 +46,20 @@ struct SafeZone {
 inline bool isTallFormat(int w, int h) noexcept { return h > w * 3 / 2; }
 
 inline SafeZone safeZoneFor(int platform, int w, int h) noexcept {
+  if (w <= 0 || h <= 0)
+    return {};
+  if (platform == kYouTube)
+    return {};
+  if (platform == kIgPost) {
+    // The profile grid shows a centred 3:4 crop of the post: keep text and
+    // the bubble inside it (4:5 loses ~34 px a side, 1:1 ~135 px).
+    const double side = std::max(0.0, (w - h * 0.75) * 0.5) / w;
+    return {0.0, 0.0, side, side};
+  }
   if (!isTallFormat(w, h))
     return {};
+  if (platform == kIgStory) // ~250 px top (profile, progress bar) and bottom (reply bar)
+    return {250.0 / 1920.0, 250.0 / 1920.0, 0.06, 0.06};
   switch (platform) {
   case kTikTok:
     return {108.0 / 1920.0, 320.0 / 1920.0, 60.0 / 1080.0, 120.0 / 1080.0};
@@ -42,6 +73,9 @@ inline SafeZone safeZoneFor(int platform, int w, int h) noexcept {
 }
 
 inline int platformFromString(const std::string &s) noexcept {
+  if (s == "igpost") return kIgPost;
+  if (s == "igstory") return kIgStory;
+  if (s == "youtube") return kYouTube;
   if (s == "tiktok") return kTikTok;
   if (s == "reels") return kReels;
   if (s == "shorts") return kShorts;
@@ -55,6 +89,9 @@ inline const char *platformKey(int p) noexcept {
   case kReels: return "reels";
   case kShorts: return "shorts";
   case kAllApps: return "all";
+  case kIgPost: return "igpost";
+  case kIgStory: return "igstory";
+  case kYouTube: return "youtube";
   default: return "universal";
   }
 }
@@ -65,6 +102,9 @@ inline const char *platformLabel(int p) noexcept {
   case kTikTok: return "TIKTOK";
   case kReels: return "REELS";
   case kShorts: return "SHORTS";
+  case kIgPost: return "IG POST";
+  case kIgStory: return "IG STORY";
+  case kYouTube: return "YOUTUBE";
   default: return "UNIVERSAL";
   }
 }

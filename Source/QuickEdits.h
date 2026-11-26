@@ -6,11 +6,18 @@
 
 namespace dawcast {
 
+/** Follow-mouse easing per 60 fps frame + dead zone, for slow / medium / fast. */
+inline void followParams(int speed, double &ease, double &deadZone) {
+  ease = speed == 0 ? 0.035 : speed == 2 ? 0.2 : 0.09;
+  deadZone = speed == 0 ? 0.3 : speed == 2 ? 0.12 : 0.2;
+}
+
 struct QuickEdits {
   // Visualizer
   int visStyle = 0;             ///< 0 off, 1 bars, 2 wave, 3 pulse
   int visPosition = 0;          ///< 0 bottom, 1 middle, 2 top
   juce::uint32 visColour = 0xffa7d8d4;
+  float visY = -1.0f;           ///< dragged vertical centre (fraction); < 0 = visPosition preset
   // Watermark
   juce::String watermarkText;   ///< e.g. "@yourname"
   juce::String watermarkLogo;   ///< path to a PNG/JPG
@@ -25,6 +32,7 @@ struct QuickEdits {
   double replaySeconds = 0.0;   ///< 0 off, 30 / 60 (instant replay buffer)
   bool followDaw = false;       ///< start / stop with the DAW transport
   int countdown = 0;            ///< seconds before recording starts (0 = instant)
+  int followSpeed = 1;          ///< follow-mouse speed: 0 slow, 1 medium, 2 fast
   int hotkeys = 1;              ///< global shortcuts: 0 off, 1 ⌃⌥R/P, 2 ⌘⌥R/P, 3 F13/F14
   // Export
   int platform = kUniversal;    ///< safe-area template, or kAllApps = one file per app
@@ -37,6 +45,7 @@ struct QuickEdits {
     o->setProperty("visStyle", visStyle);
     o->setProperty("visPosition", visPosition);
     o->setProperty("visColour", juce::String::toHexString((juce::int64)visColour));
+    o->setProperty("visY", visY);
     o->setProperty("watermarkText", watermarkText);
     o->setProperty("watermarkLogo", watermarkLogo);
     o->setProperty("watermarkCorner", watermarkCorner);
@@ -49,6 +58,7 @@ struct QuickEdits {
     o->setProperty("followDaw", followDaw);
     o->setProperty("countdown", countdown);
     o->setProperty("hotkeys", hotkeys);
+    o->setProperty("followSpeed", followSpeed);
     o->setProperty("platform", juce::String(platformKey(platform)));
     o->setProperty("fileName", fileName);
     o->setProperty("exportWav", exportWav);
@@ -66,6 +76,7 @@ struct QuickEdits {
     auto s = [&](const char *k) { return v[k].toString(); };
     q.visStyle = juce::jlimit(0, 3, i("visStyle", 0));
     q.visPosition = juce::jlimit(0, 2, i("visPosition", 0));
+    q.visY = (float)juce::jlimit(-1.0, 1.0, d("visY", -1.0));
     if (v.hasProperty("visColour"))
       q.visColour = (juce::uint32)s("visColour").getHexValue64();
     q.watermarkText = s("watermarkText");
@@ -80,6 +91,7 @@ struct QuickEdits {
     q.followDaw = b("followDaw", false);
     q.countdown = juce::jlimit(0, 10, i("countdown", 0));
     q.hotkeys = juce::jlimit(0, 3, i("hotkeys", 1));
+    q.followSpeed = juce::jlimit(0, 2, i("followSpeed", 1));
     q.platform = platformFromString(s("platform").toStdString());
     q.fileName = s("fileName");
     q.exportWav = b("exportWav", false);

@@ -141,7 +141,7 @@ inline CropBox followStep(CropBox box, double cursorX, double cursorY, int srcW,
   // Cursor outside the frame altogether: catch up fast so it's never lost.
   const bool outside = std::abs(cursorX - cx) > r.w * 0.5 / srcW || std::abs(cursorY - cy) > r.h * 0.5 / srcH;
   if (outside)
-    ease = std::max(ease, 0.45);
+    ease = std::max(ease, std::min(0.45, ease * 2.5));
   box.centreX = cx + (tx - cx) * ease;
   box.centreY = cy + (ty - cy) * ease;
   // Normalise so the stored centre matches the clamped box.
@@ -243,6 +243,8 @@ struct PipSettings {
   /** App safe area (fractions; < 0 = built-in margins). The bubble stays
    *  inside it so the app's buttons and captions don't cover it. */
   double safeTop = -1.0, safeBottom = -1.0, safeLeft = -1.0, safeRight = -1.0;
+  /** Dragged position: bubble centre as fractions of the canvas (< 0 = corner). */
+  double posX = -1.0, posY = -1.0;
 };
 
 /** Split layout: main source in one part, overlay in the other.
@@ -279,6 +281,11 @@ inline Rect pipRect(int outW, int outH, const PipSettings &s) {
   const bool low = (s.corner == 2 || s.corner == 3);
   int x = right ? outW - side - w : side;
   int y = low ? outH - bottom - h : top;
+  if (s.posX >= 0.0 && s.posY >= 0.0) { // dragged by the user: centre there, kept on canvas
+    x = std::clamp(static_cast<int>(std::lround(s.posX * outW)) - w / 2, 0, std::max(0, outW - w));
+    y = std::clamp(static_cast<int>(std::lround(s.posY * outH)) - h / 2, 0, std::max(0, outH - h));
+    return {x, y, std::min(w, outW), std::min(h, outH)};
+  }
   if (s.safeTop >= 0.0) { // inside the app's safe area
     x = right ? outW - static_cast<int>(std::lround(outW * s.safeRight)) - w
               : static_cast<int>(std::lround(outW * s.safeLeft));

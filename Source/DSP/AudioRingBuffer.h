@@ -32,7 +32,10 @@ public:
   bool initSharedMemory();
 
   /** processBlock() から呼び出す（リアルタイムスレッド）。 */
-  void write(const juce::AudioBuffer<float> &source, int numSamples);
+  /** Writes `numSamples` (times `gain`; with `limit`, a soft limiter keeps
+   *  peaks under -0.5 dBFS so a hot master can't clip the recording). */
+  void write(const juce::AudioBuffer<float> &source, int numSamples, float gain = 1.0f,
+             bool limit = false);
 
   /**
    * 録画開始時に呼ぶ。共有メモリに mach_absolute_time() を書き込み、

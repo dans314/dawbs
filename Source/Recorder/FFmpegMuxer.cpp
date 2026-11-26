@@ -597,7 +597,8 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   if (fill && st.followMouse && impl->followTargetX >= 0.0)
     impl->settings.crop = dawcast::followStep(impl->settings.crop, impl->followTargetX,
                                               impl->followTargetY, srcWidth, srcHeight,
-                                              mainArea.w, mainArea.h);
+                                              mainArea.w, mainArea.h, st.followEase,
+                                              st.followDeadZone);
 
   auto plan = fill ? dawcast::planCrop(srcWidth, srcHeight, mainArea.w, mainArea.h,
                                        impl->settings.crop)

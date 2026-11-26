@@ -121,6 +121,14 @@ public:
   /** App template: safe area for text / bubble + the app's UI drawn as guides. */
   void setPlatform(int p) { if (p != platform) { platform = p; repaint(); } }
   void setShowGuides(bool g) { if (g != guides) { guides = g; repaint(); } }
+  /** Free drag: the camera bubble (centre x, y as fractions), the
+   *  visualizer and the caption (vertical centre as a fraction). */
+  std::function<void(double, double)> onPipMoved;
+  std::function<void(float)> onVisMoved, onCaptionMoved;
+  void mouseDown(const juce::MouseEvent &) override;
+  void mouseDrag(const juce::MouseEvent &) override;
+  void mouseUp(const juce::MouseEvent &) override;
+  void mouseMove(const juce::MouseEvent &) override;
   void setWatermark(const juce::String &text, const juce::Image &logo, int corner, float opacity) {
     wmText = text; wmLogo = logo; wmCorner = corner; wmOpacity = opacity; repaint();
   }
@@ -139,6 +147,12 @@ private:
   dawcast::PipSettings pip;
   const dawcast::AudioVisualizer *visualizer = nullptr;
   int platform = dawcast::kUniversal;
+  // Hit areas from the last paint (canvas pixels) + the frame on screen.
+  juce::Rectangle<float> lastFrame, captionBox, pipBox, visBox;
+  enum class DragWhat { None, Pip, Caption, Vis } dragWhat = DragWhat::None;
+  juce::Point<float> dragOffset; // pointer to element centre, canvas pixels
+  juce::Point<float> toCanvas(juce::Point<float> p) const;
+  DragWhat hitTest(juce::Point<float> canvasPos) const;
   bool guides = true;
   void drawAppGuides(juce::Graphics &, juce::Rectangle<float> frame) const;
   juce::String wmText, titleText;

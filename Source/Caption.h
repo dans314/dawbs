@@ -103,7 +103,8 @@ struct TextStyle {
  */
 inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
                         int outW, int outH, const juce::String &rawText,
-                        const TextStyle &st, const SafeZone &zone = {}) {
+                        const TextStyle &st, const SafeZone &zone = {},
+                        juce::Rectangle<float> *outBox = nullptr) {
   const juce::String text = st.caps ? rawText.trim().toUpperCase() : rawText.trim();
   if (text.isEmpty() || outW <= 0 || outH <= 0 || area.isEmpty())
     return;
@@ -169,6 +170,8 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
                      .translated(area.getX(), area.getY()));
 
   const juce::Rectangle<float> boxRect(boxX, boxY, boxW, boxH);
+  if (outBox != nullptr) // canvas pixels (for dragging in the preview)
+    *outBox = boxRect;
   if (st.box && st.boxOpacity > 0.0f) {
     g.setColour(juce::Colour(st.boxColour).withAlpha(st.boxOpacity));
     g.fillRoundedRectangle(boxRect, fontPx * st.boxRound);

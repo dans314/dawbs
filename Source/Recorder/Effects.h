@@ -81,7 +81,23 @@ struct VisualizerSettings {
   int position = 0;        ///< 0 bottom, 1 middle, 2 top
   uint32_t colour = 0xffa7d8d4; ///< ARGB
   float size = 1.0f;       ///< height multiplier
+  float customY = -1.0f;   ///< dragged position: centre as a fraction of height (< 0 = preset)
 };
+
+/** Where the visualizer band sits (top + height in pixels) on a w x h canvas. */
+inline void visualizerArea(const VisualizerSettings &s, int w, int h, int &top, int &areaH) {
+  const bool tall = h > w * 3 / 2;
+  const float size = std::clamp(s.size, 0.4f, 2.0f);
+  areaH = static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size));
+  if (s.customY >= 0.0f)
+    top = std::clamp(static_cast<int>(std::lround(s.customY * h)) - areaH / 2, 0, std::max(0, h - areaH));
+  else if (s.position == 2)
+    top = static_cast<int>(std::lround(h * (tall ? 0.24 : 0.06)));
+  else if (s.position == 1)
+    top = (h - areaH) / 2;
+  else // bottom, above TikTok / Reels caption area on tall formats
+    top = static_cast<int>(std::lround(h * (tall ? 0.74 : 0.94))) - areaH;
+}
 
 class AudioVisualizer {
 public:
@@ -161,17 +177,10 @@ public:
     const uint8_t col[3] = {static_cast<uint8_t>(settings.colour & 0xff),
                             static_cast<uint8_t>((settings.colour >> 8) & 0xff),
                             static_cast<uint8_t>((settings.colour >> 16) & 0xff)};
-    const bool tall = h > w * 3 / 2;
     const float size = std::clamp(settings.size, 0.4f, 2.0f);
-    const int areaH = static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size));
     const int margin = static_cast<int>(std::lround(w * 0.06));
-    int top;
-    if (settings.position == 2)
-      top = static_cast<int>(std::lround(h * (tall ? 0.24 : 0.06)));
-    else if (settings.position == 1)
-      top = (h - areaH) / 2;
-    else // bottom, above TikTok / Reels caption area on tall formats
-      top = static_cast<int>(std::lround(h * (tall ? 0.74 : 0.94))) - areaH;
+    int top = 0, areaH = 0;
+    visualizerArea(settings, w, h, top, areaH);
 
     if (settings.style == 1) { // bars
       const int n = kBands;

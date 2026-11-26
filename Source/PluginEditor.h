@@ -62,6 +62,7 @@ private:
   void setPage(int page);
   void editQuick(const std::function<void(dawcast::QuickEdits &)> &change);
   void setCropFromUi(const dawcast::CropBox &b);
+  void wireDrag(dawcast::ui::FramePreview &out);
   void togglePopout();
 
   enum class PendingMenu { None, Window, Camera, OverlayCamera, Display };
@@ -110,9 +111,11 @@ private:
   dawcast::ui::TextLink sourceDetail{""};
   dawcast::ui::SegmentedControl countdownControl{{"Instant", "3s", "5s", "10s"}};
   dawcast::ui::ToggleTag followDawTag{"START + STOP WITH THE DAW"};
-  dawcast::ui::SegmentedControl keysControl{
-      {"Off", juce::String::fromUTF8("\xe2\x8c\x83\xe2\x8c\xa5 R/P"),
-       juce::String::fromUTF8("\xe2\x8c\x98\xe2\x8c\xa5 R/P"), "F13/F14"}};
+  dawcast::ui::SegmentedControl keysControl{{"Off", "Ctrl+Opt", "Cmd+Opt", "F13/F14"}};
+  dawcast::ui::SegmentedControl followSpeedControl{{"Slow", "Medium", "Fast"}};
+  juce::Slider gainSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+  dawcast::ui::ToggleTag limitTag{"LIMIT"};
+  void updatePipThumbnail();
 
   // ── LAYERS page
   dawcast::ui::SegmentedControl overlaySourceControl{{"Off", "Camera", "Image", "Video"}};
@@ -137,7 +140,10 @@ private:
   dawcast::ui::SegmentedControl fadeControl{{"Off", "0.5s", "1s", "2s"}};
 
   // ── EXPORT page
-  dawcast::ui::SegmentedControl appsControl{{"Any app", "TikTok", "Reels", "Shorts", "All 3"}};
+  dawcast::ui::OutlineButton appsControl{"", true}; ///< POST TO: where the clip is going
+  void showPlatformMenu();
+  void choosePlatform(int platform);
+  static juce::String platformName(int platform);
   juce::TextEditor nameEditor;
   dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
   dawcast::ui::OutlineButton folderButton{"", true};
@@ -152,12 +158,11 @@ private:
   std::vector<float> previewSamples;
   juce::Image logoImage;
   juce::String logoPath, autoNameShown;
-  juce::int64 countdownEndMs = 0; ///< > 0 while counting down to a take
 
   // Layout / painted state (content coordinates)
   juce::Rectangle<int> leftPanel, bandArea, rightPanel, footerArea, tabsArea,
       previewHeaderArea, previewHintArea, outputHeaderArea, outputInfoArea,
-      statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea;
+      statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea, gainLabelArea;
   juce::Array<std::pair<juce::String, juce::Rectangle<int>>> rowLabels, rowHints, smallLabels;
   juce::Array<int> rowRules;
   juce::String timeText{"00:00:00"}, hintText, statusText;

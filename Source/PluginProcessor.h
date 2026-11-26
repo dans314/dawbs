@@ -63,6 +63,22 @@ public:
     if (keysChanged)
       sendHotkeys();
   }
+  // ── Input level for the recording (the DAW's own output is untouched) ──
+  float getInputGainDb() const noexcept { return inputGainDb.load(); }
+  void setInputGainDb(float db) noexcept { inputGainDb.store(juce::jlimit(-24.0f, 12.0f, db)); }
+  bool getLimiter() const noexcept { return limiterOn.load(); }
+  void setLimiter(bool on) noexcept { limiterOn.store(on); }
+  /** True for ~2 s after the (gained) input went over 0 dBFS. */
+  bool isClipping() const noexcept {
+    return juce::Time::getMillisecondCounter() - lastClipMs.load() < 2000;
+  }
+
+  // ── Record with count-in (button, shortcut): works without the window ──
+  /** Starts after the count-in (or now), or cancels a running count-in. */
+  void startWithCountdown();
+  void cancelCountdown() noexcept { countdownEndMs.store(0); }
+  juce::int64 getCountdownEndMs() const noexcept { return countdownEndMs.load(); }
+
   /** Tells the recorder which global shortcuts to register. */
   void sendHotkeys();
 
@@ -199,7 +215,17 @@ public:
     return false;
   }
   int getPipCorner() const noexcept { return pipCorner; }
-  void setPipCorner(int c) noexcept { pipCorner = juce::jlimit(0, 3, c); }
+  void setPipCorner(int c) noexcept {
+    pipCorner = juce::jlimit(0, 3, c);
+    pipPosX = pipPosY = -1.0; // a corner choice replaces a dragged position
+  }
+  /** Dragged bubble centre (fractions of the frame); < 0 = use the corner. */
+  double getPipPosX() const noexcept { return pipPosX; }
+  double getPipPosY() const noexcept { return pipPosY; }
+  void setPipPos(double x, double y) noexcept {
+    pipPosX = juce::jlimit(0.0, 1.0, x);
+    pipPosY = juce::jlimit(0.0, 1.0, y);
+  }
   int getPipSize() const noexcept { return pipSize; }   ///< 1 S, 2 M, 3 L
   void setPipSize(int s) noexcept { pipSize = juce::jlimit(1, 3, s); }
   bool getPipCircle() const noexcept { return pipCircle; }
@@ -288,6 +314,11 @@ private:
   juce::Image overlayImage;
   int editorWidth{0};
   std::atomic<bool> paused{false};
+  std::atomic<float> inputGainDb{0.0f};
+  std::atomic<bool> limiterOn{true};
+  std::atomic<juce::uint32> lastClipMs{0};
+  std::atomic<juce::int64> countdownEndMs{0};
+  void playSound(const char *name);
   std::atomic<juce::int64> pausedAtMs{0}, pausedTotalMs{0};
   dawcast::QuickEdits quickEdits;
   std::atomic<bool> stopping{false}, replayActive{false}, autoStarted{false};
@@ -298,6 +329,7 @@ private:
   std::atomic<int> previewWrite{0};
   void handleAsyncUpdate() override; // DAW play / stop → auto record
   int pipCorner{1};
+  double pipPosX{-1.0}, pipPosY{-1.0};
   int pipSize{2};
   bool pipCircle{true};
   dawcast::TextStyle textStyle;

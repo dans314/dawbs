@@ -141,10 +141,15 @@ void DawCastProcessor::releaseResources() {
 
 void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
                                     juce::MidiBuffer & /*midiMessages*/) {
-  // Peak meter for the UI (max since the editor last read it).
+  // Peak meter for the UI (max since the editor last read it), after the
+  // recording gain, before the limiter: shows when the input is too hot.
   const int n = buffer.getNumSamples();
+  const float gainDb = inputGainDb.load();
+  const float gain = gainDb == 0.0f ? 1.0f : std::pow(10.0f, gainDb / 20.0f);
   for (int ch = 0; ch < juce::jmin(2, buffer.getNumChannels()); ++ch) {
-    const float m = buffer.getMagnitude(ch, 0, n);
+    const float m = buffer.getMagnitude(ch, 0, n) * gain;
+    if (m >= 0.999f)
+      lastClipMs.store(juce::Time::getMillisecondCounter());
     auto &slot = peak[(size_t)ch];
     float prev = slot.load(std::memory_order_relaxed);
     while (m > prev && !slot.compare_exchange_weak(prev, m)) {
@@ -159,7 +164,7 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
       float v = 0.0f;
       for (int ch = 0; ch < chans; ++ch)
         v += buffer.getSample(ch, i);
-      previewAudio[(size_t)w] = chans > 0 ? v / (float)chans : 0.0f;
+      previewAudio[(size_t)w] = chans > 0 ? gain * v / (float)chans : 0.0f;
       w = (w + 1) % (int)previewAudio.size();
     }
     previewWrite.store(w, std::memory_order_release);
@@ -184,7 +189,7 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
 
   // 入力バッファをそのままスルーしつつ、録画中のみリングバッファに書き込む
   if (recordingActive.load())
-    ringBuffer.write(buffer, buffer.getNumSamples());
+    ringBuffer.write(buffer, buffer.getNumSamples(), gain, limiterOn.load());
 }
 
 juce::AudioProcessorEditor *DawCastProcessor::createEditor() {
@@ -208,11 +213,15 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("overlaySource", overlaySource);
   xml->setAttribute("overlayFile", overlayFile);
   xml->setAttribute("editorWidth", editorWidth);
+  xml->setAttribute("inputGainDb", (double)inputGainDb.load());
+  xml->setAttribute("limiter", limiterOn.load() ? 1 : 0);
   xml->setAttribute("displayId", juce::String(displayId));
   xml->setAttribute("displayLabel", displayLabel);
   xml->setAttribute("snapToGrid", snapToGrid ? 1 : 0);
   xml->setAttribute("quickEdits", juce::JSON::toString(quickEdits.toVar(), true));
   xml->setAttribute("pipCorner", pipCorner);
+  xml->setAttribute("pipPosX", pipPosX);
+  xml->setAttribute("pipPosY", pipPosY);
   xml->setAttribute("pipSize", pipSize);
   xml->setAttribute("pipCircle", pipCircle ? 1 : 0);
   xml->setAttribute("textStyle", juce::JSON::toString(textStyle.toVar(), true));
@@ -252,6 +261,8 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
       overlaySource = "off"; // window / screen overlays were removed
     setOverlayFile(xml->getStringAttribute("overlayFile"));
     editorWidth = xml->getIntAttribute("editorWidth", 0);
+    setInputGainDb((float)xml->getDoubleAttribute("inputGainDb", 0.0));
+    limiterOn.store(xml->getIntAttribute("limiter", 1) != 0);
     displayId = xml->getStringAttribute("displayId", "0").getLargeIntValue();
     displayLabel = xml->getStringAttribute("displayLabel");
     snapToGrid = xml->getIntAttribute("snapToGrid", 0) != 0;
@@ -259,6 +270,8 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
       quickEdits = dawcast::QuickEdits::fromVar(juce::JSON::parse(xml->getStringAttribute("quickEdits")));
     quickEdits.replaySeconds = 0.0; // replay is never re-armed on load
     setPipCorner(xml->getIntAttribute("pipCorner", pipCorner));
+    pipPosX = xml->getDoubleAttribute("pipPosX", -1.0);
+    pipPosY = xml->getDoubleAttribute("pipPosY", -1.0);
     setPipSize(xml->getIntAttribute("pipSize", pipSize));
     pipCircle = xml->getIntAttribute("pipCircle", pipCircle ? 1 : 0) != 0;
     if (xml->hasAttribute("textStyle")) {
@@ -321,6 +334,8 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
     ex->setProperty("sessionHint", getHostSessionName());
     ex->setProperty("bpm", hostBpm.load());
     ex->setProperty("displayId", displayId);
+    ex->setProperty("pipPosX", pipPosX);
+    ex->setProperty("pipPosY", pipPosY);
   }
   p.pipCorner = pipCorner;
   p.pipSize = pipSizeFraction(pipSize);
@@ -384,6 +399,46 @@ juce::String DawCastProcessor::autoFileBase() const {
   if (session.isEmpty())
     session = getHostSessionName(); // DAWs that host plug-ins in-process
   return dawcast::defaultFileBase(session, hostBpm.load());
+}
+
+void DawCastProcessor::playSound(const char *name) {
+  if (!ipcClient.isConnected())
+    return;
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "sound");
+  obj->setProperty("name", juce::String(name));
+  ipcClient.sendCommand(juce::var(obj));
+}
+
+void DawCastProcessor::startWithCountdown() {
+  if (countdownEndMs.load() > 0) { // pressed again during the count-in: cancel
+    countdownEndMs.store(0);
+    playSound("Pop");
+    return;
+  }
+  if (recordingActive.load())
+    return;
+  const int secs = quickEdits.countdown;
+  if (secs <= 0) {
+    playSound("Tink");
+    startRecordingFromSettings();
+    return;
+  }
+  const juce::int64 end = juce::Time::currentTimeMillis() + secs * 1000;
+  countdownEndMs.store(end);
+  // One tick per second (audible with the window minimised), then record.
+  for (int i = 0; i < secs; ++i)
+    juce::Timer::callAfterDelay(i * 1000, [this, aliveFlag = alive, end] {
+      if (aliveFlag->load() && countdownEndMs.load() == end)
+        playSound("Tink");
+    });
+  juce::Timer::callAfterDelay(secs * 1000, [this, aliveFlag = alive, end] {
+    if (!aliveFlag->load() || countdownEndMs.load() != end)
+      return; // cancelled (or restarted)
+    countdownEndMs.store(0);
+    if (!recordingActive.load())
+      startRecordingFromSettings();
+  });
 }
 
 void DawCastProcessor::sendHotkeys() {
@@ -594,7 +649,7 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
         else if (recordingActive.load())
           stopRecording();
         else if (recorderReady.load())
-          startRecordingFromSettings();
+          startWithCountdown(); // same count-in as the button (or cancels it)
       } else if (action == "pause" && recordingActive.load()) {
         if (paused.load())
           resumeRecording();

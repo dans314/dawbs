@@ -1,5 +1,6 @@
 #include "AudioRingBuffer.h"
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <fcntl.h>
 #include <mach/mach_time.h>
@@ -109,18 +110,41 @@ bool AudioRingBuffer::initSharedMemory() {
 
 // ─── リングバッファ操作 ─────────────────────────────────────────────────────
 
+namespace {
+/** Soft limiter: untouched below -1.4 dBFS, then a smooth knee up to a
+ *  -0.5 dBFS ceiling (no hard clipping, no state, no latency). */
+inline float softLimit(float x) noexcept {
+  constexpr float t = 0.85f;  // knee starts at -1.4 dBFS
+  constexpr float c = 0.944f; // ceiling -0.5 dBFS: headroom for the AAC encoder
+  const float a = std::abs(x);
+  if (a <= t)
+    return x;
+  const float y = t + (c - t) * std::tanh((a - t) / (c - t));
+  return x < 0.0f ? -y : y;
+}
+} // namespace
+
 void AudioRingBuffer::write(const juce::AudioBuffer<float> &source,
-                            int numSamples) {
+                            int numSamples, float gain, bool limit) {
   auto *layout = impl->layout;
   if (layout == nullptr)
     return;
 
   const int wp = layout->writePos.load();
 
+  // Mono sources: use channel 0 for both sides (never read a missing channel).
+  const int srcChans = source.getNumChannels();
   for (int ch = 0; ch < DawCastShm::kNumChannels; ++ch) {
-    const float *src = source.getReadPointer(ch);
-    for (int i = 0; i < numSamples; ++i)
-      layout->samples[ch][(wp + i) % DawCastShm::kCapacitySamples] = src[i];
+    if (srcChans == 0)
+      break;
+    const float *src = source.getReadPointer(juce::jmin(ch, srcChans - 1));
+    auto &dst = layout->samples[(size_t)ch];
+    for (int i = 0; i < numSamples; ++i) {
+      float v = src[i] * gain;
+      if (limit)
+        v = softLimit(v);
+      dst[(size_t)((wp + i) % DawCastShm::kCapacitySamples)] = v;
+    }
   }
 
   layout->writePos.store((wp + numSamples) % DawCastShm::kCapacitySamples);

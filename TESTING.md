@@ -1,5 +1,19 @@
 # DawBS v0.5.5 — test list
 
+## New in v0.5.6: check first
+
+1. **Count-in from the shortcut keys.** With COUNT IN set to 3/5/10 s, press the record shortcut with the plug-in minimised. You should hear a tick each second before it starts. Press it again during the count to cancel.
+2. **KEYS in plain text.** Record page → KEYS: the hint under each preset spells the keys out (e.g. "Control + Option + R = record / stop").
+3. **Drag things on the preview.** Drag the camera bubble, the bar graph and the caption around the preview. They stay where you drop them in the recording. Picking a CORNER again snaps the bubble back to that corner.
+4. **GAIN + LIMIT** (meter band). If the meter shows CLIP, turn GAIN down or leave LIMIT on. LIMIT keeps peaks under -0.5 dB. Your last take peaked at about +2.5 dB over full scale, which is where the distortion came from.
+5. **Follow mouse with the camera on.** The preview should glide smoothly now, not jump.
+6. **Follow SPEED** (Record → Framing): Slow / Medium / Fast.
+7. **POST TO** (Export page): pick where the clip goes. The shape follows automatically:
+   - TikTok, Reels, Shorts, Story, Any vertical app, All 3 → 9:16.
+   - Instagram post → 4:5. Text and the bubble stay inside the 3:4 profile-grid crop.
+   - YouTube video → 16:9.
+   Picking a format tile also switches POST TO to a matching place.
+
 ## New: global shortcuts (work with the plug-in window minimised)
 - **⌃⌥R** (Control + Option + R) starts and stops recording. If Replay is on, it saves the replay instead.
 - **⌃⌥P** pauses and resumes.

@@ -477,16 +477,19 @@ void FramePreview::drawAppGuides(juce::Graphics &g, juce::Rectangle<float> frame
   covered.subtract(safe);
   g.setColour(juce::Colours::black.withAlpha(0.28f));
   g.fillRectList(covered);
-  // right-hand button stack and the bottom caption lines
+  // right-hand button stack and the bottom caption lines (vertical video apps)
   g.setColour(juce::Colours::white.withAlpha(0.35f));
   const float u = W;
-  for (int i = 0; i < 4; ++i)
+  const bool videoApp = platform <= dawcast::kAllApps;
+  for (int i = 0; i < (videoApp ? 4 : 0); ++i)
     g.fillEllipse(frame.getRight() - u * 0.115f,
                   frame.getY() + H * (0.50f + 0.075f * (float)i), u * 0.075f, u * 0.075f);
-  g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.55f,
-                         u * 0.36f, H * 0.016f, 1.0f);
-  g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.42f,
-                         u * 0.55f, H * 0.013f, 1.0f);
+  if (videoApp) {
+    g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.55f,
+                           u * 0.36f, H * 0.016f, 1.0f);
+    g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.42f,
+                           u * 0.55f, H * 0.013f, 1.0f);
+  }
   // safe area outline
   const float dash[] = {4.0f, 3.0f};
   juce::Path p;
@@ -536,12 +539,21 @@ void FramePreview::paint(juce::Graphics &g) {
     }
   }
   g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
+  lastFrame = frame;
+  visBox = {};
+  if (visualizer != nullptr && visualizer->getSettings().style != 0 &&
+      visualizer->getSettings().style != 3) {
+    int top = 0, areaH = 0;
+    dawcast::visualizerArea(visualizer->getSettings(), outW, outH, top, areaH);
+    visBox = {0.0f, (float)top, (float)outW, (float)areaH};
+  }
 
   const float sx = frame.getWidth() / (float)outW;
   if (guides)
     drawAppGuides(g, frame);
 
   // Overlay bubble — same geometry the muxer uses.
+  pipBox = {};
   if (pip.enabled) {
     auto p = pip;
     p.layout = 0;
@@ -552,6 +564,7 @@ void FramePreview::paint(juce::Graphics &g) {
       p.safeRight = zone.right;
     }
     const auto r = dawcast::pipRect(outW, outH, p);
+    pipBox = {(float)r.x, (float)r.y, (float)r.w, (float)r.h};
     const juce::Rectangle<float> pr(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
                                     (float)r.w * sx, (float)r.h * sx);
     juce::Path shape;
@@ -582,14 +595,74 @@ void FramePreview::paint(juce::Graphics &g) {
   dawcast::drawWatermark(g, frame, outW, outH, wmText, wmLogo, wmCorner, wmOpacity, zone);
 
   // Caption — the recorder's own renderer, scaled.
+  captionBox = {};
   if (caption.isNotEmpty())
-    dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle, zone);
+    dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle, zone, &captionBox);
+
+  // While dragging: outline what's being moved.
+  if (dragWhat != DragWhat::None) {
+    const auto b = dragWhat == DragWhat::Pip ? pipBox : dragWhat == DragWhat::Caption ? captionBox : visBox;
+    g.setColour(colours::haint);
+    g.drawRect(juce::Rectangle<float>(frame.getX() + b.getX() * sx, frame.getY() + b.getY() * sx,
+                                      b.getWidth() * sx, b.getHeight() * sx), 1.5f);
+  }
   if (showTitle)
     dawcast::drawTitleCard(g, frame, outW, outH, titleText, captionStyle, zone);
 
   g.restoreState();
   g.setColour(colours::ink.withAlpha(0.35f));
   g.drawRoundedRectangle(frame, radius, 1.0f);
+}
+
+juce::Point<float> FramePreview::toCanvas(juce::Point<float> p) const {
+  if (lastFrame.isEmpty())
+    return {-1.0f, -1.0f};
+  const float s = (float)outW / lastFrame.getWidth();
+  return {(p.x - lastFrame.getX()) * s, (p.y - lastFrame.getY()) * s};
+}
+
+FramePreview::DragWhat FramePreview::hitTest(juce::Point<float> c) const {
+  const float pad = (float)juce::jmin(outW, outH) * 0.02f;
+  if (!pipBox.isEmpty() && pipBox.expanded(pad).contains(c) && onPipMoved)
+    return DragWhat::Pip;
+  if (!captionBox.isEmpty() && captionBox.expanded(pad).contains(c) && onCaptionMoved)
+    return DragWhat::Caption;
+  if (!visBox.isEmpty() && visBox.expanded(0, pad).contains(c) && onVisMoved)
+    return DragWhat::Vis;
+  return DragWhat::None;
+}
+
+void FramePreview::mouseMove(const juce::MouseEvent &e) {
+  setMouseCursor(isEnabled() && hitTest(toCanvas(e.position)) != DragWhat::None
+                     ? juce::MouseCursor::DraggingHandCursor
+                     : juce::MouseCursor::NormalCursor);
+}
+
+void FramePreview::mouseDown(const juce::MouseEvent &e) {
+  const auto c = toCanvas(e.position);
+  dragWhat = isEnabled() ? hitTest(c) : DragWhat::None;
+  const auto b = dragWhat == DragWhat::Pip ? pipBox : dragWhat == DragWhat::Caption ? captionBox : visBox;
+  dragOffset = b.getCentre() - c;
+  repaint();
+}
+
+void FramePreview::mouseDrag(const juce::MouseEvent &e) {
+  if (dragWhat == DragWhat::None)
+    return;
+  const auto c = toCanvas(e.position) + dragOffset; // new element centre
+  const double fx = juce::jlimit(0.0, 1.0, (double)c.x / outW);
+  const double fy = juce::jlimit(0.0, 1.0, (double)c.y / outH);
+  if (dragWhat == DragWhat::Pip && onPipMoved)
+    onPipMoved(fx, fy);
+  else if (dragWhat == DragWhat::Caption && onCaptionMoved)
+    onCaptionMoved((float)fy);
+  else if (dragWhat == DragWhat::Vis && onVisMoved)
+    onVisMoved((float)fy);
+}
+
+void FramePreview::mouseUp(const juce::MouseEvent &) {
+  dragWhat = DragWhat::None;
+  repaint();
 }
 
 // ─── LivePreview ──────────────────────────────────────────────────
