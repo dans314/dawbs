@@ -50,6 +50,11 @@ AudioRingBuffer::~AudioRingBuffer() {
 bool AudioRingBuffer::initSharedMemory() {
   const size_t size = sizeof(DawCastShm::Layout);
 
+  // prepareToPlay() runs again on sample-rate / device changes: keep the
+  // mapping we already have (the recorder may be reading from it).
+  if (impl->shmMapPtr != nullptr)
+    return true;
+
   int fd = shm_open(DawCastShm::kName, O_CREAT | O_RDWR, 0600);
   if (fd < 0) {
     juce::Logger::writeToLog("AudioRingBuffer: shm_open failed: " +
@@ -57,7 +62,23 @@ bool AudioRingBuffer::initSharedMemory() {
     return false;
   }
 
-  if (ftruncate(fd, (off_t)size) < 0) {
+  // macOS only lets a POSIX shm object be sized once. If one already exists
+  // (another instance, or left over after a crash), reuse it when it is big
+  // enough; otherwise replace it with a fresh one.
+  struct stat st {};
+  const bool hasSize = fstat(fd, &st) == 0 && st.st_size > 0;
+  if (hasSize && static_cast<size_t>(st.st_size) < size) {
+    ::close(fd);
+    shm_unlink(DawCastShm::kName);
+    fd = shm_open(DawCastShm::kName, O_CREAT | O_RDWR, 0600);
+    if (fd < 0) {
+      juce::Logger::writeToLog("AudioRingBuffer: shm_open (recreate) failed: " +
+                               juce::String(strerror(errno)));
+      return false;
+    }
+  }
+  if ((!hasSize || static_cast<size_t>(st.st_size) < size) &&
+      ftruncate(fd, (off_t)size) < 0) {
     juce::Logger::writeToLog("AudioRingBuffer: ftruncate failed: " +
                              juce::String(strerror(errno)));
     ::close(fd);

@@ -246,6 +246,7 @@ target_sources(DawCastTests PRIVATE
     Source/DSP/RecorderAppLauncher.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/UI/Widgets.cpp
     # Tests/TestAudioRingBuffer.cpp  # 追加予定
 )
 target_compile_definitions(DawCastTests PRIVATE
