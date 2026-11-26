@@ -7,6 +7,7 @@
 // the plugin (live preview), and unit-testable.
 
 #include "Compositor.h"
+#include "../ReactiveFx.h"
 #include <array>
 #include <complex>
 #include <vector>
@@ -42,7 +43,7 @@ inline void blendOverlayAlpha(uint8_t *canvas, int canvasStride, const Overlay &
   const unsigned g = static_cast<unsigned>(std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
   for (int y = ov.firstRow; y <= ov.lastRow; ++y) {
     const uint8_t *src = ov.bgra.data() + static_cast<size_t>(y) * static_cast<size_t>(ov.width) * 4;
-    uint8_t *dst = canvas + static_cast<size_t>(y) * static_cast<size_t>(canvasStride);
+    uint8_t *dst = canvas + static_cast<size_t>(y + ov.originY) * static_cast<size_t>(canvasStride);
     for (int x = 0; x < ov.width; ++x, src += 4, dst += 4) {
       const unsigned a = (src[3] * g + 127) / 255;
       if (a == 0)
@@ -76,7 +77,76 @@ inline void fillRectBlend(uint8_t *canvas, int stride, int cw, int ch, int x, in
 
 // ─── Audio analysis + visualizer ────────────────────────────────
 
-enum VisStyle { kVisOff = 0, kVisBars, kVisWave, kVisPulse, kVisFerro, kVisRing, kVisMirror, kNumVisStyles };
+enum VisStyle { kVisOff = 0, kVisBars, kVisWave, kVisPulse, kVisFerro, kVisRing, kVisMirror, kVisSpectro, kNumVisStyles };
+
+
+/** What the music is doing at one video frame. */
+struct ReactiveFrame {
+  float kick = 0.0f;  ///< 1 on a kick, decays in ~0.2 s
+  float drop = 0.0f;  ///< 1 when the track drops (quiet -> loud), decays in ~0.7 s
+  float bass = 0.0f;  ///< smoothed low end 0..1
+  float level = 0.0f; ///< smoothed loudness 0..1
+  int hits = 0;       ///< onsets since the take started
+};
+
+/** Bubble scale for a kick envelope (quantised so masks can be cached). */
+inline double bounceScale(float kick) {
+  return 1.0 + std::round(std::clamp(kick, 0.0f, 1.0f) * 12.0) / 100.0; // up to +12%
+}
+/** Screen zoom for a frame: a small punch per kick, a big one on drops. */
+inline double punchScale(const ReactiveFrame &f) {
+  return 1.0 + 0.045 * std::clamp(f.kick, 0.0f, 1.0f) * std::clamp(f.kick, 0.0f, 1.0f) +
+         0.12 * std::clamp(f.drop, 0.0f, 1.0f) * std::clamp(f.drop, 0.0f, 1.0f);
+}
+inline float tintAmount(const ReactiveFrame &f) {
+  return 0.32f * std::pow(std::clamp(f.bass, 0.0f, 1.0f), 1.6f);
+}
+
+/** Zooms the region `r` of a BGRA canvas in place about its centre
+ *  (bilinear). `scratch` is reused between frames. */
+inline void zoomRegion(uint8_t *canvas, int stride, Rect r, double zoom, std::vector<uint8_t> &scratch) {
+  if (zoom <= 1.001 || r.w < 4 || r.h < 4 || canvas == nullptr)
+    return;
+  const size_t rowBytes = static_cast<size_t>(r.w) * 4;
+  scratch.resize(rowBytes * static_cast<size_t>(r.h));
+  for (int y = 0; y < r.h; ++y)
+    std::memcpy(scratch.data() + rowBytes * static_cast<size_t>(y),
+                canvas + static_cast<size_t>(r.y + y) * static_cast<size_t>(stride) + static_cast<size_t>(r.x) * 4,
+                rowBytes);
+  const double inv = 1.0 / zoom, cx = r.w * 0.5, cy = r.h * 0.5;
+  for (int y = 0; y < r.h; ++y) {
+    const double sy = std::clamp(cy + (y + 0.5 - cy) * inv - 0.5, 0.0, r.h - 1.001);
+    const int y0 = static_cast<int>(sy);
+    const int fy = static_cast<int>((sy - y0) * 256.0);
+    const uint8_t *row0 = scratch.data() + rowBytes * static_cast<size_t>(y0);
+    const uint8_t *row1 = row0 + rowBytes;
+    uint8_t *dst = canvas + static_cast<size_t>(r.y + y) * static_cast<size_t>(stride) + static_cast<size_t>(r.x) * 4;
+    for (int x = 0; x < r.w; ++x, dst += 4) {
+      const double sx = std::clamp(cx + (x + 0.5 - cx) * inv - 0.5, 0.0, r.w - 1.001);
+      const int x0 = static_cast<int>(sx);
+      const int fx = static_cast<int>((sx - x0) * 256.0);
+      const uint8_t *a = row0 + static_cast<size_t>(x0) * 4, *b = a + 4;
+      const uint8_t *c = row1 + static_cast<size_t>(x0) * 4, *d = c + 4;
+      for (int k = 0; k < 3; ++k) {
+        const int top = a[k] * (256 - fx) + b[k] * fx;
+        const int bot = c[k] * (256 - fx) + d[k] * fx;
+        dst[k] = static_cast<uint8_t>((top * (256 - fy) + bot * fy) >> 16);
+      }
+      dst[3] = 255;
+    }
+  }
+}
+
+/** Scales a BGRA image (nearest) - for the bouncing bubble. */
+inline void scaleNearest(const uint8_t *src, int sw, int sh, int sStride, uint8_t *dst, int dw, int dh) {
+  for (int y = 0; y < dh; ++y) {
+    const int syy = std::min(sh - 1, y * sh / std::max(1, dh));
+    const uint8_t *srow = src + static_cast<size_t>(syy) * static_cast<size_t>(sStride);
+    uint8_t *drow = dst + static_cast<size_t>(y) * static_cast<size_t>(dw) * 4;
+    for (int x = 0; x < dw; ++x)
+      std::memcpy(drow + static_cast<size_t>(x) * 4, srow + static_cast<size_t>(std::min(sw - 1, x * sw / std::max(1, dw))) * 4, 4);
+  }
+}
 
 struct VisualizerSettings {
   int style = 0;           ///< VisStyle
@@ -95,7 +165,7 @@ inline void visualizerArea(const VisualizerSettings &s, int w, int h, int &top, 
   const float size = std::clamp(s.size, 0.4f, 2.0f);
   const bool round = s.style == kVisFerro || s.style == kVisRing; // needs a squarer box
   areaH = round ? static_cast<int>(std::lround(std::min(w * (tall ? 0.62 : 0.34), h * (tall ? 0.3 : 0.42)) * size))
-                : static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size));
+                : static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size * (s.style == kVisSpectro ? 1.8 : 1.0)));
   areaH = std::min(areaH, h);
   if (s.customY >= 0.0f)
     top = std::clamp(static_cast<int>(std::lround(s.customY * h)) - areaH / 2, 0, std::max(0, h - areaH));
@@ -196,6 +266,55 @@ public:
       hit *= static_cast<float>(std::pow(0.015, frameSeconds));
     }
     pulse = std::max(hit, kickNow ? 1.0f : pulse * static_cast<float>(std::pow(0.02, frameSeconds)));
+    if (onset)
+      ++hitCount;
+    kickEnv = kickNow ? 1.0f : kickEnv * static_cast<float>(std::pow(0.004, frameSeconds));
+    { // bass: average of the lowest bands, smoothed
+      float b = 0.0f;
+      for (int i = 0; i < 6; ++i)
+        b += raw[static_cast<size_t>(i)];
+      b /= 6.0f;
+      bass += (b - bass) * (1.0f - static_cast<float>(std::pow(b > bass ? 0.002 : 0.08, frameSeconds)));
+    }
+    { // drop: loudness jumps well above where it has been for the last few seconds
+      slowLevel += (level - slowLevel) * (1.0f - static_cast<float>(std::pow(0.6, frameSeconds)));
+      sinceDrop += frameSeconds;
+      if (level - slowLevel > 0.28f && level > 0.55f && sinceDrop > 4.0) {
+        dropEnv = 1.0f;
+        sinceDrop = 0.0;
+        slowLevel = level;
+      } else {
+        dropEnv *= static_cast<float>(std::pow(0.015, frameSeconds));
+      }
+    }
+    // Spectrogram history: one row per analysed frame, newest first.
+    specHead = (specHead + kSpecRows - 1) % kSpecRows;
+    for (int b = 0; b < kBands; ++b)
+      spec[static_cast<size_t>(specHead) * kBands + static_cast<size_t>(b)] = raw[static_cast<size_t>(b)];
+    // Sparks: a burst on every hit, then drift, gravity and fade.
+    for (auto &pt : sparks) {
+      if (pt.life <= 0.0f)
+        continue;
+      pt.x += pt.vx * dtSparks(frameSeconds);
+      pt.y += pt.vy * dtSparks(frameSeconds);
+      pt.vy += 0.55f * dtSparks(frameSeconds);
+      pt.vx *= static_cast<float>(std::pow(0.4, frameSeconds));
+      pt.life -= static_cast<float>(frameSeconds) / 1.1f;
+    }
+    if (onset) {
+      const float ox = 0.2f + 0.6f * rnd(), oy = 0.3f + 0.4f * rnd();
+      const int n = kickNow ? 34 : 22;
+      int made = 0;
+      for (auto &pt : sparks) {
+        if (made >= n)
+          break;
+        if (pt.life > 0.0f)
+          continue;
+        const float ang = rnd() * 6.2831853f, sp = 0.15f + 0.45f * rnd();
+        pt = {ox, oy, std::cos(ang) * sp, std::sin(ang) * sp - 0.18f, 1.0f, 0.5f + rnd()};
+        ++made;
+      }
+    }
 
     // Ferrofluid: each spike is a damped spring chasing its band, so peaks
     // grow and settle like liquid instead of jumping.
@@ -216,6 +335,37 @@ public:
   }
 
   bool kickDetected() const { return kickNow; }
+  ReactiveFrame reactive() const { return {kickEnv, dropEnv, bass, level, hitCount}; }
+  void resetHits() { hitCount = 0; }
+
+  /** Spark particles (drawn over everything below the caption). */
+  void renderSparks(uint8_t *canvas, int stride, int w, int h) const {
+    if (canvas == nullptr)
+      return;
+    const uint8_t col[3] = {static_cast<uint8_t>(settings.colour & 0xff),
+                            static_cast<uint8_t>((settings.colour >> 8) & 0xff),
+                            static_cast<uint8_t>((settings.colour >> 16) & 0xff)};
+    const uint8_t white[3] = {255, 255, 255};
+    const float unit = static_cast<float>(std::min(w, h));
+    for (const auto &pt : sparks) {
+      if (pt.life <= 0.0f)
+        continue;
+      const float cx = pt.x * w, cy = pt.y * h;
+      const float r = unit * 0.011f * pt.size * (0.5f + 0.5f * pt.life);
+      const int x0 = std::max(0, static_cast<int>(cx - r - 1)), x1 = std::min(w - 1, static_cast<int>(cx + r + 1));
+      const int y0 = std::max(0, static_cast<int>(cy - r - 1)), y1 = std::min(h - 1, static_cast<int>(cy + r + 1));
+      for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+          const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+          const float d = std::sqrt(dx * dx + dy * dy);
+          if (d > r + 0.5f)
+            continue;
+          uint8_t *p = canvas + static_cast<size_t>(y) * static_cast<size_t>(stride) + static_cast<size_t>(x) * 4;
+          const float a = std::clamp(r + 0.5f - d, 0.0f, 1.0f) * std::min(1.0f, pt.life * 1.6f);
+          blendPixel(p, d < r * 0.45f ? white : col, a);
+        }
+    }
+  }
   float pulseLevel() const { return pulse; }
   float loudness() const { return level; }
   float band(int i) const { return bands[static_cast<size_t>(std::clamp(i, 0, kBands - 1))]; }
@@ -290,6 +440,26 @@ public:
       break;
     }
     case kVisRing: renderRing(canvas, stride, w, h, top, areaH, col); break;
+    case kVisSpectro: { // waterfall: newest row at the bottom, scrolling up
+      const int rows = kSpecRows, cols = kBands;
+      const float cellH = static_cast<float>(areaH) / rows, cellW = static_cast<float>(w - 2 * margin) / cols;
+      for (int r = 0; r < rows; ++r) {
+        const int ry0 = top + areaH - static_cast<int>(std::lround((r + 1) * cellH));
+        const int ry1 = top + areaH - static_cast<int>(std::lround(r * cellH));
+        const float age = 1.0f - static_cast<float>(r) / rows;
+        const float *row = &spec[static_cast<size_t>((specHead + r) % kSpecRows) * kBands];
+        for (int c = 0; c < cols; ++c) {
+          const float v = row[c];
+          if (v < 0.08f)
+            continue;
+          const int cx0 = margin + static_cast<int>(std::lround(c * cellW));
+          const int cx1 = margin + static_cast<int>(std::lround((c + 1) * cellW));
+          fillRectBlend(canvas, stride, w, h, cx0, ry0, std::max(1, cx1 - cx0 - 1), std::max(1, ry1 - ry0),
+                        col, std::min(1.0f, v * v * 1.3f) * (0.25f + 0.75f * age));
+        }
+      }
+      break;
+    }
     case kVisFerro: renderFerro(canvas, stride, w, h, top, areaH, col); break;
     default: break;
     }
@@ -305,6 +475,17 @@ private:
   std::array<float, kSpikes> spike{}, spikeVel{};
   float lowAverage = 0.0f, pulse = 0.0f, level = 0.0f, hit = 0.0f, fluxAverage = 0.0f;
   float blob = 0.35f, phase = 0.0f;
+  float kickEnv = 0.0f, dropEnv = 0.0f, bass = 0.0f, slowLevel = 0.0f;
+  double sinceDrop = 10.0;
+  int hitCount = 0;
+  static constexpr int kSpecRows = 48;
+  std::array<float, kSpecRows * kBands> spec{};
+  int specHead = 0;
+  struct Spark { float x = 0, y = 0, vx = 0, vy = 0, life = 0, size = 1; };
+  std::array<Spark, 160> sparks{};
+  uint32_t seed = 0x2545F491u;
+  float rnd() { seed = seed * 1664525u + 1013904223u; return static_cast<float>(seed >> 8) / 16777216.0f; }
+  static float dtSparks(double s) { return static_cast<float>(s); }
   double sinceKick = 1.0, sinceHit = 1.0;
   bool kickNow = false;
 

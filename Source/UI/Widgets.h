@@ -124,6 +124,8 @@ public:
   void setCaption(const juce::String &text, const dawcast::TextStyle &style);
   void setPip(const dawcast::PipSettings &pip, const juce::Image &cameraFrame);
   void setVisualizer(const dawcast::AudioVisualizer *vis) { visualizer = vis; repaint(); }
+  /** Audio-reactive extras, animated from the visualizer's live analysis. */
+  void setReactive(const dawcast::ReactiveFx &f, uint32_t colour) { fx = f; fxColour = colour; repaint(); }
   /** App template: safe area for text / bubble + the app's UI drawn as guides. */
   void setPlatform(int p) { if (p != platform) { platform = p; repaint(); } }
   void setShowGuides(bool g) { if (g != guides) { guides = g; repaint(); } }
@@ -152,6 +154,9 @@ private:
   dawcast::CropBox crop;
   dawcast::PipSettings pip;
   const dawcast::AudioVisualizer *visualizer = nullptr;
+  dawcast::ReactiveFx fx;
+  uint32_t fxColour = 0xffa7d8d4;
+  std::vector<uint8_t> zoomScratch;
   int platform = dawcast::kUniversal;
   // Hit areas from the last paint (canvas pixels) + the frame on screen.
   juce::Rectangle<float> lastFrame, captionBox, pipBox, visBox;

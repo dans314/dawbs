@@ -511,6 +511,24 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   wavTag.setToggleState(quick.exportWav, juce::dontSendNotification);
   wavTag.setTooltip("Saves the exact audio of each clip as a 24-bit WAV next to the video "
                     "(also for replay and trimmed clips).");
+  bounceTag.setToggleState(quick.fxBounce, juce::dontSendNotification);
+  bounceTag.setTooltip("The camera bubble bounces on every kick.");
+  bounceTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxBounce = bounceTag.getToggleState(); }); };
+  punchTag.setToggleState(quick.fxPunch, juce::dontSendNotification);
+  punchTag.setTooltip("The screen punches in a little on kicks, and hard when the track drops.");
+  punchTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxPunch = punchTag.getToggleState(); }); };
+  tintTag.setToggleState(quick.fxTint, juce::dontSendNotification);
+  tintTag.setTooltip("The screen washes towards the VISUAL colour with the bass.");
+  tintTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxTint = tintTag.getToggleState(); }); };
+  sparksTag.setToggleState(quick.fxSparks, juce::dontSendNotification);
+  sparksTag.setTooltip("Bursts of particles (VISUAL colour) on every hit.");
+  sparksTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxSparks = sparksTag.getToggleState(); }); };
+  wordPopTag.setToggleState(quick.fxWordPop, juce::dontSendNotification);
+  wordPopTag.setTooltip("The caption appears one word per hit, in time with your track. "
+                        "(Not with POST TO: All 3.)");
+  wordPopTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxWordPop = wordPopTag.getToggleState(); }); };
+  for (auto *t : {&bounceTag, &punchTag, &tintTag, &sparksTag, &wordPopTag})
+    content.addAndMakeVisible(*t);
   wavTag.onClick = [this] {
     editQuick([this](dawcast::QuickEdits &q) { q.exportWav = wavTag.getToggleState(); });
   };
@@ -602,11 +620,12 @@ void DawCastEditor::setPage(int p) {
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &overlaySourceControl, &overlayShapeControl, &overlayCornerControl,
            &overlaySizeControl, &overlayDetail, &visStyleControl, &visPositionControl,
-           &visSwatches, &watermarkEditor, &logoButton, &watermarkCornerControl})
+           &visSwatches, &watermarkEditor, &logoButton, &watermarkCornerControl, &bounceTag, &punchTag,
+           &tintTag, &sparksTag})
     c->setVisible(lay);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &overlayEditor, &fontSelector, &styleButton, &placeControl, &titleEditor,
-           &titleSecondsControl, &fadeControl})
+           &titleSecondsControl, &fadeControl, &wordPopTag})
     c->setVisible(txt);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &appsControl, &nameEditor, &codecControl, &fpsControl, &sizeModeControl, &folderButton, &wavTag, &replayControl,
@@ -631,6 +650,7 @@ juce::String DawCastEditor::visStyleName(int st) {
   case dawcast::kVisPulse: return "Pulse  (edge glow on hits)";
   case dawcast::kVisRing: return "Ring  (circular spectrum)";
   case dawcast::kVisFerro: return "Ferrofluid  (liquid spikes)";
+  case dawcast::kVisSpectro: return "Spectrogram  (waterfall)";
   default: return "Off";
   }
 }
@@ -639,7 +659,7 @@ void DawCastEditor::showVisStyleMenu() {
   juce::PopupMenu menu;
   const int cur = processorRef.getQuickEdits().visStyle;
   for (int st : {dawcast::kVisOff, dawcast::kVisBars, dawcast::kVisMirror, dawcast::kVisWave,
-                 dawcast::kVisPulse, dawcast::kVisRing, dawcast::kVisFerro})
+                 dawcast::kVisPulse, dawcast::kVisRing, dawcast::kVisFerro, dawcast::kVisSpectro})
     menu.addItem(st + 1, visStyleName(st), true, st == cur);
   menu.setLookAndFeel(&getLookAndFeel());
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&visStyleControl),
@@ -1097,7 +1117,8 @@ void DawCastEditor::applyPreviewState(LivePreview &live, FramePreview &out) {
   pip.fit = src != "camera" && !pip.circle;
   out.setPip(pip, src == "image" ? still : processorRef.getPipPreviewFrame());
 
-  out.setVisualizer(q.visStyle != 0 ? &previewVis : nullptr);
+  out.setVisualizer(q.visStyle != 0 || q.reactiveFx().any() ? &previewVis : nullptr);
+  out.setReactive(q.reactiveFx(), q.visColour);
   out.setWatermark(q.watermarkText, logoImage, q.watermarkCorner, q.watermarkOpacity);
   int serial = 0;
   out.setSource(processorRef.getPreviewFrame(serial), box);
@@ -1258,7 +1279,7 @@ void DawCastEditor::timerCallback() {
 
   // Live audio → visualizer preview.
   const auto q = processorRef.getQuickEdits();
-  if (q.visStyle != 0) {
+  if (q.visStyle != 0 || q.reactiveFx().any()) {
     processorRef.copyPreviewAudio(previewSamples.data(), (int)previewSamples.size());
     previewVis.analyse(previewSamples.data(), (int)previewSamples.size(), 1.0 / 30.0);
     outputPreview.repaint();
@@ -1368,8 +1389,9 @@ void DawCastEditor::slowUpdate() {
            &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
            &logoButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
            &titleEditor, &titleSecondsControl, &fadeControl, &countdownControl, &nameEditor,
-           &wavTag})
+           &wavTag, &punchTag, &tintTag, &sparksTag, &wordPopTag})
     c->setEnabled(!lock);
+  bounceTag.setEnabled(!lock && processorRef.getPipEnabled()); // needs a bubble
   const bool cropEditable = processorRef.getFramingFill() && !processorRef.getFollowMouse();
   cropXSlider.setEnabled(!lock && cropEditable);
   cropYSlider.setEnabled(!lock && cropEditable);
@@ -1735,6 +1757,17 @@ void DawCastEditor::layoutContent() {
       visSwatches.setBounds(rr);
     }
     {
+      auto rr = lines(row("REACT", 78));
+      auto l1 = rr.removeFromTop(28);
+      rr.removeFromTop(6);
+      auto l2 = rr.removeFromTop(28);
+      const int half = (l1.getWidth() - 8) / 2;
+      bounceTag.setBounds(l1.removeFromLeft(half));
+      punchTag.setBounds(l1.withTrimmedLeft(8));
+      tintTag.setBounds(l2.removeFromLeft(half));
+      sparksTag.setBounds(l2.withTrimmedLeft(8));
+    }
+    {
       auto rr = lines(row("MARK", 82));
       auto l1 = rr.removeFromTop(30);
       logoButton.setBounds(l1.removeFromRight(80));
@@ -1759,6 +1792,7 @@ void DawCastEditor::layoutContent() {
       titleSecondsControl.setBounds(rr.removeFromTop(28));
     }
     fadeControl.setBounds(centreRow(row("FADE", 46), 28));
+    wordPopTag.setBounds(centreRow(row("POP", 46), 28));
   } else {
     withHint(row("POST TO", 78), appsControl,
              "Sets the shape and keeps text, watermark + bubble clear of that app's "

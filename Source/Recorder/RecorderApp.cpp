@@ -155,6 +155,23 @@ std::shared_ptr<const dawcast::Overlay> renderOverlay(int canvasW, int canvasH,
   return ov->empty() ? nullptr : ov;
 }
 
+/** Like renderOverlay, but keeps only the rows that have pixels (a caption
+ *  band): word pop makes one per word, so they must stay small. */
+std::shared_ptr<const dawcast::Overlay> renderBandOverlay(int canvasW, int canvasH, const DrawFn &draw) {
+  auto full = renderOverlay(canvasW, canvasH, draw);
+  if (!full)
+    return nullptr;
+  auto band = std::make_shared<dawcast::Overlay>();
+  band->width = canvasW;
+  band->height = full->lastRow - full->firstRow + 1;
+  band->originY = full->firstRow;
+  const size_t rowBytes = static_cast<size_t>(canvasW) * 4;
+  band->bgra.assign(full->bgra.begin() + static_cast<std::ptrdiff_t>(rowBytes * static_cast<size_t>(full->firstRow)),
+                    full->bgra.begin() + static_cast<std::ptrdiff_t>(rowBytes * static_cast<size_t>(full->lastRow + 1)));
+  band->computeBounds();
+  return band->empty() ? nullptr : band;
+}
+
 std::shared_ptr<const dawcast::Overlay>
 renderTextOverlay(const juce::String &rawText, const dawcast::TextStyle &style,
                   int canvasW, int canvasH) {
@@ -770,6 +787,21 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
           v.fadeInSeconds = v.fadeOutSeconds = fade;
           pendingVariants.push_back(v);
         }
+      } else if (static_cast<bool>(json["fxWordPop"]) && dawcast::captionWordCount(caption) > 0 &&
+                 dawcast::captionWordCount(caption) <= 40) {
+        // Word pop: watermark stays; the caption builds up one word per hit.
+        muxSettings.overlay = renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
+          dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity, zone);
+        });
+        const int words = dawcast::captionWordCount(caption);
+        for (int k = 1; k <= words; ++k)
+          muxSettings.wordOverlays.push_back(renderBandOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
+            dawcast::drawCaption(g, r, W, H, caption, style, zone, nullptr, k);
+          }));
+        if (hasTitle) {
+          muxSettings.titleOverlay = titleLayer(zone);
+          muxSettings.titleSeconds = titleSecs;
+        }
       } else {
         muxSettings.overlay = staticLayer(zone);
         if (hasTitle) {
@@ -792,11 +824,20 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       if (json.hasProperty("visColour"))
         fx.visualizer.colour = (uint32_t)json["visColour"].toString().getHexValue64();
       fx.sampleRate = muxSettings.sampleRate;
+      fx.fx.bounce = static_cast<bool>(json["fxBounce"]) && muxSettings.pip.enabled;
+      fx.fx.punch = static_cast<bool>(json["fxPunch"]);
+      fx.fx.tint = static_cast<bool>(json["fxTint"]);
+      fx.fx.sparks = static_cast<bool>(json["fxSparks"]);
+      fx.fx.wordPop = !muxSettings.wordOverlays.empty();
       effects->configure(fx);
       if (effects->needsFrames())
         muxSettings.frameEffects = [this](uint8_t *c, int st, int w, int h, double t) {
           effects->draw(c, st, w, h, t);
         };
+      muxSettings.fx = fx.fx;
+      muxSettings.fxColour = fx.visualizer.colour;
+      if (fx.fx.any())
+        muxSettings.reactive = [this](double t) { return effects->reactiveAt(t); };
     }
     muxSettings.pip.layout = 0; // bubble
 

@@ -1,4 +1,16 @@
-# DawBS v0.5.7 — test list
+# DawBS v0.5.8 — test list
+
+## New in v0.5.8: audio-reactive extras (check first)
+
+All of these follow your track live in the OUTPUT preview, and land on the beat in the video. They use the VISUAL colour.
+
+1. **Layers → REACT:**
+   - **BOUNCE:** the camera bubble swells about 12% on every kick. It needs the camera, image or video overlay on.
+   - **PUNCH:** the screen zooms in about 4.5% on kicks and about 16% when the track drops (a quiet part going loud). Captions and the bubble don't zoom. The old Punch crashed, so please give this one a long take. It passed a memory-checker stress run here.
+   - **TINT:** the screen washes towards the colour with the bass.
+   - **SPARKS:** a burst of particles on every hit.
+2. **Layers → VISUAL → Spectrogram:** a scrolling waterfall of the spectrum.
+3. **Text → POP → WORDS POP IN ON THE BEAT:** the caption appears one word per hit, words already in their final spots. The preview loops it so you can see it. It isn't available with POST TO: All 3 (those versions get the full caption).
 
 ## New in v0.5.7: check first
 

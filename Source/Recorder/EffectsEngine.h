@@ -13,11 +13,16 @@ class EffectsEngine {
 public:
   struct Config {
     dawcast::VisualizerSettings visualizer;
+    dawcast::ReactiveFx fx;
     double sampleRate = 48000.0;
   };
 
   void configure(const Config &cfg);
-  bool needsFrames() const noexcept { return config.visualizer.style != 0; }
+  bool needsFrames() const noexcept { return config.visualizer.style != 0 || config.fx.sparks; }
+  bool needsAudio() const noexcept { return config.visualizer.style != 0 || config.fx.any(); }
+
+  /** Video thread: what the music is doing at this frame (kick, drop, bass, hits). */
+  dawcast::ReactiveFrame reactiveAt(double hostSeconds);
 
   /** Audio pump thread: a chunk whose first sample plays at `hostSeconds`. */
   void pushAudio(const juce::AudioBuffer<float> &chunk, double hostSeconds);

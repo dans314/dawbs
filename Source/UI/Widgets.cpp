@@ -620,8 +620,19 @@ void FramePreview::paint(juce::Graphics &g) {
     }
     if (visualizer != nullptr) {
       juce::Image::BitmapData bd(comp, juce::Image::BitmapData::readWrite);
-      if (bd.pixelStride == 4)
+      if (bd.pixelStride == 4) {
+        const auto rf = visualizer->reactive();
+        if (fx.punch)
+          dawcast::zoomRegion(bd.data, bd.lineStride, {0, 0, fw, fh}, dawcast::punchScale(rf), zoomScratch);
+        if (fx.tint) {
+          const uint8_t col[3] = {(uint8_t)(fxColour & 0xff), (uint8_t)((fxColour >> 8) & 0xff),
+                                  (uint8_t)((fxColour >> 16) & 0xff)};
+          dawcast::fillRectBlend(bd.data, bd.lineStride, fw, fh, 0, 0, fw, fh, col, dawcast::tintAmount(rf));
+        }
         visualizer->render(bd.data, bd.lineStride, fw, fh);
+        if (fx.sparks)
+          visualizer->renderSparks(bd.data, bd.lineStride, fw, fh);
+      }
     }
   }
   g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
@@ -650,8 +661,11 @@ void FramePreview::paint(juce::Graphics &g) {
     }
     const auto r = dawcast::pipRect(outW, outH, p);
     pipBox = {(float)r.x, (float)r.y, (float)r.w, (float)r.h};
-    const juce::Rectangle<float> pr(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
-                                    (float)r.w * sx, (float)r.h * sx);
+    auto pr = juce::Rectangle<float>(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
+                                     (float)r.w * sx, (float)r.h * sx);
+    if (fx.bounce && visualizer != nullptr) // swell on the kick, like the recording
+      pr = pr.withSizeKeepingCentre(pr.getWidth() * (float)dawcast::bounceScale(visualizer->reactive().kick),
+                                    pr.getHeight() * (float)dawcast::bounceScale(visualizer->reactive().kick));
     juce::Path shape;
     if (p.circle)
       shape.addEllipse(pr);
@@ -681,8 +695,14 @@ void FramePreview::paint(juce::Graphics &g) {
 
   // Caption — the recorder's own renderer, scaled.
   captionBox = {};
-  if (caption.isNotEmpty())
-    dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle, zone, &captionBox);
+  if (caption.isNotEmpty()) {
+    int words = -1; // word pop: loops in the preview so you can see it
+    if (fx.wordPop && visualizer != nullptr) {
+      const int n = dawcast::captionWordCount(caption);
+      words = n > 0 ? juce::jmin(n, visualizer->reactive().hits % (n + 4)) : -1;
+    }
+    dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle, zone, &captionBox, words);
+  }
 
   // While dragging: outline what's being moved.
   if (dragWhat != DragWhat::None) {

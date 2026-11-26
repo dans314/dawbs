@@ -153,6 +153,8 @@ private:
   dawcast::ui::SegmentedControl sizeModeControl{{"Small", "Medium", "High", "Max"}};
   dawcast::ui::OutlineButton folderButton{"", true};
   dawcast::ui::ToggleTag wavTag{"AUDIO WAV"};
+  dawcast::ui::ToggleTag bounceTag{"BOUNCE"}, punchTag{"PUNCH"}, tintTag{"TINT"}, sparksTag{"SPARKS"};
+  dawcast::ui::ToggleTag wordPopTag{"WORDS POP IN ON THE BEAT"};
   dawcast::ui::ToggleTag cameraFileTag{"CAMERA FILE"};
   dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};
   dawcast::ui::SegmentedControl trimControl{{"Off", "2s", "5s", "10s"}};

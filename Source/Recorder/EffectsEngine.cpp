@@ -2,6 +2,7 @@
 
 void EffectsEngine::configure(const Config &cfg) {
   config = cfg;
+  vis = dawcast::AudioVisualizer(); // fresh state (hit count, sparks) for every take
   vis.configure(cfg.visualizer, cfg.sampleRate);
   std::lock_guard<std::mutex> lk(audioLock);
   ring.assign((size_t)juce::jmax(8192.0, cfg.sampleRate * 2.0), 0.0f);
@@ -12,7 +13,7 @@ void EffectsEngine::configure(const Config &cfg) {
 }
 
 void EffectsEngine::pushAudio(const juce::AudioBuffer<float> &chunk, double hostSeconds) {
-  if (config.visualizer.style == 0)
+  if (!needsAudio())
     return; // nothing needs the audio
   std::lock_guard<std::mutex> lk(audioLock);
   if (ring.empty())
@@ -50,9 +51,16 @@ void EffectsEngine::analyseAt(double t) {
   vis.analyse(window.data(), (int)window.size(), dt);
 }
 
+dawcast::ReactiveFrame EffectsEngine::reactiveAt(double t) {
+  analyseAt(t);
+  return vis.reactive();
+}
+
 void EffectsEngine::draw(uint8_t *canvas, int stride, int w, int h, double t) {
-  if (config.visualizer.style == 0)
+  if (!needsFrames())
     return;
   analyseAt(t);
   vis.render(canvas, stride, w, h);
+  if (config.fx.sparks)
+    vis.renderSparks(canvas, stride, w, h);
 }

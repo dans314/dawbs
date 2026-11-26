@@ -104,7 +104,7 @@ struct TextStyle {
 inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
                         int outW, int outH, const juce::String &rawText,
                         const TextStyle &st, const SafeZone &zone = {},
-                        juce::Rectangle<float> *outBox = nullptr) {
+                        juce::Rectangle<float> *outBox = nullptr, int visibleWords = -1) {
   const juce::String text = st.caps ? rawText.trim().toUpperCase() : rawText.trim();
   if (text.isEmpty() || outW <= 0 || outH <= 0 || area.isEmpty())
     return;
@@ -172,13 +172,38 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
   const juce::Rectangle<float> boxRect(boxX, boxY, boxW, boxH);
   if (outBox != nullptr) // canvas pixels (for dragging in the preview)
     *outBox = boxRect;
+  if (visibleWords == 0)
+    return; // word pop: nothing yet
   if (st.box && st.boxOpacity > 0.0f) {
     g.setColour(juce::Colour(st.boxColour).withAlpha(st.boxOpacity));
     g.fillRoundedRectangle(boxRect, fontPx * st.boxRound);
   }
 
   juce::Path glyphs;
-  ga.createPath(glyphs);
+  if (visibleWords < 0) {
+    ga.createPath(glyphs);
+  } else {
+    // Word pop: only the first N words, in their final positions (the whole
+    // caption is laid out, so words never jump as more appear).
+    int word = -1;
+    bool gap = true;
+    float lastBaseline = -1.0e9f;
+    for (int i = 0; i < ga.getNumGlyphs(); ++i) {
+      const auto &gl = ga.getGlyph(i);
+      if (gl.isWhitespace()) {
+        gap = true;
+        continue;
+      }
+      if (gap || std::abs(gl.getBaselineY() - lastBaseline) > 1.0f)
+        ++word;
+      gap = false;
+      lastBaseline = gl.getBaselineY();
+      if (word < visibleWords)
+        gl.createPath(glyphs);
+    }
+    if (glyphs.isEmpty())
+      return;
+  }
 
   if (st.shadow > 0.0f) {
     juce::DropShadow ds(juce::Colours::black.withAlpha(0.75f * st.shadow),
@@ -194,6 +219,14 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
   }
   g.setColour(juce::Colour(st.colour));
   g.fillPath(glyphs);
+}
+
+/** Words in a caption, counted the way drawCaption's word pop counts them. */
+inline int captionWordCount(const juce::String &text) {
+  juce::StringArray w;
+  w.addTokens(text.trim(), " \t\n\r", "");
+  w.removeEmptyStrings();
+  return w.size();
 }
 
 // ─── Watermark, title card ──────────────────────────────

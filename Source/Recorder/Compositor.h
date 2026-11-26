@@ -174,6 +174,7 @@ struct Overlay {
   std::vector<uint8_t> bgra; ///< width * height * 4, premultiplied alpha
   int firstRow = 0;          ///< rows outside [firstRow, lastRow] are empty
   int lastRow = -1;
+  int originY = 0;           ///< canvas row of stored row 0 (a band overlay; 0 = full canvas)
 
   bool empty() const { return lastRow < firstRow; }
 
@@ -210,7 +211,7 @@ inline void blendOverlay(uint8_t *canvas, int canvasStride,
     return;
   for (int y = ov.firstRow; y <= ov.lastRow; ++y) {
     const uint8_t *src = ov.bgra.data() + static_cast<size_t>(y) * ov.width * 4;
-    uint8_t *dst = canvas + static_cast<size_t>(y) * canvasStride;
+    uint8_t *dst = canvas + static_cast<size_t>(y + ov.originY) * canvasStride;
     for (int x = 0; x < ov.width; ++x, src += 4, dst += 4) {
       const unsigned a = src[3];
       if (a == 0)

@@ -56,6 +56,8 @@ struct FFmpegMuxer::Impl {
   dawcast::Rect pipDst;
   bool pipValid = false;
   dawcast::PipMask pipMask; // bubble shape, rebuilt only when its size changes
+  std::array<dawcast::PipMask, 13> bounceMasks; // one per bounce step (+0..12%)
+  std::vector<uint8_t> bounceBuf, zoomScratch;
   // Guards the bubble image so camera / video frames can be fed in without
   // the muxer-wide lock (the screen capture no longer waits for them).
   juce::CriticalSection pipLock;
@@ -646,6 +648,23 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   sws_scale(sws, srcData.data(), srcLinesize.data(), 0, crop.h, dstData.data(),
             dstLinesize.data());
 
+  // 1b) audio-reactive screen effects (under the bubble and the text)
+  dawcast::ReactiveFrame rf;
+  const bool reactive = st.reactive && st.fx.any();
+  if (reactive)
+    rf = st.reactive(timestampSeconds);
+  if (reactive && st.fx.punch)
+    dawcast::zoomRegion(impl->canvas.data(), impl->canvasStride, plan.dst, dawcast::punchScale(rf),
+                        impl->zoomScratch);
+  if (reactive && st.fx.tint) {
+    const float a = dawcast::tintAmount(rf);
+    const uint8_t col[3] = {(uint8_t)(st.fxColour & 0xff), (uint8_t)((st.fxColour >> 8) & 0xff),
+                            (uint8_t)((st.fxColour >> 16) & 0xff)};
+    if (a > 0.01f)
+      dawcast::fillRectBlend(impl->canvas.data(), impl->canvasStride, outW, outH, plan.dst.x, plan.dst.y,
+                             plan.dst.w, plan.dst.h, col, a);
+  }
+
   // 2) overlay feed: bubble, or the other half of a split
   {
     const juce::ScopedLock pipGuard(impl->pipLock); // only while blending the bubble
@@ -668,11 +687,29 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
                                impl->pipDst.x - thick / 2, 0, thick, outH, ring, 1.0f);
     } else {
       const float ringPx = juce::jmax(2.0f, (float)outW * 0.004f);
-      if (!impl->pipMask.matches(impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx))
-        dawcast::buildPipMask(impl->pipMask, impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx);
-      dawcast::blendPipMasked(impl->canvas.data(), impl->canvasStride, outW, outH,
-                              impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
-                              impl->pipMask, ring);
+      const double sc = reactive && st.fx.bounce ? dawcast::bounceScale(rf.kick) : 1.0;
+      const int step = (int)std::lround((sc - 1.0) * 100.0);
+      if (step > 0 && step < (int)impl->bounceMasks.size()) {
+        // Bounce: the bubble swells about its centre on the kick, kept on canvas.
+        const auto &d = impl->pipDst;
+        const int bw = juce::jmin(outW, (int)std::lround(d.w * sc));
+        const int bh = juce::jmin(outH, (int)std::lround(d.h * sc));
+        dawcast::Rect b{juce::jlimit(0, outW - bw, d.x + d.w / 2 - bw / 2),
+                        juce::jlimit(0, outH - bh, d.y + d.h / 2 - bh / 2), bw, bh};
+        impl->bounceBuf.resize(static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4);
+        dawcast::scaleNearest(impl->pipBuf.data(), d.w, d.h, d.w * 4, impl->bounceBuf.data(), bw, bh);
+        auto &m = impl->bounceMasks[(size_t)step];
+        if (!m.matches(bw, bh, st.pip.circle, ringPx))
+          dawcast::buildPipMask(m, bw, bh, st.pip.circle, ringPx);
+        dawcast::blendPipMasked(impl->canvas.data(), impl->canvasStride, outW, outH,
+                                impl->bounceBuf.data(), bw * 4, b, m, ring);
+      } else {
+        if (!impl->pipMask.matches(impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx))
+          dawcast::buildPipMask(impl->pipMask, impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx);
+        dawcast::blendPipMasked(impl->canvas.data(), impl->canvasStride, outW, outH,
+                                impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
+                                impl->pipMask, ring);
+      }
     }
   }
   }
@@ -685,6 +722,12 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   const auto &overlay = st.overlay;
   if (overlay && !overlay->empty() && overlay->width == outW && overlay->height == outH)
     dawcast::blendOverlay(impl->canvas.data(), impl->canvasStride, *overlay);
+  // 4b) word pop: one more caption word per hit
+  if (reactive && !st.wordOverlays.empty() && rf.hits > 0) {
+    const auto &wo = st.wordOverlays[(size_t)juce::jmin(rf.hits, (int)st.wordOverlays.size()) - 1];
+    if (wo && !wo->empty() && wo->width == outW && wo->originY + wo->height <= outH)
+      dawcast::blendOverlay(impl->canvas.data(), impl->canvasStride, *wo);
+  }
 
   // 5) title card over the first seconds (fades out over its last 0.4 s)
   if (st.titleOverlay && t < st.titleSeconds && st.titleOverlay->width == outW &&

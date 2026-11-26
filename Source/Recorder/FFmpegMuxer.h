@@ -50,6 +50,15 @@ public:
      *  draws into the BGRA canvas for the frame at host time `t`. */
     std::function<void(uint8_t *canvas, int stride, int w, int h, double t)> frameEffects;
 
+    /** Audio-reactive extras: `reactive` reports the music at a frame's
+     *  host time (kick / drop / bass / hit count). */
+    std::function<dawcast::ReactiveFrame(double hostSeconds)> reactive;
+    dawcast::ReactiveFx fx;
+    uint32_t fxColour = 0xffa7d8d4; ///< ARGB, tint colour
+    /** Word pop: [k] = the caption with its first k+1 words (band overlays);
+     *  `overlay` then carries only the watermark. */
+    std::vector<std::shared_ptr<const dawcast::Overlay>> wordOverlays;
+
     /** Full-canvas title card shown for the first `titleSeconds`. */
     std::shared_ptr<const dawcast::Overlay> titleOverlay;
     double titleSeconds = 0.0;
