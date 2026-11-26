@@ -57,7 +57,7 @@ int main(){
     printf("pip ok\n"); }
   // follow mouse
   { CropBox b{0.5,0.5,0.4};
-    auto n = followStep(b, 0.52, 0.5, 1920,1080,1080,1920); assert(std::abs(n.centreX-0.5)<1e-6); // inside dead zone: no move
+    auto n = followStep(b, 0.505, 0.5, 1920,1080,1080,1920); assert(std::abs(n.centreX-0.5)<1e-6); // inside dead zone: no move
     for (int i=0;i<200;++i) b = followStep(b, 0.95, 0.5, 1920,1080,1080,1920);
     assert(b.centreX > 0.8); // followed right
     auto r = cropRectFor(1920,1080,1080,1920,b); assert(r.x + r.w <= 1920.0001); // stays on screen

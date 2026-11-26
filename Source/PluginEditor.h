@@ -86,6 +86,9 @@ private:
   dawcast::ui::RecordButton recordButton;
   dawcast::ui::TextLink pauseLink{juce::String::fromUTF8("\xe2\x9d\x9a\xe2\x9d\x9a PAUSE"), true};
   dawcast::ui::LevelMeter levelMeter;
+  dawcast::ui::TextLink sizeLink{"", true}; ///< footer: GUI size presets
+  void showSizeMenu();
+  void updateSizeLink();
 
   // Page tabs
   dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Text", "Export"}};

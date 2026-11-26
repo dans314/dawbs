@@ -15,6 +15,7 @@
 #include "Reburn.h"
 #include "../PreviewProtocol.h"
 #include "../Caption.h"
+#include "../SessionName.h"
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreMedia/CoreMedia.h>
@@ -46,13 +47,35 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
         juce::AudioBuffer<float> chunk(buf.getArrayOfWritePointers(),
                                        DawCastShm::kNumChannels, got);
         effects.pushAudio(chunk, chunkHostTimeSecs);
-        juce::ScopedLock sl(muxerLock);
-        muxer.writeAudioSamples(chunk, chunkHostTimeSecs);
+        // Never wait for the video thread here: the shared ring only holds
+        // ~1.4 s, and blocking while a big frame is encoded made it overflow
+        // (audible glitches). Queue the audio and hand it over whenever the
+        // muxer is free.
+        pending.push_back({juce::AudioBuffer<float>(chunk), chunkHostTimeSecs});
+        flushPending(false);
       } else {
-        juce::Thread::sleep(5);
+        flushPending(false);
+        juce::Thread::sleep(3);
       }
     }
+    flushPending(true);
   }
+
+  void flushPending(bool force) {
+    if (pending.empty())
+      return;
+    // Force when stopping, or if the backlog grows past ~2 s.
+    const bool mustWait = force || pending.size() > 96;
+    if (mustWait)
+      muxerLock.enter();
+    else if (!muxerLock.tryEnter())
+      return;
+    for (auto &p : pending)
+      muxer.writeAudioSamples(p.first, p.second);
+    muxerLock.exit();
+    pending.clear();
+  }
+  std::vector<std::pair<juce::AudioBuffer<float>, double>> pending;
 
   AudioReceiver &receiver;
   FFmpegMuxer &muxer;
@@ -68,10 +91,12 @@ struct RecorderApp::FrameRepeater : public juce::Thread {
                                            periodMs(1000.0 / juce::jmax(1, fps)) {}
   void run() override {
     while (!threadShouldExit()) {
-      wait(juce::jmax(2, (int)(periodMs * 0.5)));
+      wait(50);
       const double now = juce::Time::getMillisecondCounterHiRes();
-      if (now - app.lastScreenFrameMs.load() < periodMs * 1.5)
-        continue; // the screen is sending frames itself
+      // Only when the screen has been still for a while (ScreenCaptureKit
+      // sends nothing then); 10 repeats a second is plenty for a still image.
+      if (now - app.lastScreenFrameMs.load() < 250.0)
+        continue;
       CVPixelBufferRef pb = nullptr;
       {
         const juce::SpinLock::ScopedLockType l(app.lastFrameLock);
@@ -83,7 +108,7 @@ struct RecorderApp::FrameRepeater : public juce::Thread {
         continue;
       app.writeScreenFrame(pb, RecorderApp::hostNowSeconds());
       CVPixelBufferRelease(pb);
-      app.lastScreenFrameMs = now; // pace the repeats at the frame rate
+      app.lastScreenFrameMs = now - 150.0; // next repeat in ~100 ms
     }
   }
   RecorderApp &app;
@@ -472,6 +497,14 @@ void RecorderApp::handleCommand(const juce::String &jsonStr) {
     stopPreview();
   else if (cmd == "list_sources")
     listSources();
+  else if (cmd == "session_info") {
+    const auto title = ScreenRecorder::mainWindowTitle(parsed["bundleId"].toString().toStdString());
+    juce::DynamicObject::Ptr o(new juce::DynamicObject());
+    o->setProperty("status", "session");
+    o->setProperty("title", juce::String::fromUTF8(title.c_str()));
+    o->setProperty("name", dawcast::sessionNameFromTitle(juce::String::fromUTF8(title.c_str())));
+    ipcServer->sendStatus(juce::JSON::toString(juce::var(o.get()), true));
+  }
   else if (cmd == "quit")
     quit(); // プラグイン(DAW)が終了する際にプロセスを正常終了させる
 }
@@ -551,6 +584,16 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
 
   // ── 出力ファイルパスを確定 ─────────────────────────────────────
   fileBase = OutputManager::sanitise(json["fileBase"].toString());
+  if (static_cast<bool>(json["fileBaseAuto"])) {
+    // The recorder can read the DAW's window title (the plug-in can't when
+    // the DAW runs plug-ins in a helper process, as Bitwig does).
+    juce::String session = dawcast::sessionNameFromTitle(juce::String::fromUTF8(
+        ScreenRecorder::mainWindowTitle(json["applicationBundleId"].toString().toStdString()).c_str()));
+    if (session.isEmpty())
+      session = json["sessionHint"].toString();
+    fileBase = OutputManager::sanitise(
+        dawcast::defaultFileBase(session, static_cast<double>(json["bpm"])));
+  }
   if (fileBase.isEmpty())
     fileBase = "Session - DAWBS";
   const int platform = dawcast::platformFromString(json["platform"].toString().toStdString());

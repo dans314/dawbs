@@ -137,6 +137,10 @@ public:
    *  capture has started. Used to map the mouse onto the frame. */
   void getCaptureBounds(double &x, double &y, double &w, double &h) const noexcept;
 
+  /** Title of the biggest on-screen window of the app with this bundle id
+   *  (the DAW's project window). Needs Screen Recording permission. */
+  static std::string mainWindowTitle(const std::string &bundleID);
+
   /** Connected displays, main display first. */
   static std::vector<ScreenRecorderDisplayInfo> listDisplays();
 

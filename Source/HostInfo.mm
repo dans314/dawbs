@@ -41,3 +41,49 @@ juce::String getHostSessionName() {
   }
   return {};
 }
+
+// ─── Which app is "the DAW" ──────────────────────────────────────
+// Some DAWs run plug-ins in a separate helper process (Bitwig's
+// "plugin.host", Logic's AU hosting service). Recording that helper would
+// capture only the plug-in windows (DawBS itself: a mirror). Walk up to the
+// parent app that has a Dock icon instead.
+#include <sys/sysctl.h>
+#include <unistd.h>
+
+static pid_t parentPid(pid_t p) {
+  struct kinfo_proc info;
+  size_t len = sizeof(info);
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, p};
+  if (sysctl(mib, 4, &info, &len, nullptr, 0) != 0 || len == 0)
+    return 0;
+  return info.kp_eproc.e_ppid;
+}
+
+juce::String getDawBundleId() {
+  static juce::String cached; // the host never changes during a session
+  if (cached.isNotEmpty())
+    return cached;
+  cached = [] () -> juce::String {
+  @autoreleasepool {
+    NSString *own = [[NSBundle mainBundle] bundleIdentifier];
+    // Parents first: a helper process may itself look like an app.
+    pid_t p = parentPid(getpid());
+    for (int i = 0; i < 8 && p > 1; ++i) {
+      NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:p];
+      if (app != nil && app.activationPolicy == NSApplicationActivationPolicyRegular &&
+          app.bundleIdentifier.length > 0)
+        return juce::String::fromUTF8(app.bundleIdentifier.UTF8String);
+      p = parentPid(p);
+    }
+    if (own != nil) {
+      if ([own hasPrefix:@"com.bitwig."])
+        return "com.bitwig.BitwigStudio";
+      if ([own containsString:@"AUHostingService"] || [own containsString:@"audiounit"])
+        return "com.apple.logic10";
+      return juce::String::fromUTF8(own.UTF8String);
+    }
+  }
+  return {};
+  }();
+  return cached;
+}

@@ -76,6 +76,9 @@ public:
   /** Recorded time so far, paused stretches left out (ms). */
   juce::int64 getElapsedMs() const noexcept;
 
+  /** Asks the recorder for the DAW's project name (it can read the DAW's
+   *  window title; a sandboxed plug-in can't). */
+  void requestSessionInfo();
   /** "<session> <bpm>BPM - DAWBS", or the user's own name. */
   juce::String currentFileBase() const;
   juce::String autoFileBase() const;
@@ -250,6 +253,7 @@ private:
   juce::String windowLabel, cameraId, cameraLabel;
   juce::String overlaySource{"off"};
   juce::String overlayFile;
+  juce::String recorderSessionName; ///< from the recorder ("session" status)
   juce::int64 displayId{0};
   juce::String displayLabel;
   bool snapToGrid{false};

@@ -120,28 +120,41 @@ void CameraRecorder::start(const std::string &uniqueID) {
       return;
     }
 
+    juce::Logger::writeToLog("CameraRecorder: opening " +
+                             juce::String(device.localizedName.UTF8String) + " (auth " +
+                             juce::String((int)[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) + ")");
     NSError *err = nil;
     AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device
                                                                         error:&err];
     if (input == nil) {
+      juce::Logger::writeToLog("CameraRecorder: input failed: " +
+                               juce::String(err ? err.localizedDescription.UTF8String : "?") +
+                               " (" + juce::String(err ? (int)err.code : 0) + ")");
       implPtr->starting = false;
       implPtr->fail("camera_open_failed");
       return;
     }
 
+    // Add the camera FIRST, then pick a size it supports. (Setting 1080p
+    // before adding a 720p camera made canAddInput fail: "camera_open_failed".)
     AVCaptureSession *session = [[AVCaptureSession alloc] init];
     [session beginConfiguration];
-    if ([session canSetSessionPreset:AVCaptureSessionPreset1920x1080])
-      session.sessionPreset = AVCaptureSessionPreset1920x1080;
-    else
-      session.sessionPreset = AVCaptureSessionPresetHigh;
     if (![session canAddInput:input]) {
       [session commitConfiguration];
+      juce::Logger::writeToLog("CameraRecorder: session refused the camera input");
       implPtr->starting = false;
       implPtr->fail("camera_open_failed");
       return;
     }
     [session addInput:input];
+    for (AVCaptureSessionPreset preset in @[ AVCaptureSessionPreset1920x1080,
+                                              AVCaptureSessionPreset1280x720,
+                                              AVCaptureSessionPresetHigh ])
+      if ([session canSetSessionPreset:preset]) {
+        session.sessionPreset = preset;
+        juce::Logger::writeToLog("CameraRecorder: preset " + juce::String(preset.UTF8String));
+        break;
+      }
 
     AVCaptureVideoDataOutput *videoOut = [[AVCaptureVideoDataOutput alloc] init];
     videoOut.videoSettings = @{
@@ -161,6 +174,7 @@ void CameraRecorder::start(const std::string &uniqueID) {
     [videoOut setSampleBufferDelegate:delegate queue:implPtr->queue];
     if (![session canAddOutput:videoOut]) {
       [session commitConfiguration];
+      juce::Logger::writeToLog("CameraRecorder: session refused the video output");
       implPtr->starting = false;
       implPtr->fail("camera_open_failed");
       return;

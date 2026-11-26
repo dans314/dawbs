@@ -125,8 +125,8 @@ inline CropRectF cropRectFor(int srcW, int srcH, int outW, int outH,
  * `ease` is the fraction of the remaining distance covered per step.
  */
 inline CropBox followStep(CropBox box, double cursorX, double cursorY, int srcW,
-                          int srcH, int outW, int outH, double ease = 0.12,
-                          double deadZone = 0.35) {
+                          int srcH, int outW, int outH, double ease = 0.2,
+                          double deadZone = 0.12) {
   const CropRectF r = cropRectFor(srcW, srcH, outW, outH, box);
   if (r.w <= 0 || r.h <= 0)
     return box;
@@ -138,6 +138,10 @@ inline CropBox followStep(CropBox box, double cursorX, double cursorY, int srcW,
   else if (cursorX < cx - halfW) tx = cursorX + halfW;
   if (cursorY > cy + halfH) ty = cursorY - halfH;
   else if (cursorY < cy - halfH) ty = cursorY + halfH;
+  // Cursor outside the frame altogether: catch up fast so it's never lost.
+  const bool outside = std::abs(cursorX - cx) > r.w * 0.5 / srcW || std::abs(cursorY - cy) > r.h * 0.5 / srcH;
+  if (outside)
+    ease = std::max(ease, 0.45);
   box.centreX = cx + (tx - cx) * ease;
   box.centreY = cy + (ty - cy) * ease;
   // Normalise so the stored centre matches the clamped box.

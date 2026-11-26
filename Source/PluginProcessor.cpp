@@ -313,6 +313,9 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
     ex->setProperty("pipAspect", juce::jlimit(0.3, 1.8, aspect));
     ex->setProperty("pipFit", overlaySource != "camera" && !pipCircle);
     ex->setProperty("fileBase", currentFileBase());
+    ex->setProperty("fileBaseAuto", quickEdits.fileName.trim().isEmpty());
+    ex->setProperty("sessionHint", getHostSessionName());
+    ex->setProperty("bpm", hostBpm.load());
     ex->setProperty("displayId", displayId);
   }
   p.pipCorner = pipCorner;
@@ -364,21 +367,28 @@ void DawCastProcessor::outputDimensions(int preset, int q, int &w,
 }
 
 juce::String DawCastProcessor::getHostBundleID() noexcept {
-  // プラグインをホストしているアプリ（DAW）の Bundle ID を CFBundle
-  // から取得する。
-  if (CFBundleRef main = CFBundleGetMainBundle()) {
-    if (CFStringRef bid = CFBundleGetIdentifier(main)) {
-      std::string buf(256, '\0');
-      if (CFStringGetCString(bid, buf.data(), static_cast<CFIndex>(buf.size()),
-                             kCFStringEncodingUTF8))
-        return juce::String::fromUTF8(buf.c_str());
-    }
-  }
-  return {};
+  // The DAW app itself (not a plug-in helper process): see HostInfo.mm.
+  return getDawBundleId();
 }
 
 juce::String DawCastProcessor::autoFileBase() const {
-  return dawcast::defaultFileBase(getHostSessionName(), hostBpm.load());
+  juce::String session;
+  {
+    const juce::SpinLock::ScopedLockType sl(uiLock);
+    session = recorderSessionName;
+  }
+  if (session.isEmpty())
+    session = getHostSessionName(); // DAWs that host plug-ins in-process
+  return dawcast::defaultFileBase(session, hostBpm.load());
+}
+
+void DawCastProcessor::requestSessionInfo() {
+  if (!ipcClient.isConnected())
+    return;
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "session_info");
+  obj->setProperty("bundleId", getHostBundleID());
+  ipcClient.sendCommand(juce::var(obj));
 }
 
 juce::String DawCastProcessor::currentFileBase() const {
@@ -552,6 +562,9 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     stopping.store(false);
     recordingStartMs.store(0);
     ringBuffer.clearRecordingStart();
+  } else if (status == "session") {
+    const juce::SpinLock::ScopedLockType sl(uiLock);
+    recorderSessionName = v["name"].toString();
   } else if (status == "capture_bounds") {
     juce::StringArray p;
     p.addTokens(v["rect"].toString(), ",", "");

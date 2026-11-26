@@ -94,6 +94,19 @@ static CGFloat overlapArea(CGRect a, CGRect b) {
   return CGRectIsNull(r) ? 0 : r.size.width * r.size.height;
 }
 
+/** DawBS's own windows (plug-in panel, big preview): never record them,
+ *  or the preview films itself. */
+static NSArray<SCWindow *> *ownWindows(SCShareableContent *content) {
+  NSMutableArray<SCWindow *> *out = [NSMutableArray array];
+  for (SCWindow *w in content.windows) {
+    NSString *t = w.title;
+    if (t.length > 0 && ([t rangeOfString:@"DawBS" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                         [t rangeOfString:@"DawCast" options:NSCaseInsensitiveSearch].location != NSNotFound))
+      [out addObject:w];
+  }
+  return out;
+}
+
 static SCDisplay *chooseDisplay(SCShareableContent *content,
                                 const ScreenRecorderApplicationTarget &target,
                                 bool forWindow) {
@@ -219,7 +232,7 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                      filter = [[SCContentFilter alloc]
                                                initWithDisplay:display
                                          includingApplications:@[ targetApp ]
-                                              exceptingWindows:@[]];
+                                              exceptingWindows:ownWindows(content)];
                                      juce::Logger::writeToLog(
                                          "ScreenRecorder: capturing app: " +
                                          juce::String(targetApp.bundleIdentifier
@@ -265,7 +278,7 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                    // でトリミングする
                                    filter = [[SCContentFilter alloc]
                                         initWithDisplay:display
-                                       excludingWindows:@[]];
+                                       excludingWindows:ownWindows(content)];
                                  }
 
                                  implPtr->boundsW = srcW;
@@ -484,6 +497,42 @@ void ScreenRecorder::listWindows(
                                  }
                                  done(std::move(list));
                                }];
+}
+
+std::string ScreenRecorder::mainWindowTitle(const std::string &bundleID) {
+  if (bundleID.empty())
+    return {};
+  std::string best;
+  @autoreleasepool {
+    NSString *bid = [NSString stringWithUTF8String:bundleID.c_str()];
+    NSMutableSet<NSNumber *> *pids = [NSMutableSet set];
+    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:bid])
+      [pids addObject:@(app.processIdentifier)];
+    if (pids.count == 0)
+      return {};
+    CFArrayRef list = CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+    if (list == nullptr)
+      return {};
+    double bestArea = 0;
+    for (NSDictionary *w in (__bridge NSArray *)list) {
+      if (![pids containsObject:w[(id)kCGWindowOwnerPID]] || [w[(id)kCGWindowLayer] intValue] != 0)
+        continue;
+      NSString *name = w[(id)kCGWindowName];
+      if (name.length == 0)
+        continue;
+      CGRect r;
+      if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r))
+        continue;
+      const double area = r.size.width * r.size.height;
+      if (area > bestArea) {
+        bestArea = area;
+        best = name.UTF8String;
+      }
+    }
+    CFRelease(list);
+  }
+  return best;
 }
 
 std::vector<ScreenRecorderDisplayInfo> ScreenRecorder::listDisplays() {

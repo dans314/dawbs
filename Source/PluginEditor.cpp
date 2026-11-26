@@ -152,6 +152,10 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   content.addChildComponent(pauseLink);
   content.addAndMakeVisible(levelMeter);
 
+  sizeLink.setTooltip("Window size");
+  sizeLink.onClick = [this] { showSizeMenu(); };
+  content.addAndMakeVisible(sizeLink);
+
   // ─── Tabs ─────────────────────────────────────────────────
   pageTabs.onChange = [this](int i) { setPage(i); };
   content.addAndMakeVisible(pageTabs);
@@ -426,12 +430,14 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   startTimerHz(30);
 
   // Scalable: drag the corner; the whole panel scales with the window.
+  // First open: 125% (1200 x 800). After that, whatever size you left it at.
+  // (Read it before setResizeLimits, which resizes to the minimum first.)
+  const int savedW = processorRef.getEditorWidth();
+  const int startW = juce::jlimit(kW / 2, kW * 2, savedW > 0 ? savedW : kW * 5 / 4);
   setResizable(true, true);
-  setResizeLimits(kW * 3 / 4, kH * 3 / 4, kW * 2, kH * 2);
+  setResizeLimits(kW / 2, kH / 2, kW * 2, kH * 2);
   if (auto *c = getConstrainer())
     c->setFixedAspectRatio((double)kW / kH);
-  const int startW = juce::jlimit(kW * 3 / 4, kW * 2,
-                                  processorRef.getEditorWidth() > 0 ? processorRef.getEditorWidth() : kW);
   setSize(startW, juce::roundToInt(startW * (double)kH / kW));
 }
 
@@ -486,6 +492,25 @@ void DawCastEditor::setCropFromUi(const dawcast::CropBox &in) {
   cropXSlider.setValue(processorRef.getCropCentreX(), juce::dontSendNotification);
   cropYSlider.setValue(processorRef.getCropCentreY(), juce::dontSendNotification);
   refreshPreview();
+}
+
+void DawCastEditor::showSizeMenu() {
+  juce::PopupMenu menu;
+  menu.addSectionHeader("WINDOW SIZE");
+  const int current = juce::roundToInt(100.0 * getWidth() / kW);
+  for (int pct = 50; pct <= 200; pct += 25)
+    menu.addItem(pct, juce::String(pct) + "%", true, std::abs(pct - current) <= 2);
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sizeLink),
+                     [safe = juce::Component::SafePointer<DawCastEditor>(this)](int pct) {
+                       if (safe == nullptr || pct <= 0)
+                         return;
+                       safe->setSize(kW * pct / 100, kH * pct / 100);
+                     });
+}
+
+void DawCastEditor::updateSizeLink() {
+  sizeLink.setButtonText("SIZE " + juce::String(juce::roundToInt(100.0 * getWidth() / kW)) +
+                         juce::String::fromUTF8("% \xe2\x96\xbe"));
 }
 
 void DawCastEditor::togglePopout() {
@@ -972,6 +997,8 @@ void DawCastEditor::timerCallback() {
     }
   }
 
+  if (tick % 120 == 1) // DAW project name for file names (every ~4 s)
+    processorRef.requestSessionInfo();
   if (tick % 5 == 0)
     slowUpdate();
 }
@@ -1197,7 +1224,7 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
                         juce::String(processorRef.getCurrentSampleRate() / 1000.0, 1) + " kHz";
     if (processorRef.getHostBpm() > 0)
       left << "  |  " << juce::roundToInt(processorRef.getHostBpm()) << " BPM";
-    left << "  |  master bus, no virtual audio device";
+    left << "  |  master bus";
     g.drawText(left, r, juce::Justification::centredLeft);
 
     const bool rec = processorRef.isRecording();
@@ -1231,12 +1258,14 @@ void DawCastEditor::resized() {
   content.setTransform(juce::AffineTransform::scale(scale));
   if (getWidth() > 0)
     processorRef.setEditorWidth(getWidth());
+  updateSizeLink();
   layoutContent();
 }
 
 void DawCastEditor::layoutContent() {
   auto all = juce::Rectangle<int>(0, 0, kW, kH);
   footerArea = all.removeFromBottom(kFooterH);
+  sizeLink.setBounds(footerArea.getRight() - kPad - 130 - 120, footerArea.getY(), 120, kFooterH);
   leftPanel = all.removeFromLeft(kLeftW);
   bandArea = all.removeFromLeft(kBandW);
   rightPanel = all;
