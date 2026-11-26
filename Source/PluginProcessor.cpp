@@ -205,6 +205,9 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("overlaySource", overlaySource);
   xml->setAttribute("overlayFile", overlayFile);
   xml->setAttribute("editorWidth", editorWidth);
+  xml->setAttribute("displayId", juce::String(displayId));
+  xml->setAttribute("displayLabel", displayLabel);
+  xml->setAttribute("snapToGrid", snapToGrid ? 1 : 0);
   xml->setAttribute("quickEdits", juce::JSON::toString(quickEdits.toVar(), true));
   xml->setAttribute("pipCorner", pipCorner);
   xml->setAttribute("pipSize", pipSize);
@@ -245,6 +248,9 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
       overlaySource = "off"; // window / screen overlays were removed
     setOverlayFile(xml->getStringAttribute("overlayFile"));
     editorWidth = xml->getIntAttribute("editorWidth", 0);
+    displayId = xml->getStringAttribute("displayId", "0").getLargeIntValue();
+    displayLabel = xml->getStringAttribute("displayLabel");
+    snapToGrid = xml->getIntAttribute("snapToGrid", 0) != 0;
     if (xml->hasAttribute("quickEdits"))
       quickEdits = dawcast::QuickEdits::fromVar(juce::JSON::parse(xml->getStringAttribute("quickEdits")));
     quickEdits.replaySeconds = 0.0; // replay is never re-armed on load
@@ -307,6 +313,7 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
     ex->setProperty("pipAspect", juce::jlimit(0.3, 1.8, aspect));
     ex->setProperty("pipFit", overlaySource != "camera" && !pipCircle);
     ex->setProperty("fileBase", currentFileBase());
+    ex->setProperty("displayId", displayId);
   }
   p.pipCorner = pipCorner;
   p.pipSize = pipSizeFraction(pipSize);
@@ -446,8 +453,7 @@ void DawCastProcessor::startRecordingFromSettings() {
   IPCClient::StartParams params;
   params.sampleRate = currentSampleRate;
   params.captureMode = captureMode == "region" ? juce::String("display") : captureMode;
-  if (params.captureMode == "application")
-    params.applicationBundleId = getHostBundleID();
+  params.applicationBundleId = getHostBundleID(); // also picks the display
   startRecording(params);
   replayActive.store(quickEdits.replaySeconds > 0.0 && recordingActive.load());
 }
@@ -546,6 +552,14 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     stopping.store(false);
     recordingStartMs.store(0);
     ringBuffer.clearRecordingStart();
+  } else if (status == "capture_bounds") {
+    juce::StringArray p;
+    p.addTokens(v["rect"].toString(), ",", "");
+    if (p.size() == 4) {
+      const juce::SpinLock::ScopedLockType sl(uiLock);
+      captureBounds = {p[0].getDoubleValue(), p[1].getDoubleValue(), p[2].getDoubleValue(),
+                       p[3].getDoubleValue()};
+    }
   } else if (status == "paused" || status == "resumed") {
     // state already set by pause/resumeRecording
   } else if (status == "processing") {
@@ -588,6 +602,9 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
         sourceWindows = *w;
       if (auto *c = v["cameras"].getArray())
         sourceCameras = *c;
+      sourceDisplays.clear();
+      if (auto *d = v["displays"].getArray())
+        sourceDisplays = *d;
     }
     ++sourcesSerial;
   } else if (status == "preview_error") {
@@ -653,7 +670,7 @@ void DawCastProcessor::syncPreview() {
   // Everything the preview depends on; resend only when it changes.
   const juce::String want =
       previewWanted.load()
-          ? mode + "|" + juce::String(windowId) + "|" + cameraId + "|" +
+          ? mode + "|" + juce::String(windowId) + "|" + juce::String(displayId) + "|" + cameraId + "|" +
                 (pip ? overlaySource + overlayFile : juce::String())
           : juce::String();
   juce::String sent;
@@ -673,14 +690,24 @@ void DawCastProcessor::syncPreview() {
   auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
   obj->setProperty("cmd", "preview_start");
   obj->setProperty("captureMode", mode);
-  if (mode == "application")
-    obj->setProperty("applicationBundleId", getHostBundleID());
+  obj->setProperty("applicationBundleId", getHostBundleID());
+  obj->setProperty("displayId", displayId);
   obj->setProperty("windowId", windowId);
   obj->setProperty("cameraId", cameraId);
   obj->setProperty("pipEnabled", pip);
   obj->setProperty("overlaySource", pip ? overlaySource : juce::String("off"));
   obj->setProperty("overlayFile", overlayFile);
   ipcClient.sendCommand(juce::var(obj));
+}
+
+juce::Array<juce::var> DawCastProcessor::getDisplays() const {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  return sourceDisplays;
+}
+
+juce::Rectangle<double> DawCastProcessor::getCaptureBounds() const {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  return captureBounds;
 }
 
 void DawCastProcessor::requestSources() {
@@ -713,6 +740,9 @@ juce::String DawCastProcessor::describeError(const juce::String &reason) {
            "again in a few seconds.";
   if (reason == "window_not_found")
     return "That window is gone (closed or moved off-screen). Pick the window again.";
+  if (reason == "camera_permission_pending")
+    return "macOS is asking to let DawBSRecorder use the camera. Click Allow "
+           "(the prompt may be behind your DAW window).";
   if (reason == "camera_permission_denied")
     return "Camera access is off for DawBSRecorder. Turn it on in System "
            "Settings > Privacy & Security > Camera, then try again.";

@@ -86,6 +86,60 @@ void ScreenRecorder::setErrorCallback(ErrorCallback callback) {
   impl->errorCallback = std::move(callback);
 }
 
+// ─── Which display to capture ─────────────────────────────────────
+// SCShareableContent lists displays in no useful order, so with a laptop
+// screen + an external monitor "the first one" is often the wrong one.
+static CGFloat overlapArea(CGRect a, CGRect b) {
+  const CGRect r = CGRectIntersection(a, b);
+  return CGRectIsNull(r) ? 0 : r.size.width * r.size.height;
+}
+
+static SCDisplay *chooseDisplay(SCShareableContent *content,
+                                const ScreenRecorderApplicationTarget &target,
+                                bool forWindow) {
+  // 1) Explicit choice from the plugin.
+  if (target.displayID != 0)
+    for (SCDisplay *d in content.displays)
+      if (d.displayID == target.displayID)
+        return d;
+  // 2) Window mode: the display under the window's centre.
+  if (forWindow && target.windowID != 0) {
+    for (SCWindow *w in content.windows)
+      if (w.windowID == target.windowID) {
+        const CGPoint c = CGPointMake(CGRectGetMidX(w.frame), CGRectGetMidY(w.frame));
+        for (SCDisplay *d in content.displays)
+          if (CGRectContainsPoint(CGDisplayBounds(d.displayID), c))
+            return d;
+      }
+  }
+  // 3) The display that shows most of the DAW's windows.
+  if (!target.bundleID.empty()) {
+    NSString *bid = [NSString stringWithUTF8String:target.bundleID.c_str()];
+    SCDisplay *best = nil;
+    CGFloat bestArea = 0;
+    for (SCDisplay *d in content.displays) {
+      const CGRect db = CGDisplayBounds(d.displayID);
+      CGFloat area = 0;
+      for (SCWindow *w in content.windows)
+        if (w.windowLayer == 0 && w.isOnScreen &&
+            [w.owningApplication.bundleIdentifier isEqualToString:bid])
+          area += overlapArea(db, w.frame);
+      if (area > bestArea) {
+        bestArea = area;
+        best = d;
+      }
+    }
+    if (best != nil)
+      return best;
+  }
+  // 4) The main display (the one with the menu bar).
+  const CGDirectDisplayID mainID = CGMainDisplayID();
+  for (SCDisplay *d in content.displays)
+    if (d.displayID == mainID)
+      return d;
+  return content.displays.firstObject;
+}
+
 bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                     int height, ApplicationTarget appTarget,
                                     RegionTarget region) {
@@ -114,8 +168,15 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                    return;
                                  }
 
-                                 SCDisplay *display =
-                                     content.displays.firstObject;
+                                 SCDisplay *display = chooseDisplay(
+                                     content, appTarget,
+                                     mode == ScreenRecorder::CaptureMode::Window);
+                                 juce::Logger::writeToLog(
+                                     "ScreenRecorder: display " +
+                                     juce::String((int)display.displayID) + " (" +
+                                     juce::String((int)display.width) + "x" +
+                                     juce::String((int)display.height) + ") of " +
+                                     juce::String((int)content.displays.count));
 
                                  // ─── SCContentFilter を mode に応じて構築
                                  // ─────────────────────────
@@ -423,6 +484,34 @@ void ScreenRecorder::listWindows(
                                  }
                                  done(std::move(list));
                                }];
+}
+
+std::vector<ScreenRecorderDisplayInfo> ScreenRecorder::listDisplays() {
+  // CoreGraphics only: safe from any thread.
+  std::vector<ScreenRecorderDisplayInfo> out;
+  CGDirectDisplayID ids[16];
+  uint32_t n = 0;
+  if (CGGetActiveDisplayList(16, ids, &n) != kCGErrorSuccess)
+    return out;
+  const CGDirectDisplayID mainID = CGMainDisplayID();
+  int external = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (CGDisplayIsInMirrorSet(ids[i]) && CGDisplayMirrorsDisplay(ids[i]) != kCGNullDirectDisplay)
+      continue; // a mirror of another display
+    ScreenRecorderDisplayInfo info;
+    info.displayID = ids[i];
+    const CGRect b = CGDisplayBounds(ids[i]);
+    info.width = (int)b.size.width;
+    info.height = (int)b.size.height;
+    info.isMain = ids[i] == mainID;
+    info.name = CGDisplayIsBuiltin(ids[i]) ? "Built-in display"
+                                            : "External display" + (++external > 1 ? " " + std::to_string(external) : std::string());
+    if (info.isMain)
+      out.insert(out.begin(), info);
+    else
+      out.push_back(info);
+  }
+  return out;
 }
 
 bool ScreenRecorder::hasScreenRecordingPermission() noexcept {

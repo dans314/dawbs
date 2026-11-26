@@ -134,6 +134,20 @@ public:
     cameraId = id;
     cameraLabel = label;
   }
+  /** Screen mode: which display (0 = where the DAW is). */
+  juce::int64 getDisplayId() const noexcept { return displayId; }
+  juce::String getDisplayLabel() const { return displayLabel; }
+  void setDisplay(juce::int64 id, const juce::String &label) {
+    displayId = id;
+    displayLabel = label;
+  }
+  juce::Array<juce::var> getDisplays() const;
+  /** Desktop area (global points) the live preview shows; empty if unknown. */
+  juce::Rectangle<double> getCaptureBounds() const;
+  /** Snap the focus box to a grid (thirds / eighths). */
+  bool getSnapToGrid() const noexcept { return snapToGrid; }
+  void setSnapToGrid(bool v) noexcept { snapToGrid = v; }
+
   /** Ask the recorder for windows + cameras; result arrives via getSources. */
   void requestSources();
   /** serial increments each time a new list arrives. */
@@ -236,6 +250,11 @@ private:
   juce::String windowLabel, cameraId, cameraLabel;
   juce::String overlaySource{"off"};
   juce::String overlayFile;
+  juce::int64 displayId{0};
+  juce::String displayLabel;
+  bool snapToGrid{false};
+  juce::Array<juce::var> sourceDisplays;
+  juce::Rectangle<double> captureBounds;
   juce::Image overlayImage;
   int editorWidth{0};
   std::atomic<bool> paused{false};

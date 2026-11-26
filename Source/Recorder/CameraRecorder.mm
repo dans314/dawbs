@@ -1,6 +1,7 @@
 #include "CameraRecorder.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
 
 // ─── Sample buffer delegate ───────────────────────────────────────
 
@@ -28,7 +29,8 @@ struct CameraRecorder::Impl {
   AVCaptureSession *session = nil;
   DawCastCameraOutput *output = nil;
   dispatch_queue_t queue = nil;
-  std::atomic<bool> running{false};
+  std::atomic<bool> running{false}, starting{false};
+  std::atomic<int> generation{0}; ///< bumped by every start / stop: stale starts bail out
   std::string device;
   juce::CriticalSection callbackLock;
   FrameCallback frameCallback;
@@ -92,14 +94,20 @@ std::vector<CameraDeviceInfo> CameraRecorder::listDevices() {
 }
 
 void CameraRecorder::start(const std::string &uniqueID) {
-  if (impl->running.load() && impl->device == uniqueID)
+  // Already running or starting this camera: nothing to do. (Starting twice
+  // made two capture sessions fight over the camera: no frames at all.)
+  if ((impl->running.load() || impl->starting.load()) && impl->device == uniqueID)
     return;
   stop();
   impl->device = uniqueID;
+  impl->starting = true;
   Impl *implPtr = impl.get();
   const std::string wanted = uniqueID;
+  const int gen = ++impl->generation;
 
   auto begin = ^{
+    if (implPtr->generation.load() != gen)
+      return; // stopped / restarted meanwhile
     AVCaptureDevice *device = nil;
     if (!wanted.empty())
       device = [AVCaptureDevice
@@ -107,6 +115,7 @@ void CameraRecorder::start(const std::string &uniqueID) {
     if (device == nil)
       device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
     if (device == nil) {
+      implPtr->starting = false;
       implPtr->fail("camera_not_found");
       return;
     }
@@ -115,6 +124,7 @@ void CameraRecorder::start(const std::string &uniqueID) {
     AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device
                                                                         error:&err];
     if (input == nil) {
+      implPtr->starting = false;
       implPtr->fail("camera_open_failed");
       return;
     }
@@ -127,6 +137,7 @@ void CameraRecorder::start(const std::string &uniqueID) {
       session.sessionPreset = AVCaptureSessionPresetHigh;
     if (![session canAddInput:input]) {
       [session commitConfiguration];
+      implPtr->starting = false;
       implPtr->fail("camera_open_failed");
       return;
     }
@@ -150,14 +161,20 @@ void CameraRecorder::start(const std::string &uniqueID) {
     [videoOut setSampleBufferDelegate:delegate queue:implPtr->queue];
     if (![session canAddOutput:videoOut]) {
       [session commitConfiguration];
+      implPtr->starting = false;
       implPtr->fail("camera_open_failed");
       return;
     }
     [session addOutput:videoOut];
     [session commitConfiguration];
     [session startRunning];
+    if (implPtr->generation.load() != gen) { // stopped while starting
+      [session stopRunning];
+      return;
+    }
 
     implPtr->session = session;
+    implPtr->starting = false;
     implPtr->output = delegate;
     implPtr->running = true;
     juce::Logger::writeToLog("CameraRecorder: started " +
@@ -169,24 +186,38 @@ void CameraRecorder::start(const std::string &uniqueID) {
   if (status == AVAuthorizationStatusAuthorized) {
     dispatch_async(impl->queue, begin);
   } else if (status == AVAuthorizationStatusNotDetermined) {
+    // The recorder runs in the background: bring it forward so macOS's
+    // "allow camera" prompt isn't hidden behind the DAW.
+    juce::Logger::writeToLog("CameraRecorder: asking for camera permission");
+    impl->fail("camera_permission_pending");
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [NSApp activateIgnoringOtherApps:YES];
+    });
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
                              completionHandler:^(BOOL granted) {
                                if (granted)
                                  dispatch_async(implPtr->queue, begin);
-                               else
+                               else {
+                                 implPtr->starting = false;
                                  implPtr->fail("camera_permission_denied");
+                               }
                              }];
   } else {
+    impl->starting = false;
     impl->fail("camera_permission_denied");
   }
 }
 
 void CameraRecorder::stop() {
+  ++impl->generation; // any start still in flight gives up
   AVCaptureSession *session = impl->session;
   impl->session = nil;
   impl->output = nil;
   impl->running = false;
+  impl->starting = false;
   impl->device.clear();
-  if (session != nil)
-    [session stopRunning];
+  if (session != nil) // on the camera queue, after any pending start
+    dispatch_async(impl->queue, ^{
+      [session stopRunning];
+    });
 }

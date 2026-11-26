@@ -161,6 +161,9 @@ public:
   /** Follow-mouse mode: the box position is driven from outside (only its
    *  size can be changed by the user). */
   void setFollow(bool shouldFollow);
+  /** Snap the box to a grid (eighths + thirds of the frame, zoom in 5% steps). */
+  void setSnap(bool shouldSnap) { snap = shouldSnap; repaint(); }
+  static dawcast::CropBox snapped(dawcast::CropBox b);
   /** Moves the box without notifying (follow-mouse animation). */
   void showCropPosition(const dawcast::CropBox &b);
   const juce::Image &getFrame() const noexcept { return frame; }
@@ -178,7 +181,7 @@ public:
 private:
   juce::Image frame;
   int outW = 1080, outH = 1920;
-  bool fill = true, locked = false, follow = false;
+  bool fill = true, locked = false, follow = false, snap = false;
   dawcast::CropBox crop;
   juce::String message;
   enum class Drag { None, Move, Resize } drag = Drag::None;

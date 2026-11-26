@@ -64,7 +64,7 @@ private:
   void setCropFromUi(const dawcast::CropBox &b);
   void togglePopout();
 
-  enum class PendingMenu { None, Window, Camera, OverlayCamera };
+  enum class PendingMenu { None, Window, Camera, OverlayCamera, Display };
   void requestMenu(PendingMenu which);
   void showSourceMenu(PendingMenu which);
 
@@ -97,6 +97,7 @@ private:
   dawcast::ui::SegmentedControl framingControl{{"Focus", "Follow", "Fit"}};
   juce::Slider cropXSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
   juce::Slider cropYSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+  dawcast::ui::ToggleTag snapTag{"SNAP"};
   dawcast::ui::SegmentedControl captureControl{{"DAW", "Screen", "Window", "Camera"}};
   dawcast::ui::TextLink sourceDetail{""};
   dawcast::ui::SegmentedControl countdownControl{{"Instant", "3s", "5s", "10s"}};

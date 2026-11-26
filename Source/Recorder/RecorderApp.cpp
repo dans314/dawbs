@@ -62,6 +62,34 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
   double sampleRate;
 };
 
+// ─── Static-screen frame repeat ───────────────────────────────────
+struct RecorderApp::FrameRepeater : public juce::Thread {
+  FrameRepeater(RecorderApp &a, int fps) : juce::Thread("DawBS Frame Repeat"), app(a),
+                                           periodMs(1000.0 / juce::jmax(1, fps)) {}
+  void run() override {
+    while (!threadShouldExit()) {
+      wait(juce::jmax(2, (int)(periodMs * 0.5)));
+      const double now = juce::Time::getMillisecondCounterHiRes();
+      if (now - app.lastScreenFrameMs.load() < periodMs * 1.5)
+        continue; // the screen is sending frames itself
+      CVPixelBufferRef pb = nullptr;
+      {
+        const juce::SpinLock::ScopedLockType l(app.lastFrameLock);
+        pb = static_cast<CVPixelBufferRef>(app.lastScreenFrame);
+        if (pb != nullptr)
+          CVPixelBufferRetain(pb);
+      }
+      if (pb == nullptr)
+        continue;
+      app.writeScreenFrame(pb, RecorderApp::hostNowSeconds());
+      CVPixelBufferRelease(pb);
+      app.lastScreenFrameMs = now; // pace the repeats at the frame rate
+    }
+  }
+  RecorderApp &app;
+  double periodMs;
+};
+
 // ─── Caption overlay rendering ────────────────────────────────────
 // Renders the plugin's text-overlay into a full-canvas premultiplied BGRA
 // image once per recording; FFmpegMuxer blends it into every frame.
@@ -203,31 +231,8 @@ void RecorderApp::initialise(const juce::String &commandLine) {
     CVPixelBufferRef pixbuf = CMSampleBufferGetImageBuffer(sampleBuffer);
     if (!pixbuf)
       return;
-
-    CVPixelBufferLockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
-
-    const auto *data =
-        static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(pixbuf));
-    const auto stride = static_cast<int>(CVPixelBufferGetBytesPerRow(pixbuf));
-    const auto srcW = static_cast<int>(CVPixelBufferGetWidth(pixbuf));
-    const auto srcH = static_cast<int>(CVPixelBufferGetHeight(pixbuf));
-
-    {
-      juce::ScopedLock sl(muxerLock);
-      if (followMouse.load()) {
-        double bx = 0, by = 0, bw = 0, bh = 0;
-        screenRecorder->getCaptureBounds(bx, by, bw, bh);
-        if (bw > 0 && bh > 0) {
-          CGEventRef ev = CGEventCreate(nullptr);
-          const CGPoint cursor = CGEventGetLocation(ev);
-          CFRelease(ev);
-          ffmpegMuxer->setFollowTarget((cursor.x - bx) / bw, (cursor.y - by) / bh);
-        }
-      }
-      ffmpegMuxer->writeVideoFrame(data, stride, srcW, srcH, ts);
-    }
-
-    CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
+    setLastScreenFrame(pixbuf);
+    writeScreenFrame(pixbuf, ts);
   });
 
   screenRecorder->setErrorCallback([this](const juce::String &reason) {
@@ -247,6 +252,18 @@ void RecorderApp::initialise(const juce::String &commandLine) {
         previewEncoding.exchange(true))
       return;
     lastPreviewSentMs = now;
+    { // tell the plugin which part of the desktop the preview shows (follow-mouse)
+      double bx = 0, by = 0, bw = 0, bh = 0;
+      previewRecorder->getCaptureBounds(bx, by, bw, bh);
+      const juce::String key = juce::String(bx) + "," + juce::String(by) + "," +
+                               juce::String(bw) + "," + juce::String(bh);
+      juce::MessageManager::callAsync([this, key] {
+        if (key == lastBoundsSent || !ipcServer)
+          return;
+        lastBoundsSent = key;
+        ipcServer->sendStatus("{\"status\":\"capture_bounds\",\"rect\":\"" + key + "\"}");
+      });
+    }
     if (CVPixelBufferRef pixbuf = CMSampleBufferGetImageBuffer(sampleBuffer)) {
       CVPixelBufferLockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
       sendPreviewFrame(
@@ -261,7 +278,8 @@ void RecorderApp::initialise(const juce::String &commandLine) {
 
   cameraRecorder->setErrorCallback([this](const juce::String &reason) {
     juce::MessageManager::callAsync([this, reason] {
-      const bool fatal = recordingActive.load() && recordingFromCamera.load();
+      const bool fatal = recordingActive.load() && recordingFromCamera.load() &&
+                         reason != "camera_permission_pending";
       handleCaptureError(reason, !fatal);
     });
   });
@@ -369,6 +387,49 @@ void RecorderApp::shutdown() {
 
 void RecorderApp::systemRequestedQuit() { quit(); }
 
+void RecorderApp::setLastScreenFrame(void *pixelBuffer) {
+  auto *pb = static_cast<CVPixelBufferRef>(pixelBuffer);
+  if (pb != nullptr)
+    CVPixelBufferRetain(pb);
+  CVPixelBufferRef old = nullptr;
+  {
+    const juce::SpinLock::ScopedLockType l(lastFrameLock);
+    old = static_cast<CVPixelBufferRef>(lastScreenFrame);
+    lastScreenFrame = pb;
+  }
+  if (old != nullptr)
+    CVPixelBufferRelease(old);
+  lastScreenFrameMs = juce::Time::getMillisecondCounterHiRes();
+}
+
+void RecorderApp::writeScreenFrame(void *pixelBuffer, double ts) {
+  auto *pixbuf = static_cast<CVPixelBufferRef>(pixelBuffer);
+  CVPixelBufferLockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
+  const auto *data = static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(pixbuf));
+  const auto stride = static_cast<int>(CVPixelBufferGetBytesPerRow(pixbuf));
+  const auto srcW = static_cast<int>(CVPixelBufferGetWidth(pixbuf));
+  const auto srcH = static_cast<int>(CVPixelBufferGetHeight(pixbuf));
+  {
+    juce::ScopedLock sl(muxerLock);
+    if (followMouse.load()) {
+      double bx = 0, by = 0, bw = 0, bh = 0;
+      screenRecorder->getCaptureBounds(bx, by, bw, bh);
+      if (bw > 0 && bh > 0) {
+        CGEventRef ev = CGEventCreate(nullptr);
+        const CGPoint cursor = CGEventGetLocation(ev);
+        CFRelease(ev);
+        const double fx = (cursor.x - bx) / bw, fy = (cursor.y - by) / bh;
+        // Mouse on another screen: hold the frame where it is.
+        if (fx >= 0.0 && fx <= 1.0 && fy >= 0.0 && fy <= 1.0)
+          ffmpegMuxer->setFollowTarget(fx, fy);
+      }
+    }
+    if (recordingActive.load())
+      ffmpegMuxer->writeVideoFrame(data, stride, srcW, srcH, ts);
+  }
+  CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
+}
+
 // macOS only re-reads the Screen Recording permission when a process starts,
 // so a switch flipped in System Settings is invisible to this process.
 // Quit; the plugin starts a fresh recorder that sees the new setting.
@@ -455,9 +516,11 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   ScreenRecorder::ApplicationTarget appTarget;
   ScreenRecorder::RegionTarget region;
 
+  // The DAW's bundle id also picks the display in Screen mode ("where my DAW is").
+  appTarget.bundleID = json["applicationBundleId"].toString().toStdString();
+  appTarget.displayID = static_cast<uint32_t>(static_cast<juce::int64>(json["displayId"]));
   if (modeStr == "application") {
     mode = ScreenRecorder::CaptureMode::Application;
-    appTarget.bundleID = json["applicationBundleId"].toString().toStdString();
   } else if (modeStr == "window") {
     mode = ScreenRecorder::CaptureMode::Window;
     appTarget.windowID =
@@ -754,6 +817,11 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   }
 
   recordingActive = true;
+  if (!fromCamera) {
+    setLastScreenFrame(nullptr);
+    frameRepeater = std::make_unique<FrameRepeater>(*this, kOutputFps);
+    frameRepeater->startThread();
+  }
   if (replaySeconds > 0.0) {
     if (!replayTimer)
       replayTimer = std::make_unique<ReplayTimer>(*this);
@@ -855,6 +923,11 @@ void RecorderApp::stopCapture() {
   // フレーム callback が以後呼ばれないよう先に停止
   if (screenRecorder)
     screenRecorder->stopRecording();
+  if (frameRepeater) {
+    frameRepeater->stopThread(1000);
+    frameRepeater.reset();
+  }
+  setLastScreenFrame(nullptr);
 
   // 音声ポンプ停止（最後のサンプルを書き終えるまで待つ）
   if (audioPump) {
@@ -1190,7 +1263,8 @@ void RecorderApp::startPreview(const juce::var &json) {
   }
   previewFromCamera = false;
 
-  const juce::String key = mode + "|" + bundleId + "|" + juce::String(windowId);
+  const juce::String key = mode + "|" + bundleId + "|" + juce::String(windowId) + "|" +
+                          json["displayId"].toString();
   if (!(previewRecorder->isRecording() && key == previewKey)) {
     previewRecorder->stopRecording();
     if (!ScreenRecorder::hasScreenRecordingPermission()) {
@@ -1203,9 +1277,10 @@ void RecorderApp::startPreview(const juce::var &json) {
       previewKey = key;
       ScreenRecorder::ApplicationTarget appTarget;
       auto captureMode = ScreenRecorder::CaptureMode::EntireDisplay;
+      appTarget.bundleID = bundleId.toStdString();
+      appTarget.displayID = static_cast<uint32_t>(static_cast<juce::int64>(json["displayId"]));
       if (mode == "application") {
         captureMode = ScreenRecorder::CaptureMode::Application;
-        appTarget.bundleID = bundleId.toStdString();
       } else if (mode == "window") {
         captureMode = ScreenRecorder::CaptureMode::Window;
         appTarget.windowID = windowId;
@@ -1316,6 +1391,16 @@ void RecorderApp::listSources() {
       o->setProperty("h", w.height);
       winList.add(juce::var(o.get()));
     }
+    juce::Array<juce::var> dispList;
+    for (const auto &d : ScreenRecorder::listDisplays()) {
+      juce::DynamicObject::Ptr o(new juce::DynamicObject());
+      o->setProperty("id", (juce::int64)d.displayID);
+      o->setProperty("name", juce::String::fromUTF8(d.name.c_str()));
+      o->setProperty("w", d.width);
+      o->setProperty("h", d.height);
+      o->setProperty("main", d.isMain);
+      dispList.add(juce::var(o.get()));
+    }
     for (const auto &c : CameraRecorder::listDevices()) {
       juce::DynamicObject::Ptr o(new juce::DynamicObject());
       o->setProperty("id", juce::String::fromUTF8(c.uniqueID.c_str()));
@@ -1326,6 +1411,7 @@ void RecorderApp::listSources() {
     reply->setProperty("status", "sources");
     reply->setProperty("windows", winList);
     reply->setProperty("cameras", camList);
+    reply->setProperty("displays", dispList);
     const juce::String json = juce::JSON::toString(juce::var(reply.get()), true);
     juce::MessageManager::callAsync([this, json] {
       if (ipcServer)

@@ -10,16 +10,24 @@ If something breaks, double-click **Collect DawBS Logs.command** and send me the
 
 ## Window
 1. **Scaling:** drag the bottom-right corner. Everything should scale together. Close and reopen the plugin and it should remember the size.
-2. **Bigger preview:** click **BIGGER PREVIEW**. A separate window opens with a large live view and output. Drag the focus box there and the plugin window should follow. Turn **SHOW APP UI** on and off.
+2. **Bigger preview:** click **BIGGER PREVIEW**. The window has the normal red / yellow / green buttons (close, minimise, zoom) plus a CLOSE link. Drag the focus box there and the plugin window should follow.
 
 ## RECORD
-3. **Source:** it should start on **DAW**, which records only your DAW's windows. Also try Screen, Window and Camera.
-4. **Crop X / Y:** with Focus framing, move the sliders. The box should move the same way, and dragging the box should move the sliders. Double-click a slider to centre it.
-5. **Count in:** set 3 s, 5 s, then 10 s. The band should count down and then record. Tap during the countdown to cancel. Instant should start right away.
-6. **Pause:** while recording, tap **PAUSE**, wait 5 s, then **RESUME**.
-   - The timer should hold while paused.
-   - The finished file should skip the paused part with no gap or desync.
-7. **Auto:** press play in the DAW to start and stop to finish. This mode never counts in.
+3. **Two screens (laptop + external):** put Bitwig on the external monitor.
+   - **DAW** should record Bitwig there, not the laptop screen.
+   - **Screen:** tap it again, or the line under it, and pick a screen. "The screen your DAW is on" is the default.
+   - **Window:** pick Bitwig's main window, then leave it still (nothing playing) for 10 s. The take should still record at full length.
+4. **Follow:** choose Follow. The box zooms in to 60% by itself.
+   - Move the mouse around the screen Bitwig is on. The box should follow up, down, left and right, in the preview and in the file.
+   - Move the mouse to the other screen. The frame should hold where it was.
+   - Scroll on the preview to change the zoom. Smaller means more room to move.
+5. **Snap:** with Focus, turn on SNAP. A grid appears, and the box and sliders jump to eighths and thirds of the screen. Zoom moves in 5% steps.
+6. **Crop X / Y:** move the sliders and the box should move. Double-click a slider to centre it.
+7. **Count in:** try 3, 5 and 10 s, and tap during the countdown to cancel.
+8. **Pause / Resume:** the timer should hold, and the file should skip the paused part.
+9. **Camera:** pick Camera.
+   - If macOS asks for camera access, the panel says so and the prompt comes to the front. Click Allow.
+   - The FaceTime preview should appear within a few seconds. If it doesn't, run **Collect DawBS Logs.command**.
 
 ## LAYERS
 8. **Overlay Camera:** test the shape, corner and S/M/L size.

@@ -126,7 +126,7 @@ inline CropRectF cropRectFor(int srcW, int srcH, int outW, int outH,
  */
 inline CropBox followStep(CropBox box, double cursorX, double cursorY, int srcW,
                           int srcH, int outW, int outH, double ease = 0.12,
-                          double deadZone = 0.5) {
+                          double deadZone = 0.35) {
   const CropRectF r = cropRectFor(srcW, srcH, outW, outH, box);
   if (r.w <= 0 || r.h <= 0)
     return box;

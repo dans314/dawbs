@@ -662,9 +662,29 @@ bool LivePreview::nearCorner(juce::Point<float> p) const {
   return false;
 }
 
+dawcast::CropBox LivePreview::snapped(dawcast::CropBox b) {
+  static const double grid[] = {0.0,   0.125, 0.25, 1.0 / 3.0, 0.375, 0.5,
+                                0.625, 2.0 / 3.0, 0.75, 0.875, 1.0};
+  auto nearest = [](double v) {
+    double best = v, dist = 1e9;
+    for (double g : grid)
+      if (std::abs(g - v) < dist) {
+        dist = std::abs(g - v);
+        best = g;
+      }
+    return best;
+  };
+  b.centreX = nearest(b.centreX);
+  b.centreY = nearest(b.centreY);
+  b.zoom = juce::jlimit(0.1, 1.0, std::round(b.zoom * 20.0) / 20.0);
+  return b;
+}
+
 void LivePreview::setCropAndNotify(dawcast::CropBox b) {
   if (!frame.isValid())
     return;
+  if (snap)
+    b = snapped(b);
   b.zoom = juce::jlimit(0.1, 1.0, b.zoom);
   const int fw = frame.getWidth(), fh = frame.getHeight();
   const auto r = dawcast::cropRectFor(fw, fh, outW, outH, b);
@@ -705,6 +725,20 @@ void LivePreview::paint(juce::Graphics &g) {
     g.excludeClipRegion(box.toNearestInt());
     g.setColour(juce::Colour(0xff0c1416).withAlpha(0.62f));
     g.fillRect(fa);
+  }
+  if (snap) { // the grid the box snaps to
+    for (int i = 1; i < 8; ++i) {
+      g.setColour(colours::haint.withAlpha(i == 4 ? 0.55f : 0.22f));
+      g.fillRect(fa.getX() + fa.getWidth() * (float)i / 8.0f, fa.getY(), 1.0f, fa.getHeight());
+      g.fillRect(fa.getX(), fa.getY() + fa.getHeight() * (float)i / 8.0f, fa.getWidth(), 1.0f);
+    }
+    g.setColour(colours::haint.withAlpha(0.4f));
+    for (int i = 1; i <= 2; ++i) {
+      const float t = (float)i / 3.0f;
+      const float dash[] = {3.0f, 3.0f};
+      g.drawDashedLine({fa.getX() + fa.getWidth() * t, fa.getY(), fa.getX() + fa.getWidth() * t, fa.getBottom()}, dash, 2);
+      g.drawDashedLine({fa.getX(), fa.getY() + fa.getHeight() * t, fa.getRight(), fa.getY() + fa.getHeight() * t}, dash, 2);
+    }
   }
   g.setColour(juce::Colours::white.withAlpha(0.2f));
   for (int i = 1; i <= 2; ++i) {

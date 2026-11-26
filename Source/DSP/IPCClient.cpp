@@ -119,8 +119,7 @@ void IPCClient::sendStart(const StartParams &params) {
   obj->setProperty("sampleRate", juce::var(params.sampleRate));
   obj->setProperty("captureMode", juce::var(params.captureMode));
 
-  if (params.captureMode == "application" &&
-      params.applicationBundleId.isNotEmpty())
+  if (params.applicationBundleId.isNotEmpty()) // DAW mode + picking the display
     obj->setProperty("applicationBundleId",
                      juce::var(params.applicationBundleId));
 

@@ -13,6 +13,17 @@ struct ScreenRecorderApplicationTarget {
   std::string bundleID; ///< 例: "com.ableton.live", "com.apple.logic10"
   int pid = 0;          ///< bundleID が空の場合に使用
   uint32_t windowID = 0; ///< Window mode: CGWindowID of the window to record
+  /** Display to capture (CGDirectDisplayID). 0 = automatic: the display
+   *  holding most of the app's windows (bundleID), else the main display. */
+  uint32_t displayID = 0;
+};
+
+/** A connected display (for the plugin's screen picker). */
+struct ScreenRecorderDisplayInfo {
+  uint32_t displayID = 0;
+  std::string name;
+  int width = 0, height = 0; ///< points
+  bool isMain = false;
 };
 
 /** A window that can be recorded (for the plugin's window picker). */
@@ -125,6 +136,9 @@ public:
    *  captured: the display, or the window in Window mode. Empty until the
    *  capture has started. Used to map the mouse onto the frame. */
   void getCaptureBounds(double &x, double &y, double &w, double &h) const noexcept;
+
+  /** Connected displays, main display first. */
+  static std::vector<ScreenRecorderDisplayInfo> listDisplays();
 
   /**
    * Screen Recording の TCC 権限があるかチェックする。

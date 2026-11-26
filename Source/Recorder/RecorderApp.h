@@ -74,6 +74,19 @@ private:
   bool permissionRestartPending = false;
   void restartForPermission(int delayMs);
 
+  // ── Static-screen frame repeat ────────────────────────────
+  // ScreenCaptureKit only sends a frame when something on screen changes,
+  // so a still window would give a video with almost no frames. The last
+  // frame is kept and re-sent at the frame rate while the screen is idle.
+  struct FrameRepeater;
+  std::unique_ptr<FrameRepeater> frameRepeater;
+  juce::SpinLock lastFrameLock;
+  void *lastScreenFrame = nullptr; ///< retained CVPixelBufferRef
+  std::atomic<double> lastScreenFrameMs{0.0};
+  void writeScreenFrame(void *pixelBuffer, double hostSeconds);
+  void setLastScreenFrame(void *pixelBuffer);
+  juce::String lastBoundsSent; ///< preview capture area last told to the plugin
+
   // ── Pause / resume ────────────────────────────────────────
   void pauseCapture();
   void resumeCapture();

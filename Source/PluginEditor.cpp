@@ -69,10 +69,12 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
     LivePreview live;
     FramePreview out;
     ToggleTag guides{"SHOW APP UI"};
+    TextLink closeLink{juce::String::fromUTF8("\xc3\x97 CLOSE")};
     Body() {
       addAndMakeVisible(live);
       addAndMakeVisible(out);
       addAndMakeVisible(guides);
+      addAndMakeVisible(closeLink);
       guides.setToggleState(true, juce::dontSendNotification);
       guides.onClick = [this] { out.setShowGuides(guides.getToggleState()); };
     }
@@ -85,6 +87,7 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
     }
     void resized() override {
       auto r = getLocalBounds().reduced(16);
+      closeLink.setBounds(r.getRight() - 90, r.getY(), 90, 26);
       r.removeFromTop(30);
       auto right = r.removeFromRight(juce::jmax(220, r.getWidth() / 3));
       guides.setBounds(right.removeFromBottom(28).withSizeKeepingCentre(140, 28));
@@ -95,9 +98,10 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
   };
 
   explicit PreviewWindow(std::function<void()> onClose)
-      : juce::DocumentWindow("DawBS Preview", colours::paper, juce::DocumentWindow::closeButton),
+      : juce::DocumentWindow("DawBS Preview", colours::paper, juce::DocumentWindow::allButtons),
         closed(std::move(onClose)) {
-    setUsingNativeTitleBar(true);
+    setUsingNativeTitleBar(true); // standard macOS close / minimise / zoom buttons
+    body.closeLink.onClick = [this] { closeButtonPressed(); };
     setContentNonOwned(&body, false);
     setResizable(true, true);
     setResizeLimits(700, 420, 3000, 2000);
@@ -179,6 +183,10 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   framingControl.onChange = [this](int i) {
     processorRef.setFramingFill(i < 2);
     processorRef.setFollowMouse(i == 1);
+    // At full size a 9:16 box already fills the screen's height and can only
+    // slide sideways: zoom in so Follow can move up and down too.
+    if (i == 1 && processorRef.getCropZoom() > 0.75)
+      processorRef.setCrop(processorRef.getCropCentreX(), processorRef.getCropCentreY(), 0.6);
     refreshPreview();
   };
   for (auto *s : {&cropXSlider, &cropYSlider}) {
@@ -190,6 +198,15 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   cropYSlider.setTooltip("Slide the crop up / down. Double-click to centre.");
   cropXSlider.setValue(processorRef.getCropCentreX(), juce::dontSendNotification);
   cropYSlider.setValue(processorRef.getCropCentreY(), juce::dontSendNotification);
+  snapTag.setToggleState(processorRef.getSnapToGrid(), juce::dontSendNotification);
+  snapTag.setTooltip("Snap the box to a grid (eighths + thirds of the screen) and zoom in 5% steps.");
+  snapTag.onClick = [this] {
+    processorRef.setSnapToGrid(snapTag.getToggleState());
+    if (snapTag.getToggleState())
+      setCropFromUi({processorRef.getCropCentreX(), processorRef.getCropCentreY(),
+                     processorRef.getCropZoom()});
+    refreshPreview();
+  };
   cropXSlider.onValueChange = [this] {
     setCropFromUi({cropXSlider.getValue(), processorRef.getCropCentreY(), processorRef.getCropZoom()});
   };
@@ -205,7 +222,9 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   captureControl.onChange = [this](int i) { applyCaptureIndex(i); };
   sourceDetail.onClick = [this] {
     const int i = captureControl.getSelectedIndex();
-    if (i == 2)
+    if (i == 1)
+      requestMenu(PendingMenu::Display);
+    else if (i == 2)
       requestMenu(PendingMenu::Window);
     else if (i == 3)
       requestMenu(PendingMenu::Camera);
@@ -383,7 +402,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   };
 
   for (juce::Component *c : std::initializer_list<juce::Component *>{
-           &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &captureControl,
+           &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
            &sourceDetail, &countdownControl, &followDawTag, &overlaySourceControl,
            &overlayShapeControl, &overlayCornerControl, &overlaySizeControl, &overlayDetail,
            &visStyleControl, &visPositionControl, &visSwatches, &watermarkEditor, &logoButton,
@@ -434,7 +453,7 @@ void DawCastEditor::setPage(int p) {
   for (auto *t : formatTiles)
     t->setVisible(rec);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
-           &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &captureControl,
+           &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
            &sourceDetail, &countdownControl, &followDawTag})
     c->setVisible(rec);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
@@ -461,7 +480,8 @@ void DawCastEditor::editQuick(const std::function<void(dawcast::QuickEdits &)> &
   refreshPreview();
 }
 
-void DawCastEditor::setCropFromUi(const dawcast::CropBox &b) {
+void DawCastEditor::setCropFromUi(const dawcast::CropBox &in) {
+  const auto b = processorRef.getSnapToGrid() ? LivePreview::snapped(in) : in;
   processorRef.setCrop(b.centreX, b.centreY, b.zoom);
   cropXSlider.setValue(processorRef.getCropCentreX(), juce::dontSendNotification);
   cropYSlider.setValue(processorRef.getCropCentreY(), juce::dontSendNotification);
@@ -560,6 +580,10 @@ void DawCastEditor::chooseOverlayFile(bool video) {
 }
 
 void DawCastEditor::applyCaptureIndex(int i) {
+  if (i == 1 && lastCaptureIndex == 1) { // Screen again: pick which screen
+    requestMenu(PendingMenu::Display);
+    return;
+  }
   if (i == 2) {
     requestMenu(PendingMenu::Window);
     return;
@@ -616,7 +640,18 @@ void DawCastEditor::showSourceMenu(PendingMenu which) {
   const bool wantWindows = which == PendingMenu::Window;
 
   juce::PopupMenu menu;
-  if (wantWindows) {
+  const auto displays = processorRef.getDisplays();
+  if (which == PendingMenu::Display) {
+    menu.addSectionHeader("RECORD WHICH SCREEN?");
+    menu.addItem(1000, "The screen your DAW is on (automatic)", true, processorRef.getDisplayId() == 0);
+    for (int i = 0; i < displays.size(); ++i) {
+      const auto &d = displays.getReference(i);
+      const juce::String label = d["name"].toString() + "  (" + d["w"].toString() +
+                                 juce::String::fromUTF8(" \xc3\x97 ") + d["h"].toString() + ")" +
+                                 ((bool)d["main"] ? "  menu bar" : "");
+      menu.addItem(1001 + i, label, true, (juce::int64)d["id"] == processorRef.getDisplayId());
+    }
+  } else if (wantWindows) {
     menu.addSectionHeader("RECORD WHICH WINDOW?");
     for (int i = 0; i < windows.size(); ++i) {
       const auto &w = windows.getReference(i);
@@ -644,10 +679,26 @@ void DawCastEditor::showSourceMenu(PendingMenu which) {
   menu.showMenuAsync(
       juce::PopupMenu::Options().withTargetComponent(target),
       [safe = juce::Component::SafePointer<DawCastEditor>(this), which, windows, cameras,
-       forOverlay](int id) {
+       displays, forOverlay](int id) {
         if (safe == nullptr)
           return;
         auto &self = *safe;
+        if (which == PendingMenu::Display) {
+          if (id >= 1000) {
+            if (id == 1000) {
+              self.processorRef.setDisplay(0, {});
+            } else {
+              const auto &d = displays.getReference(id - 1001);
+              self.processorRef.setDisplay((juce::int64)d["id"], d["name"].toString());
+            }
+            self.livePreview.setFrame({});
+            self.lastPreviewSerial = -1;
+            self.processorRef.setPreviewWanted(true);
+          }
+          self.updateSourceDetail();
+          self.refreshPreview();
+          return;
+        }
         if (id <= 0) { // cancelled: back to the previous choice
           self.captureControl.setSelectedIndex(self.lastCaptureIndex);
           self.overlaySourceControl.setSelectedIndex(self.lastOverlayIndex);
@@ -693,7 +744,8 @@ void DawCastEditor::updateSourceDetail() {
   if (i == 0)
     text = "THIS DAW'S WINDOWS";
   else if (i == 1)
-    text = "MAIN DISPLAY";
+    text = (processorRef.getDisplayId() != 0 ? processorRef.getDisplayLabel().toUpperCase()
+                                             : juce::String("THE SCREEN YOUR DAW IS ON")) + arrow;
   else if (i == 2)
     text = (processorRef.getWindowLabel().isNotEmpty() ? processorRef.getWindowLabel().toUpperCase()
                                                        : juce::String("CHOOSE A WINDOW")) + arrow;
@@ -746,6 +798,7 @@ void DawCastEditor::applyPreviewState(LivePreview &live, FramePreview &out) {
   live.setFill(fill);
   live.setCrop(box);
   live.setFollow(fill && processorRef.getFollowMouse());
+  live.setSnap(fill && processorRef.getSnapToGrid());
   out.setFormat(w, h);
   out.setFill(fill);
   out.setPlatform(q.platform);
@@ -864,10 +917,15 @@ void DawCastEditor::timerCallback() {
   if (processorRef.getFramingFill() && processorRef.getFollowMouse() &&
       livePreview.getFrame().isValid()) {
     const juce::String mode = processorRef.getCaptureMode();
-    if (mode == "display" || mode == "application") {
-      if (auto *display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
-        const auto area = display->logicalBounds.toFloat();
-        const auto m = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+    if (mode != "camera") {
+      // The desktop area the preview shows (from the recorder: the right
+      // screen, or the window); the mouse on another screen holds the frame.
+      auto area = processorRef.getCaptureBounds().toFloat();
+      if (area.isEmpty())
+        if (auto *display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+          area = display->logicalBounds.toFloat();
+      const auto m = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+      if (!area.isEmpty() && area.contains(m)) {
         int w = 1080, h = 1920;
         processorRef.getOutputSize(w, h);
         const auto &f = livePreview.getFrame();
@@ -997,10 +1055,11 @@ void DawCastEditor::slowUpdate() {
   const bool cropEditable = processorRef.getFramingFill() && !processorRef.getFollowMouse();
   cropXSlider.setEnabled(!lock && cropEditable);
   cropYSlider.setEnabled(!lock && cropEditable);
+  snapTag.setEnabled(!lock && processorRef.getFramingFill());
   appsControl.setEnabled(!lock && tall);
   replayControl.setEnabled(!rec || replay);
   followDawTag.setEnabled(!lock && q.replaySeconds <= 0.0);
-  sourceDetail.setEnabled(!lock && captureControl.getSelectedIndex() >= 2);
+  sourceDetail.setEnabled(!lock && captureControl.getSelectedIndex() >= 1);
   const bool overlayOn = processorRef.getPipEnabled();
   overlayShapeControl.setEnabled(!lock && overlayOn);
   overlayCornerControl.setEnabled(!lock && overlayOn);
@@ -1053,7 +1112,7 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
   g.drawText(!processorRef.getFramingFill()
                  ? juce::String("Fit: the whole source is recorded, with bars.")
              : processorRef.getFollowMouse()
-                 ? juce::String("Follow: the box glides after your mouse. Corner or scroll sets the zoom.")
+                 ? juce::String("Follow: the box glides after your mouse (on the recorded screen). Scroll to zoom.")
                  : juce::String("Drag the box (or the X / Y sliders). Corner or scroll to zoom."),
              previewHintArea, juce::Justification::centredLeft, true);
 
@@ -1263,10 +1322,13 @@ void DawCastEditor::layoutContent() {
       auto rr = lines(row("CROP", 72));
       auto l1 = rr.removeFromTop(26);
       smallLabels.add({"X", l1.removeFromLeft(20)});
+      snapTag.setBounds(l1.removeFromRight(62).withSizeKeepingCentre(62, 24));
+      l1.removeFromRight(8);
       cropXSlider.setBounds(l1);
       rr.removeFromTop(4);
       auto l2 = rr.removeFromTop(26);
       smallLabels.add({"Y", l2.removeFromLeft(20)});
+      l2.removeFromRight(70);
       cropYSlider.setBounds(l2);
     }
     {
