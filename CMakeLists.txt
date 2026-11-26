@@ -212,6 +212,30 @@ add_custom_command(TARGET DawCastPlugin_VST3 POST_BUILD
     VERBATIM
 )
 
+# ─── CLAP format (via clap-juce-extensions) ─────────────────────
+include(FetchContent)
+FetchContent_Declare(clap-juce-extensions
+    GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES_RECURSE TRUE)
+FetchContent_MakeAvailable(clap-juce-extensions)
+
+clap_juce_extensions_plugin(TARGET DawCastPlugin
+    CLAP_ID "com.auditive.dawcast"
+    CLAP_FEATURES audio-effect utility analyzer)
+
+add_dependencies(DawCastPlugin_CLAP DawCastRecorder)
+add_custom_command(TARGET DawCastPlugin_CLAP POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:DawCastPlugin_CLAP>/../Resources/DawCastRecorder.app"
+    COMMAND /usr/bin/rsync -a --delete --checksum
+        "$<TARGET_BUNDLE_DIR:DawCastRecorder>/"
+        "$<TARGET_FILE_DIR:DawCastPlugin_CLAP>/../Resources/DawCastRecorder.app/"
+    COMMENT "Embedding DawCastRecorder.app into CLAP build artifact"
+    VERBATIM
+)
+
 # ─── パッケージング: DawCastRecorder.app を AU バンドルに同梱 ────
 add_custom_command(TARGET DawCastPlugin_AU POST_BUILD
     # DawCastRecorder.app を AU ビルドアーティファクトに同梱する。
