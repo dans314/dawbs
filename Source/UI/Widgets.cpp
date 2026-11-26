@@ -301,6 +301,12 @@ void GradientPillButton::paintButton(juce::Graphics &g, bool highlighted,
 
 // ─── FramePreview ─────────────────────────────────────────────────
 
+void FramePreview::setSource(const juce::Image &f, const dawcast::CropBox &b) {
+  source = f;
+  crop = b;
+  repaint();
+}
+
 void FramePreview::setFormat(int w, int h) {
   outW = juce::jmax(1, w);
   outH = juce::jmax(1, h);
@@ -367,10 +373,26 @@ void FramePreview::paint(juce::Graphics &g) {
   g.setColour(juce::Colour(0xff030607));
   g.fillRect(frame);
 
-  constexpr float dawW = 16.0f, dawH = 10.0f;
-  const auto content = fill ? coverAspect(frame, dawW, dawH)
-                            : fitAspect(frame, dawW, dawH);
-  drawDawMock(g, content);
+  if (source.isValid()) {
+    if (fill) {
+      const auto r = dawcast::cropRectFor(source.getWidth(), source.getHeight(),
+                                          outW, outH, crop);
+      g.drawImage(source, juce::roundToInt(frame.getX()),
+                  juce::roundToInt(frame.getY()),
+                  juce::roundToInt(frame.getWidth()),
+                  juce::roundToInt(frame.getHeight()), juce::roundToInt(r.x),
+                  juce::roundToInt(r.y), juce::roundToInt(r.w),
+                  juce::roundToInt(r.h));
+    } else {
+      g.drawImage(source, fitAspect(frame, (float)source.getWidth(),
+                                    (float)source.getHeight()));
+    }
+  } else {
+    constexpr float dawW = 16.0f, dawH = 10.0f;
+    const auto content = fill ? coverAspect(frame, dawW, dawH)
+                              : fitAspect(frame, dawW, dawH);
+    drawDawMock(g, content);
+  }
 
   const bool portrait = outH > outW;
   const bool fullScreenVertical = outH > outW * 3 / 2; // 9:16 Reels / TikTok
@@ -483,6 +505,307 @@ void StatusChip::paint(juce::Graphics &g) {
   g.setFont(fonts::sans(11.5f, true));
   g.drawText(label, b.withTrimmedLeft(10.0f + d + 6.0f).toNearestInt(),
              juce::Justification::centredLeft);
+}
+
+// ─── LivePreview ──────────────────────────────────────────────────
+
+void LivePreview::setFrame(const juce::Image &f) {
+  frame = f;
+  repaint();
+}
+void LivePreview::setFormat(int w, int h) {
+  outW = juce::jmax(1, w);
+  outH = juce::jmax(1, h);
+  repaint();
+}
+void LivePreview::setFill(bool f) {
+  fill = f;
+  repaint();
+}
+void LivePreview::setCrop(const dawcast::CropBox &b) {
+  crop = b;
+  repaint();
+}
+void LivePreview::setMessage(const juce::String &t) {
+  if (t != message) {
+    message = t;
+    repaint();
+  }
+}
+void LivePreview::setLocked(bool l) {
+  if (l != locked) {
+    locked = l;
+    drag = Drag::None;
+    repaint();
+  }
+}
+
+juce::Rectangle<float> LivePreview::frameArea() const {
+  const auto box = getLocalBounds().toFloat().reduced(8.0f);
+  if (!frame.isValid())
+    return box;
+  return fitAspect(box, (float)frame.getWidth(), (float)frame.getHeight());
+}
+
+juce::Rectangle<float> LivePreview::boxArea() const {
+  const auto fa = frameArea();
+  if (!frame.isValid())
+    return {};
+  const auto r = dawcast::cropRectFor(frame.getWidth(), frame.getHeight(), outW,
+                                      outH, crop);
+  const float sx = fa.getWidth() / (float)frame.getWidth();
+  const float sy = fa.getHeight() / (float)frame.getHeight();
+  return {fa.getX() + (float)r.x * sx, fa.getY() + (float)r.y * sy,
+          (float)r.w * sx, (float)r.h * sy};
+}
+
+bool LivePreview::nearCorner(juce::Point<float> p) const {
+  const auto b = boxArea();
+  for (auto c : {b.getTopLeft(), b.getTopRight(), b.getBottomLeft(),
+                 b.getBottomRight()})
+    if (c.getDistanceFrom(p) < 12.0f)
+      return true;
+  return false;
+}
+
+void LivePreview::setCropAndNotify(dawcast::CropBox b) {
+  if (!frame.isValid())
+    return;
+  b.zoom = juce::jlimit(0.1, 1.0, b.zoom);
+  // Normalise so the stored centre matches the clamped on-screen box.
+  const int fw = frame.getWidth(), fh = frame.getHeight();
+  const auto r = dawcast::cropRectFor(fw, fh, outW, outH, b);
+  b.centreX = (r.x + r.w * 0.5) / fw;
+  b.centreY = (r.y + r.h * 0.5) / fh;
+  crop = b;
+  repaint();
+  if (onCropChanged)
+    onCropChanged(crop);
+}
+
+void LivePreview::paint(juce::Graphics &g) {
+  const auto bounds = getLocalBounds().toFloat();
+  g.setColour(colours::card);
+  g.fillRoundedRectangle(bounds, kCardRadius);
+  g.setColour(colours::border);
+  g.drawRoundedRectangle(bounds.reduced(0.5f), kCardRadius, 1.0f);
+
+  if (!frame.isValid()) {
+    g.setColour(colours::textSecondary);
+    g.setFont(fonts::sans(12.5f));
+    g.drawFittedText(message.isNotEmpty() ? message
+                                          : juce::String("Waiting for the screen preview..."),
+                     bounds.reduced(24.0f).toNearestInt(),
+                     juce::Justification::centred, 5);
+    return;
+  }
+
+  const auto fa = frameArea();
+  g.drawImage(frame, fa);
+
+  if (!fill) {
+    g.setColour(colours::accent);
+    g.drawRect(fa, 1.5f);
+    return;
+  }
+
+  const auto box = boxArea();
+  {
+    // Dim everything outside the focus box.
+    juce::Graphics::ScopedSaveState ss(g);
+    g.excludeClipRegion(box.toNearestInt());
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.fillRect(fa);
+  }
+  // Rule-of-thirds guides
+  g.setColour(juce::Colours::white.withAlpha(0.18f));
+  for (int i = 1; i <= 2; ++i) {
+    g.fillRect(box.getX() + box.getWidth() * (float)i / 3.0f, box.getY(), 1.0f,
+               box.getHeight());
+    g.fillRect(box.getX(), box.getY() + box.getHeight() * (float)i / 3.0f,
+               box.getWidth(), 1.0f);
+  }
+  g.setColour(locked ? colours::live : colours::accent);
+  g.drawRect(box, 2.0f);
+  if (!locked) {
+    for (auto c : {box.getTopLeft(), box.getTopRight(), box.getBottomLeft(),
+                   box.getBottomRight()})
+      g.fillRect(juce::Rectangle<float>(8.0f, 8.0f).withCentre(c));
+  }
+}
+
+void LivePreview::mouseMove(const juce::MouseEvent &e) {
+  if (locked || !fill || !frame.isValid())
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+  else if (nearCorner(e.position))
+    setMouseCursor(juce::MouseCursor::BottomRightCornerResizeCursor);
+  else if (boxArea().contains(e.position))
+    setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+  else
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+}
+
+void LivePreview::mouseDown(const juce::MouseEvent &e) {
+  drag = Drag::None;
+  if (locked || !fill || !frame.isValid())
+    return;
+  if (nearCorner(e.position)) {
+    drag = Drag::Resize;
+  } else {
+    if (!boxArea().contains(e.position)) {
+      // Click outside: jump the box there, then keep dragging.
+      const auto fa = frameArea();
+      auto b = crop;
+      b.centreX = (e.position.x - fa.getX()) / fa.getWidth();
+      b.centreY = (e.position.y - fa.getY()) / fa.getHeight();
+      setCropAndNotify(b);
+    }
+    drag = Drag::Move;
+  }
+  dragStart = crop;
+  dragOrigin = e.position;
+}
+
+void LivePreview::mouseDrag(const juce::MouseEvent &e) {
+  if (drag == Drag::None)
+    return;
+  const auto fa = frameArea();
+  auto b = dragStart;
+  if (drag == Drag::Move) {
+    b.centreX += (e.position.x - dragOrigin.x) / fa.getWidth();
+    b.centreY += (e.position.y - dragOrigin.y) / fa.getHeight();
+  } else {
+    // Resize around the box centre: size follows the pointer's distance.
+    const auto full = dawcast::cropRectFor(frame.getWidth(), frame.getHeight(),
+                                           outW, outH, {0.5, 0.5, 1.0});
+    const float sx = fa.getWidth() / (float)frame.getWidth();
+    const float maxW = (float)full.w * sx, maxH = (float)full.h * sx;
+    const auto c = boxArea().getCentre();
+    b.zoom = juce::jmax(std::abs(e.position.x - c.x) * 2.0f / maxW,
+                        std::abs(e.position.y - c.y) * 2.0f / maxH);
+    b.centreX = crop.centreX;
+    b.centreY = crop.centreY;
+  }
+  setCropAndNotify(b);
+}
+
+void LivePreview::mouseUp(const juce::MouseEvent &) { drag = Drag::None; }
+
+void LivePreview::mouseDoubleClick(const juce::MouseEvent &) {
+  if (!locked && fill)
+    setCropAndNotify({0.5, 0.5, 1.0});
+}
+
+void LivePreview::mouseWheelMove(const juce::MouseEvent &,
+                                 const juce::MouseWheelDetails &w) {
+  if (locked || !fill || !frame.isValid())
+    return;
+  auto b = crop;
+  b.zoom *= 1.0 - (double)w.deltaY * 0.6;
+  setCropAndNotify(b);
+}
+
+// ─── LevelMeter ───────────────────────────────────────────────────
+
+void LevelMeter::pushLevels(float left, float right) {
+  const float raw[2] = {left, right};
+  bool changed = false;
+  for (size_t i = 0; i < 2; ++i) {
+    const float db = raw[i] > 0.001f ? 20.0f * std::log10(raw[i]) : -60.0f;
+    const float norm = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
+    const float next = juce::jmax(norm, level[i] - 0.035f);
+    hold[i] = raw[i] >= 0.999f ? 1.0f : juce::jmax(0.0f, hold[i] - 0.02f);
+    if (std::abs(next - level[i]) > 0.001f)
+      changed = true;
+    level[i] = next;
+  }
+  if (changed)
+    repaint();
+}
+
+void LevelMeter::paint(juce::Graphics &g) {
+  const auto b = getLocalBounds().toFloat();
+  const float barH = juce::jmin(5.0f, (b.getHeight() - 3.0f) * 0.5f);
+  for (size_t i = 0; i < 2; ++i) {
+    const juce::Rectangle<float> bar(b.getX(), b.getY() + (float)i * (barH + 3.0f),
+                                     b.getWidth(), barH);
+    g.setColour(colours::cardRaised);
+    g.fillRoundedRectangle(bar, barH * 0.5f);
+    if (level[i] > 0.0f) {
+      g.setGradientFill(juce::ColourGradient(colours::g0, bar.getTopLeft(),
+                                             colours::g3, bar.getTopRight(),
+                                             false));
+      g.fillRoundedRectangle(bar.withWidth(juce::jmax(barH, bar.getWidth() * level[i])),
+                             barH * 0.5f);
+    }
+    if (hold[i] > 0.0f) {
+      g.setColour(juce::Colour(0xfff2c94c).withAlpha(hold[i]));
+      g.fillRoundedRectangle(bar.withLeft(bar.getRight() - barH * 1.6f), barH * 0.5f);
+    }
+  }
+}
+
+// ─── ToggleChip ───────────────────────────────────────────────────
+
+ToggleChip::ToggleChip(const juce::String &text) : juce::Button(text) {
+  setClickingTogglesState(true);
+  setMouseCursor(juce::MouseCursor::PointingHandCursor);
+}
+
+void ToggleChip::paintButton(juce::Graphics &g, bool highlighted, bool) {
+  const bool on = getToggleState();
+  const auto b = getLocalBounds().toFloat().reduced(0.75f);
+  const float radius = b.getHeight() * 0.5f;
+  if (!isEnabled())
+    g.beginTransparencyLayer(0.45f);
+
+  g.setColour(on ? colours::accent : colours::cardRaised);
+  g.fillRoundedRectangle(b, radius);
+  if (!on) {
+    g.setColour(highlighted ? colours::textMuted : colours::border);
+    g.drawRoundedRectangle(b, radius, 1.0f);
+  }
+
+  auto content = b.reduced(radius * 0.7f, 0.0f);
+  const auto mark = content.removeFromLeft(14.0f).withSizeKeepingCentre(14.0f, 14.0f);
+  content.removeFromLeft(7.0f);
+  if (on) {
+    juce::Path tick;
+    tick.startNewSubPath(mark.getX() + 2.5f, mark.getCentreY());
+    tick.lineTo(mark.getX() + 5.8f, mark.getBottom() - 3.0f);
+    tick.lineTo(mark.getRight() - 2.0f, mark.getY() + 3.0f);
+    g.setColour(colours::accentInk);
+    g.strokePath(tick, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved,
+                                            juce::PathStrokeType::rounded));
+  } else {
+    g.setColour(colours::textMuted);
+    g.drawEllipse(mark.reduced(1.5f), 1.3f);
+  }
+  g.setColour(on ? colours::accentInk : colours::textSecondary);
+  g.setFont(fonts::sans(12.5f, on));
+  g.drawText(getButtonText(), content.toNearestInt(),
+             juce::Justification::centredLeft, true);
+
+  if (!isEnabled())
+    g.endTransparencyLayer();
+}
+
+// ─── TextLink ─────────────────────────────────────────────────────
+
+TextLink::TextLink(const juce::String &text) : juce::Button(text) {
+  setMouseCursor(juce::MouseCursor::PointingHandCursor);
+}
+
+void TextLink::paintButton(juce::Graphics &g, bool highlighted, bool) {
+  const auto font = fonts::sans(12.0f, true);
+  g.setFont(font);
+  g.setColour(highlighted ? colours::g3 : colours::accent);
+  const auto r = getLocalBounds();
+  g.drawText(getButtonText(), r, juce::Justification::centredLeft, true);
+  if (highlighted) {
+    const float w = juce::GlyphArrangement::getStringWidth(font, getButtonText());
+    g.fillRect(0.0f, (float)r.getCentreY() + 8.0f, w, 1.0f);
+  }
 }
 
 } // namespace dawcast::ui

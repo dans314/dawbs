@@ -13,6 +13,12 @@
 struct ScreenRecorder::Impl {
   std::atomic<bool> recording{false};
   ScreenRecorder::FrameCallback frameCallback;
+  ScreenRecorder::ErrorCallback errorCallback;
+  void fail(const juce::String &reason) {
+    juce::Logger::writeToLog("ScreenRecorder: " + reason);
+    if (errorCallback)
+      errorCallback(reason);
+  }
   SCStream *stream = nil;                  // ARC 管理
   DawCastStreamOutput *streamOutput = nil; // ARC 管理（stream と同寿命）
   DawCastStreamDelegate *streamDelegate = nil; // ARC 管理
@@ -75,6 +81,10 @@ void ScreenRecorder::setFrameCallback(FrameCallback callback) {
   impl->frameCallback = std::move(callback);
 }
 
+void ScreenRecorder::setErrorCallback(ErrorCallback callback) {
+  impl->errorCallback = std::move(callback);
+}
+
 bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                     int height, ApplicationTarget appTarget,
                                     RegionTarget region) {
@@ -99,6 +109,7 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                            error ? error.localizedDescription
                                                        .UTF8String
                                                  : "no displays found"));
+                                   implPtr->fail("screen_capture_unavailable");
                                    return;
                                  }
 
@@ -180,9 +191,20 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                  config.width = (width > 0)
                                                     ? (size_t)width
                                                     : (size_t)(display.width * scale);
-                                 config.height = (height > 0)
-                                                     ? (size_t)height
-                                                     : (size_t)(display.height * scale);
+                                 // width only (height 0): keep the display's
+                                 // aspect — used for the small preview stream.
+                                 config.height =
+                                     (height > 0)
+                                         ? (size_t)height
+                                         : (width > 0)
+                                               ? (size_t)juce::jmax(
+                                                     2.0,
+                                                     std::round((double)width *
+                                                                display.height /
+                                                                display.width /
+                                                                2.0) *
+                                                         2.0)
+                                               : (size_t)(display.height * scale);
                                  config.minimumFrameInterval =
                                      CMTimeMake(1, fps > 0 ? fps : 60);
                                  config.pixelFormat = kCVPixelFormatType_32BGRA;
@@ -249,6 +271,8 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                    implPtr->stream = nil;
                                    implPtr->streamOutput = nil;
                                    implPtr->streamDelegate = nil;
+                                   if (stopError)
+                                     implPtr->fail("capture_stopped_by_system");
                                  };
                                  implPtr->streamDelegate = delegate;
 
@@ -271,6 +295,7 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                        "- " +
                                        juce::String(addErr.localizedDescription
                                                         .UTF8String));
+                                   implPtr->fail("capture_setup_failed");
                                    return;
                                  }
 
@@ -287,6 +312,7 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                                  .UTF8String));
                                      implPtr->recording.store(false);
                                      implPtr->stream = nil;
+                                     implPtr->fail("capture_start_failed");
                                    } else {
                                      juce::Logger::writeToLog(
                                          "ScreenRecorder: capture started (" +

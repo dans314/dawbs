@@ -8,6 +8,7 @@
 #include "RecordingBorderWindow.h"
 #include "RegionSelectorWindow.h"
 #include "ScreenRecorder.h"
+#include "../PreviewProtocol.h"
 
 #include <CoreMedia/CoreMedia.h>
 #include <juce_graphics/juce_graphics.h>
@@ -145,6 +146,28 @@ renderTextOverlay(const juce::String &rawText, const juce::String &position,
 
 // ─── RecorderApp ──────────────────────────────────────────────────
 
+struct RecorderApp::Watchdog : public juce::Timer {
+  explicit Watchdog(RecorderApp &a) : app(a) { startTimer(1000); }
+  void timerCallback() override {
+    if (app.ipcServer && app.ipcServer->hasClient()) {
+      everConnected = true;
+      return;
+    }
+    ++secondsWithoutClient;
+    // Never connected within 20 s (e.g. launched by a plugin scan / auval),
+    // or the plugin went away: nothing will ever talk to us, so quit.
+    if ((!everConnected && secondsWithoutClient > 20) ||
+        (everConnected && secondsWithoutClient > 3)) {
+      juce::Logger::writeToLog("DawCastRecorder: no plugin connected, quitting");
+      stopTimer();
+      app.systemRequestedQuit();
+    }
+  }
+  RecorderApp &app;
+  bool everConnected = false;
+  int secondsWithoutClient = 0;
+};
+
 RecorderApp::RecorderApp() = default;
 RecorderApp::~RecorderApp() = default;
 
@@ -160,8 +183,20 @@ void RecorderApp::initialise(const juce::String &commandLine) {
       ipcPort = tokens[idx + 1].getIntValue();
   }
 
+  {
+    const auto logFile =
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+            .getChildFile("Library/Logs/DawCast/recorder.log");
+    logFile.getParentDirectory().createDirectory();
+    fileLogger = std::make_unique<juce::FileLogger>(
+        logFile, "DawCastRecorder started (port " + juce::String(ipcPort) + ")",
+        512 * 1024);
+    juce::Logger::setCurrentLogger(fileLogger.get());
+  }
+
   ipcServer = std::make_unique<IPCServer>();
   screenRecorder = std::make_unique<ScreenRecorder>();
+  previewRecorder = std::make_unique<ScreenRecorder>();
   audioReceiver = std::make_unique<AudioReceiver>();
   ffmpegMuxer = std::make_unique<FFmpegMuxer>();
   outputManager = std::make_unique<OutputManager>();
@@ -193,6 +228,35 @@ void RecorderApp::initialise(const juce::String &commandLine) {
     CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
   });
 
+  screenRecorder->setErrorCallback([this](const juce::String &reason) {
+    juce::MessageManager::callAsync(
+        [this, reason] { handleCaptureError(reason, false); });
+  });
+  previewRecorder->setErrorCallback([this](const juce::String &reason) {
+    juce::MessageManager::callAsync(
+        [this, reason] { handleCaptureError(reason, true); });
+  });
+
+  // Preview frames: throttle, downscale is done by SCK (small stream size).
+  previewRecorder->setFrameCallback([this](CMSampleBufferRef sampleBuffer,
+                                           double) {
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastPreviewSentMs.load() < 1000.0 / DawCastPreview::kFps ||
+        previewEncoding.exchange(true))
+      return;
+    lastPreviewSentMs = now;
+    if (CVPixelBufferRef pixbuf = CMSampleBufferGetImageBuffer(sampleBuffer)) {
+      CVPixelBufferLockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
+      sendPreviewFrame(
+          static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(pixbuf)),
+          static_cast<int>(CVPixelBufferGetBytesPerRow(pixbuf)),
+          static_cast<int>(CVPixelBufferGetWidth(pixbuf)),
+          static_cast<int>(CVPixelBufferGetHeight(pixbuf)));
+      CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
+    }
+    previewEncoding = false;
+  });
+
   // ── IPC コマンドコールバック ──────────────────────────────────
   // IPC 受信スレッドからメッセージスレッドへデリゲート
   ipcServer->setCommandCallback([this](const juce::String &json) {
@@ -206,12 +270,17 @@ void RecorderApp::initialise(const juce::String &commandLine) {
     juce::MessageManager::callAsync([this] { systemRequestedQuit(); });
   });
 
-  ipcServer->start(ipcPort);
+  if (!ipcServer->start(ipcPort))
+    juce::Logger::writeToLog("DawCastRecorder: could not listen on port " +
+                             juce::String(ipcPort));
+  watchdog = std::make_unique<Watchdog>(*this);
 
   DBG("DawCastRecorder: IPCServer listening on port " + juce::String(ipcPort));
 }
 
 void RecorderApp::shutdown() {
+  watchdog.reset();
+  stopPreview();
   if (recordingActive.load())
     stopCapture();
 
@@ -234,6 +303,10 @@ void RecorderApp::handleCommand(const juce::String &jsonStr) {
     startCapture(parsed);
   else if (cmd == "stop" && recordingActive.load())
     stopCapture();
+  else if (cmd == "preview_start")
+    startPreview(parsed);
+  else if (cmd == "preview_stop")
+    stopPreview();
   else if (cmd == "quit")
     quit(); // プラグイン(DAW)が終了する際にプロセスを正常終了させる
 }
@@ -319,7 +392,12 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.framing = json["framing"].toString() == "fill"
                               ? dawcast::Framing::Fill
                               : dawcast::Framing::Fit;
-    muxSettings.cropAnchorX = 0.5;
+    muxSettings.crop.centreX =
+        json.hasProperty("cropCentreX") ? (double)json["cropCentreX"] : 0.5;
+    muxSettings.crop.centreY =
+        json.hasProperty("cropCentreY") ? (double)json["cropCentreY"] : 0.5;
+    muxSettings.crop.zoom =
+        json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
     muxSettings.overlay = renderTextOverlay(
         json["overlayText"].toString(), json["overlayPosition"].toString(),
         static_cast<int>(json["overlaySize"]), kOutputWidth, kOutputHeight);
@@ -411,6 +489,20 @@ void RecorderApp::stopCapture() {
       ffmpegMuxer->close();
   }
 
+  // A take that never received video (capture failed) leaves an unplayable
+  // file: remove it instead of reporting it as a recording.
+  const double tookSeconds = ffmpegMuxer ? ffmpegMuxer->getLastDurationSeconds() : 0.0;
+  if (tookSeconds < 0.1) {
+    currentOutputFile.deleteFile();
+    juce::Logger::writeToLog("DawCastRecorder: empty take discarded");
+    if (ipcServer)
+      ipcServer->sendStatus(R"({"status":"error","reason":"no_video_frames"})");
+    return;
+  }
+  juce::Logger::writeToLog("DawCastRecorder: take saved (" +
+                           juce::String(tookSeconds, 1) + " s) " +
+                           currentOutputFile.getFullPathName());
+
   // ── Resolve / Premiere timeline beside the recording ─────────
   juce::Array<juce::File> projectFiles;
   if (ffmpegMuxer && currentProjectExport.isNotEmpty() &&
@@ -442,4 +534,82 @@ void RecorderApp::stopCapture() {
 
   DBG("DawCastRecorder: recording stopped → " +
       currentOutputFile.getFullPathName());
+}
+
+// ─── Live preview ─────────────────────────────────────────────────
+
+void RecorderApp::startPreview(const juce::var &json) {
+  const juce::String mode = json["captureMode"].toString();
+  const juce::String bundleId = json["applicationBundleId"].toString();
+  if (previewRecorder->isRecording() && mode == previewMode &&
+      bundleId == previewBundleId)
+    return;
+  stopPreview();
+
+  if (!ScreenRecorder::hasScreenRecordingPermission()) {
+    ipcServer->sendStatus(
+        R"({"status":"preview_error","reason":"screen_recording_permission_denied"})");
+    return;
+  }
+
+  previewMode = mode;
+  previewBundleId = bundleId;
+  ScreenRecorder::ApplicationTarget appTarget;
+  auto captureMode = ScreenRecorder::CaptureMode::EntireDisplay;
+  if (mode == "application") {
+    captureMode = ScreenRecorder::CaptureMode::Application;
+    appTarget.bundleID = bundleId.toStdString();
+  }
+  previewRecorder->startRecording(captureMode, DawCastPreview::kFps,
+                                  DawCastPreview::kMaxWidth, /*height=*/0,
+                                  appTarget, {});
+  juce::Logger::writeToLog("DawCastRecorder: preview started (" + mode + ")");
+}
+
+void RecorderApp::stopPreview() {
+  if (previewRecorder)
+    previewRecorder->stopRecording();
+  previewMode = {};
+  previewBundleId = {};
+}
+
+void RecorderApp::sendPreviewFrame(const uint8_t *bgra, int stride, int w,
+                                   int h) {
+  if (bgra == nullptr || w <= 0 || h <= 0 || !ipcServer ||
+      !ipcServer->hasClient())
+    return;
+
+  juce::Image img(juce::Image::RGB, w, h, false, juce::SoftwareImageType());
+  {
+    juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < h; ++y) {
+      const uint8_t *src = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride);
+      for (int x = 0; x < w; ++x, src += 4)
+        bd.setPixelColour(x, y, juce::Colour(src[2], src[1], src[0]));
+    }
+  }
+
+  juce::MemoryOutputStream jpeg;
+  juce::JPEGImageFormat fmt;
+  fmt.setQuality(0.6f);
+  if (!fmt.writeImageToStream(img, jpeg))
+    return;
+
+  juce::MemoryBlock msg(DawCastPreview::kHeaderSize + jpeg.getDataSize());
+  DawCastPreview::writeHeader(static_cast<uint8_t *>(msg.getData()), w, h);
+  std::memcpy(static_cast<uint8_t *>(msg.getData()) + DawCastPreview::kHeaderSize,
+              jpeg.getData(), jpeg.getDataSize());
+  ipcServer->sendBinary(msg);
+}
+
+void RecorderApp::handleCaptureError(const juce::String &reason,
+                                     bool fromPreview) {
+  juce::DynamicObject::Ptr obj(new juce::DynamicObject());
+  obj->setProperty("status", fromPreview ? "preview_error" : "error");
+  obj->setProperty("reason", reason);
+  if (!fromPreview && recordingActive.load()) {
+    stopCapture(); // finalises whatever was written and reports "done"
+  }
+  if (ipcServer)
+    ipcServer->sendStatus(juce::JSON::toString(juce::var(obj.get()), true));
 }

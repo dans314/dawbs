@@ -49,9 +49,15 @@ bool RecorderAppLauncher::launch() {
   // 自身に許可が紐づく）。 終了は IPC "quit"
   // コマンドで行う（RecorderAppLauncher::quit() 参照）。
   port = pickFreePort();
-  const juce::StringArray args{
-      "/usr/bin/open", "--background", app.getFullPathName(),
-      "--args",        "--port",       juce::String(port)};
+  // -n: always a NEW recorder process for this plugin instance, so a
+  // leftover recorder (e.g. from a plugin scan) can't swallow the launch
+  // and leave us connecting to the wrong port. -g: stay in the background.
+  const juce::StringArray args{"/usr/bin/open", "-n", "-g",
+                               app.getFullPathName(), "--args", "--port",
+                               juce::String(port)};
+  juce::Logger::writeToLog("DawCastPlugin: launching recorder " +
+                           app.getFullPathName() + " on port " +
+                           juce::String(port));
   running = recorderProcess.start(args);
   return running;
 }

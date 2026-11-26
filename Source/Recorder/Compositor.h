@@ -83,6 +83,57 @@ inline FramingPlan planFraming(int srcW, int srcH, int outW, int outH,
   return p;
 }
 
+/**
+ * User-positioned crop ("focus box") for Fill framing.
+ *   centreX / centreY : box centre as a fraction of the source (0..1)
+ *   zoom              : box size relative to the largest box of the output's
+ *                       aspect that fits in the source (1 = largest, 0.1 = 10%)
+ * The box keeps the output aspect ratio and is pushed back inside the source.
+ */
+struct CropBox {
+  double centreX = 0.5, centreY = 0.5, zoom = 1.0;
+};
+
+/** Crop rectangle (source pixels, unaligned doubles) for a CropBox. */
+struct CropRectF {
+  double x = 0, y = 0, w = 0, h = 0;
+};
+
+inline CropRectF cropRectFor(int srcW, int srcH, int outW, int outH,
+                             const CropBox &box) {
+  CropRectF r;
+  if (srcW <= 0 || srcH <= 0 || outW <= 0 || outH <= 0)
+    return r;
+  const double outAR = static_cast<double>(outW) / outH;
+  double maxW = srcW, maxH = srcW / outAR;
+  if (maxH > srcH) {
+    maxH = srcH;
+    maxW = srcH * outAR;
+  }
+  const double z = std::clamp(box.zoom, 0.1, 1.0);
+  r.w = maxW * z;
+  r.h = maxH * z;
+  r.x = std::clamp(box.centreX * srcW - r.w * 0.5, 0.0, srcW - r.w);
+  r.y = std::clamp(box.centreY * srcH - r.h * 0.5, 0.0, srcH - r.h);
+  return r;
+}
+
+/** Framing plan for a user CropBox (Fill with a chosen focus area). */
+inline FramingPlan planCrop(int srcW, int srcH, int outW, int outH,
+                            const CropBox &box) {
+  FramingPlan p;
+  const CropRectF r = cropRectFor(srcW, srcH, outW, outH, box);
+  if (r.w <= 0 || r.h <= 0)
+    return p;
+  int w = std::min(srcW, evenDown(static_cast<int>(std::lround(r.w))));
+  int h = std::min(srcH, evenDown(static_cast<int>(std::lround(r.h))));
+  int x = std::min(srcW - w, align4(static_cast<int>(std::lround(r.x))));
+  int y = std::min(srcH - h, std::max(0, static_cast<int>(std::lround(r.y))));
+  p.srcCrop = {x, y, w, h};
+  p.dst = {0, 0, outW, outH};
+  return p;
+}
+
 /** A full-canvas, premultiplied BGRA image (e.g. rendered caption text). */
 struct Overlay {
   int width = 0;

@@ -29,7 +29,8 @@ public:
     /** How a capture with a different aspect ratio is placed on the
      *  width x height canvas (Fit = letterbox, Fill = centre crop). */
     dawcast::Framing framing = dawcast::Framing::Fit;
-    double cropAnchorX = 0.5; ///< Fill only: 0 = left, 0.5 = centre, 1 = right
+    /** Fill only: the user's focus box (centre + zoom) on the capture. */
+    dawcast::CropBox crop;
     /** Optional full-canvas overlay (caption text), burned into every frame.
      *  Must be width x height; ignored otherwise. */
     std::shared_ptr<const dawcast::Overlay> overlay;

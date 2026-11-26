@@ -84,6 +84,11 @@ public:
    */
   void setFrameCallback(FrameCallback callback);
 
+  /** Called (from a ScreenCaptureKit thread) when capture fails to start or
+   *  stops with an error. The text is a short human-readable reason. */
+  using ErrorCallback = std::function<void(const juce::String &reason)>;
+  void setErrorCallback(ErrorCallback callback);
+
   /**
    * 録画を開始する。
    *

@@ -452,9 +452,12 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
       sws_freeContext(impl->swsCtx);
       impl->swsCtx = nullptr;
     }
-    impl->plan = dawcast::planFraming(srcWidth, srcHeight, outW, outH,
-                                      impl->settings.framing,
-                                      impl->settings.cropAnchorX);
+    impl->plan =
+        impl->settings.framing == dawcast::Framing::Fill
+            ? dawcast::planCrop(srcWidth, srcHeight, outW, outH,
+                                impl->settings.crop)
+            : dawcast::planFraming(srcWidth, srcHeight, outW, outH,
+                                   dawcast::Framing::Fit);
     if (impl->plan.srcCrop.w <= 0 || impl->plan.dst.w <= 0)
       return;
     impl->swsCtx = sws_getContext(impl->plan.srcCrop.w, impl->plan.srcCrop.h,

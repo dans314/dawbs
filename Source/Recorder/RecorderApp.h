@@ -26,7 +26,9 @@ public:
 
   const juce::String getApplicationName() override { return "DawCastRecorder"; }    // NOSONAR - must match JUCE base class signature
   const juce::String getApplicationVersion() override { return "0.1.0"; }           // NOSONAR - must match JUCE base class signature
-  bool moreThanOneInstanceAllowed() override { return false; }
+  // Each plugin instance launches its own recorder (on its own port); a
+  // leftover recorder must never swallow a new launch.
+  bool moreThanOneInstanceAllowed() override { return true; }
 
   void initialise(const juce::String &commandLine) override;
   void shutdown() override;
@@ -50,9 +52,24 @@ private:
 
   void stopCapture();
 
+  /** Low-res live preview of the capture source for the plugin UI. */
+  void startPreview(const juce::var &json);
+  void stopPreview();
+  void sendPreviewFrame(const uint8_t *bgra, int stride, int w, int h);
+  void handleCaptureError(const juce::String &reason, bool fromPreview);
+
+  /** Quits if no plugin connects soon after launch, or once it leaves. */
+  struct Watchdog;
+  std::unique_ptr<Watchdog> watchdog;
+  std::unique_ptr<juce::FileLogger> fileLogger;
+
   // ─── コンポーネント ───────────────────────────────────────────
   std::unique_ptr<IPCServer> ipcServer;
   std::unique_ptr<ScreenRecorder> screenRecorder;
+  std::unique_ptr<ScreenRecorder> previewRecorder;
+  juce::String previewMode, previewBundleId;
+  std::atomic<double> lastPreviewSentMs{0.0};
+  std::atomic<bool> previewEncoding{false};
   std::unique_ptr<AudioReceiver> audioReceiver;
   std::unique_ptr<FFmpegMuxer> ffmpegMuxer;
   std::unique_ptr<OutputManager> outputManager;

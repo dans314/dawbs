@@ -15,23 +15,43 @@ constexpr FormatInfo kFormats[] = {
     {DawCastProcessor::kLandscape4K, 16, 9, "16:9", "4K"},
 };
 
-constexpr int kWidth = 380;
-constexpr int kHeight = 766;
+constexpr int kWidth = 780;
+constexpr int kHeight = 576;
 constexpr int kMargin = 20;
+constexpr int kLeftWidth = 400;
+constexpr int kGutter = 24;
+const juce::Colour kErrorColour{0xfff2c94c};
 } // namespace
 
 DawCastEditor::DawCastEditor(DawCastProcessor &p)
     : AudioProcessorEditor(&p), processorRef(p) {
   setLookAndFeel(&lookAndFeel);
 
+  // ─── Left: status, live preview, output, record, meter ─────
   addAndMakeVisible(statusChip);
-  addAndMakeVisible(framePreview);
 
-  // ─── Record / stop ───────────────────────────────────────────
+  livePreview.setCrop({processorRef.getCropCentreX(),
+                       processorRef.getCropCentreY(),
+                       processorRef.getCropZoom()});
+  livePreview.onCropChanged = [this](const dawcast::CropBox &b) {
+    processorRef.setCrop(b.centreX, b.centreY, b.zoom);
+    refreshPreview();
+  };
+  addAndMakeVisible(livePreview);
+  addAndMakeVisible(outputPreview);
+
   recordButton.onClick = [this] { toggleRecording(); };
   addAndMakeVisible(recordButton);
+  addAndMakeVisible(levelMeter);
 
-  // ─── Format tiles ────────────────────────────────────────────
+  showTakeLink.onClick = [this] {
+    const auto take = processorRef.getLastTake();
+    if (take.existsAsFile())
+      take.revealToUser();
+  };
+  addChildComponent(showTakeLink);
+
+  // ─── Right: format ───────────────────────────────────────────
   addAndMakeVisible(formatLabel);
   for (const auto &f : kFormats) {
     auto *tile = formatTiles.add(
@@ -54,18 +74,17 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   };
   addAndMakeVisible(framingControl);
 
-  // ─── Capture mode ────────────────────────────────────────────
+  // ─── Capture ─────────────────────────────────────────────────
   addAndMakeVisible(captureLabel);
-  {
-    const juce::String mode = processorRef.getCaptureMode();
-    captureControl.setSelectedIndex(mode == "application" ? 1
-                                    : mode == "region"    ? 2
-                                                          : 0);
-  }
+  if (processorRef.getCaptureMode() == "region") // older sessions
+    processorRef.setCaptureMode("display");
+  captureControl.setSelectedIndex(
+      processorRef.getCaptureMode() == "application" ? 1 : 0);
   captureControl.onChange = [this](int i) {
-    processorRef.setCaptureMode(i == 1   ? "application"
-                                : i == 2 ? "region"
-                                         : "display");
+    processorRef.setCaptureMode(i == 1 ? "application" : "display");
+    lastPreviewSerial = -1;
+    livePreview.setFrame({});
+    processorRef.setPreviewWanted(true); // restart preview for the new source
   };
   addAndMakeVisible(captureControl);
 
@@ -75,7 +94,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   overlayEditor.setReturnKeyStartsNewLine(true);
   overlayEditor.setScrollbarsShown(false);
   overlayEditor.setFont(fonts::sans(14.0f));
-  overlayEditor.setIndents(12, 10);
+  overlayEditor.setIndents(12, 9);
   overlayEditor.setTextToShowWhenEmpty("Add a title or caption", colours::textMuted);
   overlayEditor.setText(processorRef.getOverlayText(), juce::dontSendNotification);
   overlayEditor.onTextChange = [this] {
@@ -110,7 +129,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   codecControl.setSelectedIndex(processorRef.getUseProRes() ? 1 : 0);
   codecControl.onChange = [this](int i) {
     processorRef.setUseProRes(i == 1);
-    refreshPreview();
+    repaint(metaArea);
   };
   addAndMakeVisible(codecControl);
 
@@ -120,22 +139,31 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   addAndMakeVisible(folderButton);
 
   addAndMakeVisible(projectLabel);
-  projectControl.setSelectedIndex(processorRef.getProjectExport());
-  projectControl.onChange = [this](int i) { processorRef.setProjectExport(i); };
-  projectControl.setTooltip(
-      "After each take, save a timeline next to the video: "
-      ".fcpxml for DaVinci Resolve (File > Import > Timeline), "
-      "_Premiere.xml for Premiere Pro (File > Import).");
-  addAndMakeVisible(projectControl);
+  resolveChip.setToggleState(processorRef.getExportResolve(), juce::dontSendNotification);
+  resolveChip.onClick = [this] {
+    processorRef.setExportResolve(resolveChip.getToggleState());
+  };
+  resolveChip.setTooltip("After each take, also save a .fcpxml timeline. In "
+                         "Resolve: File > Import > Timeline.");
+  addAndMakeVisible(resolveChip);
+  premiereChip.setToggleState(processorRef.getExportPremiere(), juce::dontSendNotification);
+  premiereChip.onClick = [this] {
+    processorRef.setExportPremiere(premiereChip.getToggleState());
+  };
+  premiereChip.setTooltip("After each take, also save a _Premiere.xml "
+                          "sequence. In Premiere: File > Import.");
+  addAndMakeVisible(premiereChip);
 
   refreshPreview();
-  timerCallback();
-  startTimer(200);
+  slowUpdate();
+  processorRef.setPreviewWanted(true);
+  startTimerHz(30);
   setSize(kWidth, kHeight);
 }
 
 DawCastEditor::~DawCastEditor() {
   stopTimer();
+  processorRef.setPreviewWanted(false);
   setLookAndFeel(nullptr);
 }
 
@@ -157,11 +185,20 @@ void DawCastEditor::toggleRecording() {
 void DawCastEditor::refreshPreview() {
   int w = 1920, h = 1080;
   DawCastProcessor::presetDimensions(processorRef.getFormatPreset(), w, h);
-  framePreview.setFormat(w, h);
-  framePreview.setFill(processorRef.getFramingFill());
-  framePreview.setCaption(processorRef.getOverlayText(),
-                          processorRef.getOverlayPosition(),
-                          processorRef.getOverlaySize());
+  const bool fill = processorRef.getFramingFill();
+  const dawcast::CropBox box{processorRef.getCropCentreX(),
+                             processorRef.getCropCentreY(),
+                             processorRef.getCropZoom()};
+  livePreview.setFormat(w, h);
+  livePreview.setFill(fill);
+  livePreview.setCrop(box);
+  outputPreview.setFormat(w, h);
+  outputPreview.setFill(fill);
+  outputPreview.setCaption(processorRef.getOverlayText(),
+                           processorRef.getOverlayPosition(),
+                           processorRef.getOverlaySize());
+  int serial = 0;
+  outputPreview.setSource(processorRef.getPreviewFrame(serial), box);
   repaint(metaArea);
 }
 
@@ -215,33 +252,61 @@ void DawCastEditor::updateFolderButton() {
 }
 
 void DawCastEditor::timerCallback() {
+  // 30 Hz: meter + preview frames. Everything else ~6 Hz.
+  levelMeter.pushLevels(processorRef.takePeakLevel(0),
+                        processorRef.takePeakLevel(1));
+
+  int serial = 0;
+  const juce::Image frame = processorRef.getPreviewFrame(serial);
+  if (serial != lastPreviewSerial) {
+    lastPreviewSerial = serial;
+    livePreview.setFrame(frame);
+    outputPreview.setSource(frame, livePreview.getCrop());
+  }
+
+  if (++tick % 5 == 0)
+    slowUpdate();
+}
+
+void DawCastEditor::slowUpdate() {
   const bool rec = processorRef.isRecording();
   const bool ready = processorRef.isRecorderReady();
   const bool connected = processorRef.getIPCClient().isConnected();
 
   using State = StatusChip::State;
-  statusChip.setState(rec     ? State::Recording
-                      : ready ? State::Ready
+  statusChip.setState(rec         ? State::Recording
+                      : ready     ? State::Ready
                       : connected ? State::Starting
                                   : State::Offline);
   recordButton.setRecording(rec);
   recordButton.setEnabled(rec || ready);
+
+  const juce::String previewMsg = processorRef.getPreviewMessage();
+  livePreview.setMessage(previewMsg.isNotEmpty() ? previewMsg
+                         : connected ? juce::String("Starting the screen preview...")
+                                     : juce::String("Starting the recorder..."));
+  livePreview.setLocked(rec);
 
   const juce::int64 startMs = processorRef.getRecordingStartTime();
   const juce::String newTime =
       (rec && startMs > 0)
           ? formatElapsed(juce::Time::currentTimeMillis() - startMs)
           : "00:00:00";
-  juce::String newHint = rec     ? "Recording. Tap to stop."
-                         : ready ? "Tap to record"
-                                 : "Waiting for recorder...";
-  if (newTime != timeText || newHint != hintText) {
+  const juce::String newHint = rec     ? "Recording. Tap to stop."
+                               : ready ? "Tap to record"
+                                       : "Waiting for recorder...";
+  bool isErr = false;
+  const juce::String newStatus = processorRef.getStatusMessage(isErr);
+  if (newTime != timeText || newHint != hintText || newStatus != statusText ||
+      isErr != statusIsError) {
     timeText = newTime;
     hintText = newHint;
-    repaint(timeArea.getUnion(hintArea));
+    statusText = newStatus;
+    statusIsError = isErr;
+    repaint();
   }
+  showTakeLink.setVisible(!rec && !isErr && processorRef.getLastTake().existsAsFile());
 
-  // Settings are locked while a take is running.
   for (auto *t : formatTiles)
     t->setEnabled(!rec);
   framingControl.setEnabled(!rec);
@@ -252,7 +317,8 @@ void DawCastEditor::timerCallback() {
   overlaySizeControl.setEnabled(!rec);
   codecControl.setEnabled(!rec);
   folderButton.setEnabled(!rec);
-  projectControl.setEnabled(!rec);
+  resolveChip.setEnabled(!rec);
+  premiereChip.setEnabled(!rec);
 }
 
 juce::String DawCastEditor::formatElapsed(juce::int64 elapsedMs) noexcept {
@@ -280,7 +346,12 @@ juce::File DawCastEditor::pathForPreset(int id) noexcept {
 void DawCastEditor::paint(juce::Graphics &g) {
   g.fillAll(colours::background);
 
-  // Wordmark: gradient mark + mono name
+  // Column divider
+  g.setColour(colours::border.withAlpha(0.6f));
+  g.fillRect(kMargin + kLeftWidth + kGutter / 2, kMargin, 1,
+             getHeight() - 2 * kMargin);
+
+  // Wordmark
   {
     auto r = wordmarkArea.toFloat();
     const auto mark = r.removeFromLeft(18.0f).withSizeKeepingCentre(16.0f, 16.0f);
@@ -294,9 +365,16 @@ void DawCastEditor::paint(juce::Graphics &g) {
     g.drawText("DawCast", r.toNearestInt(), juce::Justification::centredLeft);
   }
 
+  g.setColour(colours::textMuted);
+  g.setFont(fonts::sans(11.0f));
+  g.drawText(processorRef.getFramingFill()
+                 ? juce::String("Drag the box to frame. Drag a corner or scroll to resize. Double-click to reset.")
+                 : juce::String("Fit: the whole capture is recorded, with bars."),
+             previewHintArea, juce::Justification::centredLeft, true);
+
   // Timecode
   g.setColour(colours::textPrimary);
-  g.setFont(fonts::mono(34.0f));
+  g.setFont(fonts::mono(30.0f));
   g.drawText(timeText, timeArea, juce::Justification::centredLeft);
 
   // Output info
@@ -311,47 +389,78 @@ void DawCastEditor::paint(juce::Graphics &g) {
     g.drawText(meta, metaArea, juce::Justification::centredLeft);
   }
 
-  // Hint next to the record button
   g.setColour(processorRef.isRecording() ? colours::textPrimary
                                          : colours::textSecondary);
   g.setFont(fonts::sans(12.5f, processorRef.isRecording()));
   g.drawFittedText(hintText, hintArea, juce::Justification::centredLeft, 2);
 
-  // Footer
+  g.setColour(colours::textSecondary);
+  g.setFont(fonts::eyebrow());
+  g.drawText(juce::String::fromUTF8("MASTER IN · ") +
+                 juce::String(processorRef.getCurrentSampleRate() / 1000.0, 1) + " kHz",
+             meterLabelArea, juce::Justification::centredLeft);
+
+  // Status line (errors / saved take)
+  if (statusText.isNotEmpty()) {
+    g.setColour(statusIsError ? kErrorColour : colours::textSecondary);
+    g.setFont(fonts::sans(12.0f, statusIsError));
+    auto r = statusArea;
+    if (showTakeLink.isVisible())
+      r.removeFromRight(showTakeLink.getWidth() + 8);
+    g.drawFittedText(statusText, r, juce::Justification::centredLeft, 3);
+  }
+
   g.setColour(colours::textMuted);
   g.setFont(fonts::sans(11.0f));
-  g.drawText(juce::String(processorRef.getCurrentSampleRate() / 1000.0, 1) +
-                 juce::String::fromUTF8(" kHz · master bus · no virtual audio device"),
-             footerArea, juce::Justification::centred);
+  g.drawText("Audio comes straight from this track. No virtual audio device needed.",
+             footerArea, juce::Justification::centredLeft, true);
 }
 
 void DawCastEditor::resized() {
-  auto area = getLocalBounds().reduced(kMargin);
+  auto all = getLocalBounds().reduced(kMargin);
+  auto left = all.removeFromLeft(kLeftWidth);
+  all.removeFromLeft(kGutter);
+  auto right = all;
 
-  // Header
-  auto header = area.removeFromTop(28);
-  statusChip.setBounds(header.removeFromRight(82).withSizeKeepingCentre(82, 26));
-  wordmarkArea = header;
-  area.removeFromTop(16);
-
-  // Hero: preview | timecode + record
-  auto hero = area.removeFromTop(152);
-  framePreview.setBounds(hero.removeFromLeft(100));
-  hero.removeFromLeft(18);
-  timeArea = hero.removeFromTop(42);
-  metaArea = hero.removeFromTop(18);
-  hero.removeFromTop(14);
-  auto recRow = hero.removeFromTop(76);
-  recordButton.setBounds(recRow.removeFromLeft(76));
-  recRow.removeFromLeft(12);
-  hintArea = recRow;
-  area.removeFromTop(18);
-
-  // Format
-  formatLabel.setBounds(area.removeFromTop(14));
-  area.removeFromTop(8);
+  // ── Left column ──────────────────────────────────────────────
   {
-    auto row = area.removeFromTop(66);
+    auto header = left.removeFromTop(28);
+    statusChip.setBounds(header.removeFromRight(82).withSizeKeepingCentre(82, 26));
+    wordmarkArea = header;
+  }
+  left.removeFromTop(12);
+  livePreview.setBounds(left.removeFromTop(226));
+  left.removeFromTop(4);
+  previewHintArea = left.removeFromTop(16);
+  left.removeFromTop(12);
+
+  {
+    auto row = left.removeFromTop(184);
+    outputPreview.setBounds(row.removeFromLeft(104));
+    row.removeFromLeft(18);
+    timeArea = row.removeFromTop(38);
+    metaArea = row.removeFromTop(18);
+    row.removeFromTop(12);
+    auto recRow = row.removeFromTop(68);
+    recordButton.setBounds(recRow.removeFromLeft(68));
+    recRow.removeFromLeft(12);
+    hintArea = recRow;
+    row.removeFromTop(14);
+    meterLabelArea = row.removeFromTop(14);
+    row.removeFromTop(6);
+    levelMeter.setBounds(row.removeFromTop(13));
+  }
+  left.removeFromTop(10);
+  statusArea = left.removeFromTop(40);
+  showTakeLink.setBounds(statusArea.withLeft(statusArea.getRight() - 104)
+                             .withSizeKeepingCentre(104, 20)
+                             .withX(statusArea.getRight() - 104));
+
+  // ── Right column ─────────────────────────────────────────────
+  formatLabel.setBounds(right.removeFromTop(14));
+  right.removeFromTop(8);
+  {
+    auto row = right.removeFromTop(66);
     const int gap = 6;
     const int n = formatTiles.size();
     const int tileW = (row.getWidth() - gap * (n - 1)) / n;
@@ -360,45 +469,46 @@ void DawCastEditor::resized() {
       row.removeFromLeft(gap);
     }
   }
-  area.removeFromTop(10);
-  framingControl.setBounds(area.removeFromTop(32));
-  area.removeFromTop(18);
+  right.removeFromTop(10);
+  framingControl.setBounds(right.removeFromTop(32));
+  right.removeFromTop(18);
 
-  // Capture
-  captureLabel.setBounds(area.removeFromTop(14));
-  area.removeFromTop(8);
-  captureControl.setBounds(area.removeFromTop(32));
-  area.removeFromTop(18);
+  captureLabel.setBounds(right.removeFromTop(14));
+  right.removeFromTop(8);
+  captureControl.setBounds(right.removeFromTop(32));
+  right.removeFromTop(18);
 
-  // Text overlay
-  textLabel.setBounds(area.removeFromTop(14));
-  area.removeFromTop(8);
-  overlayEditor.setBounds(area.removeFromTop(56));
-  area.removeFromTop(8);
+  textLabel.setBounds(right.removeFromTop(14));
+  right.removeFromTop(8);
+  overlayEditor.setBounds(right.removeFromTop(52));
+  right.removeFromTop(8);
   {
-    auto row = area.removeFromTop(32);
-    overlaySizeControl.setBounds(row.removeFromRight(110));
+    auto row = right.removeFromTop(32);
+    overlaySizeControl.setBounds(row.removeFromRight(104));
     row.removeFromRight(8);
     overlayPositionControl.setBounds(row);
   }
-  area.removeFromTop(18);
+  right.removeFromTop(18);
 
-  // Export
-  exportLabel.setBounds(area.removeFromTop(14));
-  area.removeFromTop(8);
+  exportLabel.setBounds(right.removeFromTop(14));
+  right.removeFromTop(8);
   {
-    auto row = area.removeFromTop(32);
-    codecControl.setBounds(row.removeFromLeft(130));
+    auto row = right.removeFromTop(32);
+    codecControl.setBounds(row.removeFromLeft(124));
     row.removeFromLeft(8);
     folderButton.setBounds(row);
   }
-  area.removeFromTop(18);
+  right.removeFromTop(18);
 
-  // Editor project
-  projectLabel.setBounds(area.removeFromTop(14));
-  area.removeFromTop(8);
-  projectControl.setBounds(area.removeFromTop(32));
-
-  area.removeFromTop(14);
-  footerArea = area.removeFromTop(16);
+  projectLabel.setBounds(right.removeFromTop(14));
+  right.removeFromTop(8);
+  {
+    auto row = right.removeFromTop(32);
+    const int half = (row.getWidth() - 8) / 2;
+    resolveChip.setBounds(row.removeFromLeft(half));
+    row.removeFromLeft(8);
+    premiereChip.setBounds(row);
+  }
+  right.removeFromTop(14);
+  footerArea = right.removeFromTop(16);
 }

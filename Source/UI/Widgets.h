@@ -2,6 +2,8 @@
 // Widgets.h — custom controls for the Edits-style plugin UI.
 
 #include "Theme.h"
+#include "../Recorder/Compositor.h"
+#include <array>
 #include <functional>
 
 namespace dawcast::ui {
@@ -83,6 +85,8 @@ private:
  *  platform UI zones and where the caption will land. */
 class FramePreview : public juce::Component {
 public:
+  /** Real capture frame + focus box; without a frame a mock DAW is drawn. */
+  void setSource(const juce::Image &frame, const dawcast::CropBox &box);
   void setFormat(int width, int height);
   void setFill(bool shouldFill);
   void setCaption(const juce::String &text, const juce::String &position,
@@ -94,7 +98,72 @@ private:
   bool fill = true;
   juce::String caption, captionPos{"top"};
   int captionSize = 2;
+  juce::Image source;
+  dawcast::CropBox crop;
   void drawDawMock(juce::Graphics &, juce::Rectangle<float> area) const;
+};
+
+/** Live view of the capture source with an aspect-locked focus box the user
+ *  drags (move), drags by a corner or scrolls (resize), double-clicks (reset).
+ *  In Fit mode the whole source is outlined instead. */
+class LivePreview : public juce::Component {
+public:
+  void setFrame(const juce::Image &frame);
+  void setFormat(int width, int height);
+  void setFill(bool shouldFill);
+  void setCrop(const dawcast::CropBox &box);
+  const dawcast::CropBox &getCrop() const noexcept { return crop; }
+  void setMessage(const juce::String &text); ///< shown when there's no frame
+  void setLocked(bool isLocked);             ///< no editing while recording
+  std::function<void(const dawcast::CropBox &)> onCropChanged;
+
+  void paint(juce::Graphics &) override;
+  void mouseDown(const juce::MouseEvent &) override;
+  void mouseDrag(const juce::MouseEvent &) override;
+  void mouseUp(const juce::MouseEvent &) override;
+  void mouseMove(const juce::MouseEvent &) override;
+  void mouseDoubleClick(const juce::MouseEvent &) override;
+  void mouseWheelMove(const juce::MouseEvent &,
+                      const juce::MouseWheelDetails &) override;
+
+private:
+  juce::Image frame;
+  int outW = 1080, outH = 1920;
+  bool fill = true, locked = false;
+  dawcast::CropBox crop;
+  juce::String message;
+  enum class Drag { None, Move, Resize } drag = Drag::None;
+  dawcast::CropBox dragStart;
+  juce::Point<float> dragOrigin;
+
+  juce::Rectangle<float> frameArea() const;  ///< where the frame is drawn
+  juce::Rectangle<float> boxArea() const;    ///< focus box on screen
+  bool nearCorner(juce::Point<float> p) const;
+  void setCropAndNotify(dawcast::CropBox b);
+};
+
+/** Two thin horizontal peak meters (L/R) with smooth decay. */
+class LevelMeter : public juce::Component {
+public:
+  void pushLevels(float left, float right); ///< call ~30x per second
+  void paint(juce::Graphics &) override;
+
+private:
+  std::array<float, 2> level{}, hold{};
+};
+
+/** Pill that toggles on/off with a tick, for independent options. */
+class ToggleChip : public juce::Button {
+public:
+  explicit ToggleChip(const juce::String &text);
+  void paintButton(juce::Graphics &, bool highlighted, bool down) override;
+};
+
+/** Small text-only button (e.g. "Show in Finder"). */
+class TextLink : public juce::Button {
+public:
+  explicit TextLink(const juce::String &text);
+  void paintButton(juce::Graphics &, bool highlighted, bool down) override;
 };
 
 /** Small status pill: Ready / Starting / ● REC / Offline. */

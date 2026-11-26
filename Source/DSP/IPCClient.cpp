@@ -1,4 +1,5 @@
 #include "IPCClient.h"
+#include "../PreviewProtocol.h"
 #include <juce_events/juce_events.h>
 
 // ─── JUCE IPC 接続クラス ─────────────────────────────────────────
@@ -15,6 +16,7 @@ public:
   ~DawCastClientConnection() override { disconnect(); }
 
   std::function<void(const juce::String &)> onMessage;
+  std::function<void(const juce::MemoryBlock &)> onPreview;
   std::function<void()> onDisconnect;
 
   void connectionMade() override {
@@ -28,6 +30,11 @@ public:
   }
 
   void messageReceived(const juce::MemoryBlock &message) override {
+    if (DawCastPreview::isPreview(message.getData(), message.getSize())) {
+      if (onPreview)
+        onPreview(message);
+      return;
+    }
     juce::String json(static_cast<const char *>(message.getData()),
                       message.getSize());
     juce::Logger::writeToLog("IPCClient: status received: " + json);
@@ -56,13 +63,37 @@ static void sendJsonMessage(juce::InterprocessConnection &conn,
 IPCClient::IPCClient() : impl(std::make_unique<Impl>()) {}
 IPCClient::~IPCClient() { disconnect(); }
 
-bool IPCClient::connect(int port) {
-  return impl->connection.connectToSocket("127.0.0.1", port, 2000);
+bool IPCClient::connect(int port, int timeoutMs) {
+  return impl->connection.connectToSocket("127.0.0.1", port, timeoutMs);
 }
 
 void IPCClient::disconnect() { impl->connection.disconnect(); }
 bool IPCClient::isConnected() const noexcept {
   return impl->connection.isConnected();
+}
+
+void IPCClient::setPreviewCallback(PreviewCallback callback) {
+  impl->connection.onPreview = std::move(callback);
+}
+
+void IPCClient::sendPreviewStart(const juce::String &captureMode,
+                                 const juce::String &applicationBundleId) {
+  if (!impl->connection.isConnected())
+    return;
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", juce::var("preview_start"));
+  obj->setProperty("captureMode", juce::var(captureMode));
+  if (applicationBundleId.isNotEmpty())
+    obj->setProperty("applicationBundleId", juce::var(applicationBundleId));
+  sendJsonMessage(impl->connection, juce::var(obj));
+}
+
+void IPCClient::sendPreviewStop() {
+  if (!impl->connection.isConnected())
+    return;
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", juce::var("preview_stop"));
+  sendJsonMessage(impl->connection, juce::var(obj));
 }
 
 void IPCClient::setStatusCallback(StatusCallback callback) {
@@ -106,6 +137,9 @@ void IPCClient::sendStart(const StartParams &params) {
   }
 
   obj->setProperty("framing", juce::var(params.framing));
+  obj->setProperty("cropCentreX", juce::var(params.cropCentreX));
+  obj->setProperty("cropCentreY", juce::var(params.cropCentreY));
+  obj->setProperty("cropZoom", juce::var(params.cropZoom));
   obj->setProperty("projectExport", juce::var(params.projectExport));
   if (params.overlayText.trim().isNotEmpty()) {
     obj->setProperty("overlayText", juce::var(params.overlayText));

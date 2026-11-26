@@ -34,5 +34,12 @@ int main(){
   uint8_t* c=&canvas[(1*4+2)*4]; printf("blend %d %d %d %d\n",c[0],c[1],c[2],c[3]);
   assert(c[0]==128 && c[3]==255 && canvas[0]==0);
   Overlay e; e.width=2;e.height=2;e.bgra.assign(16,0); e.computeBounds(); assert(e.empty());
+  // crop box
+  { CropBox b; auto q=planCrop(3456,2234,1080,1920,b); assert(q.srcCrop.h==2234 && q.coversCanvas(1080,1920));
+    b.zoom=0.5; b.centreX=0.0; b.centreY=1.0; q=planCrop(3456,2234,1080,1920,b);
+    assert(q.srcCrop.x==0 && q.srcCrop.y+q.srcCrop.h>=2232 && q.srcCrop.y+q.srcCrop.h<=2234 && std::abs(q.srcCrop.h-1117)<=2);
+    b.centreX=1.0; q=planCrop(3456,2234,1080,1920,b); assert(q.srcCrop.x+q.srcCrop.w<=3456 && q.srcCrop.x%4==0);
+    b={0.5,0.5,1.0}; q=planCrop(3456,2234,1920,1080,b); double ar=double(q.srcCrop.w)/q.srcCrop.h; assert(std::abs(ar-16.0/9)<0.01);
+    printf("crop ok\n"); }
   puts("ALL PASS");
 }

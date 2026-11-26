@@ -30,6 +30,12 @@ public:
      *  例: sendStatus(R"({"status":"recording"})") */
     void sendStatus (const juce::String& jsonStatus);
 
+    /** Sends a raw binary message (preview frames). Dropped if no plugin. */
+    void sendBinary (const juce::MemoryBlock& data);
+
+    /** True while a plugin is connected. */
+    bool hasClient() const;
+
     /** コマンド受信コールバックを設定する。start() より前に呼ぶこと。 */
     void setCommandCallback (CommandCallback callback);
 

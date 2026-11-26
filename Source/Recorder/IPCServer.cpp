@@ -73,6 +73,17 @@ public:
     }
   }
 
+  void sendBinary(const juce::MemoryBlock &block) {
+    juce::ScopedLock lock(connLock);
+    if (currentConn != nullptr && currentConn->isConnected())
+      currentConn->sendMessage(block);
+  }
+
+  bool hasClient() const {
+    juce::ScopedLock lock(connLock);
+    return currentConn != nullptr && currentConn->isConnected();
+  }
+
   void setCommandCallback(IPCServer::CommandCallback cb) {
     commandCallback = std::move(cb);
   }
@@ -84,7 +95,7 @@ public:
 private:
   IPCServer::CommandCallback commandCallback;
   std::function<void()> disconnectCallback;
-  juce::CriticalSection connLock;
+  mutable juce::CriticalSection connLock;
   DawCastServerConn *currentConn =
       nullptr; ///< weak ptr（所有は InterprocessConnectionServer）
 };
@@ -128,6 +139,12 @@ void IPCServer::stop() { impl->server.stop(); }
 void IPCServer::sendStatus(const juce::String &jsonStatus) {
   impl->server.sendStatus(jsonStatus);
 }
+
+void IPCServer::sendBinary(const juce::MemoryBlock &data) {
+  impl->server.sendBinary(data);
+}
+
+bool IPCServer::hasClient() const { return impl->server.hasClient(); }
 
 void IPCServer::setCommandCallback(CommandCallback callback) {
   impl->server.setCommandCallback(std::move(callback));

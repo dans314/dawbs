@@ -44,6 +44,8 @@ public:
     /** Editor timeline written beside the video after each take:
      *  "none" | "resolve" (FCPXML) | "premiere" (FCP7 XML) | "both" */
     juce::String projectExport = "none";
+    /** Fill framing focus box: centre (0..1 of capture) and zoom (0.1..1). */
+    double cropCentreX = 0.5, cropCentreY = 0.5, cropZoom = 1.0;
   };
 
   /** 録画アプリからのステータス通知 JSON を受け取るコールバック。
@@ -57,8 +59,19 @@ public:
   IPCClient();
   ~IPCClient();
 
-  /** localhost:指定ポートへの接続を試みる。2 秒タイムアウト。 */
-  bool connect(int port);
+  /** localhost:指定ポートへの接続を試みる。 */
+  bool connect(int port, int timeoutMs = 300);
+
+  /** Ask the recorder to stream low-res preview frames of the capture
+   *  source ("display" / "application"). */
+  void sendPreviewStart(const juce::String &captureMode,
+                        const juce::String &applicationBundleId);
+  void sendPreviewStop();
+
+  /** Preview frame messages (see PreviewProtocol.h). Called on the IPC
+   *  thread. */
+  using PreviewCallback = std::function<void(const juce::MemoryBlock &)>;
+  void setPreviewCallback(PreviewCallback callback);
 
   void disconnect();
   bool isConnected() const noexcept;

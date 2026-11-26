@@ -1,6 +1,15 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "PreviewProtocol.h"
 #include <CoreFoundation/CoreFoundation.h>
+
+namespace {
+std::atomic<int> pluginInstanceCount{0};
+std::unique_ptr<juce::FileLogger> &pluginLogger() {
+  static std::unique_ptr<juce::FileLogger> logger;
+  return logger;
+}
+} // namespace
 
 DawCastProcessor::DawCastProcessor()
     : AudioProcessor(
@@ -11,41 +20,54 @@ DawCastProcessor::DawCastProcessor()
                    .getChildFile("DawCast")
                    .getFullPathName();
 
-  // ステータスコールバックを設定
-  ipcClient.setStatusCallback([this](const juce::String &json) {
+  // Log to ~/Library/Logs/DawCast/plugin.log (shared by all instances).
+  if (pluginInstanceCount.fetch_add(1) == 0 &&
+      juce::Logger::getCurrentLogger() == nullptr) {
+    const auto logFile =
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+            .getChildFile("Library/Logs/DawCast/plugin.log");
+    logFile.getParentDirectory().createDirectory();
+    pluginLogger().reset(new juce::FileLogger(
+        logFile, "DawCast plugin loaded in " + getHostBundleID(), 512 * 1024));
+    juce::Logger::setCurrentLogger(pluginLogger().get());
+  }
+
+  ipcClient.setStatusCallback([this, aliveFlag = alive](const juce::String &json) {
     juce::Logger::writeToLog("DawCastPlugin: status from recorder: " + json);
-
-    if (json.contains("\"ready\"")) {
-      // Recorder が接続完了→ REC ボタンを有効化
-      recorderReady.store(true);
-    } else if (json.contains("\"recording\"")) {
-      // Recorder が実際に録画を開始した瞬間にタイマーをスタート
-      recordingStartMs.store(juce::Time::currentTimeMillis());
-    } else if (json.contains("\"cancelled\"") || json.contains("\"error\"") ||
-               json.contains("\"done\"")) {
-      // 録画完了・キャンセル・エラー: 録画フラグとタイマーをリセット
-      recordingActive.store(false);
-      recordingStartMs.store(0);
-    }
+    if (aliveFlag->load())
+      handleStatus(json);
   });
 
-  // IPC 切断コールバック: Recorder が落ちた（TCC kill, クラッシュ等）→
-  // 自動再起動 DAW 終了時は ~DawCastProcessor() が disconnect() を呼ぶため、
-  // callBack を nullptr クリアしてから disconnect()
-  // を呼ぶ（デストラクタ参照）。 callAsync ラムダで alive を確認し、破棄済み
-  // this を参照しないようにする。
+  ipcClient.setPreviewCallback([this, aliveFlag = alive](const juce::MemoryBlock &msg) {
+    if (!aliveFlag->load())
+      return;
+    int32_t w = 0, h = 0;
+    DawCastPreview::readHeader(static_cast<const uint8_t *>(msg.getData()), w, h);
+    auto img = juce::ImageFileFormat::loadFrom(
+        static_cast<const uint8_t *>(msg.getData()) + DawCastPreview::kHeaderSize,
+        msg.getSize() - DawCastPreview::kHeaderSize);
+    if (!img.isValid())
+      return;
+    {
+      const juce::SpinLock::ScopedLockType sl(uiLock);
+      previewFrame = img;
+      previewMessage = {};
+    }
+    ++previewSerial;
+  });
+
+  // Recorder gone (crash, TCC kill, quit): flag for relaunch by the timer.
   ipcClient.setDisconnectCallback([this, aliveFlag = alive] {
+    if (!aliveFlag->load())
+      return;
     recorderReady.store(false);
-    recordingActive.store(false);
+    if (recordingActive.exchange(false))
+      setStatusMessage("Recorder stopped unexpectedly. The take may be incomplete.", true);
     recordingStartMs.store(0);
-
-    if (!relaunchScheduled.exchange(true)) {
-      juce::MessageManager::callAsync([this, aliveFlag] {
-        if (aliveFlag->load())
-          startTimer(1000);
-      });
-    }
+    relaunchScheduled.store(true);
   });
+
+  startTimer(1000);
 }
 
 DawCastProcessor::~DawCastProcessor() {
@@ -71,6 +93,11 @@ DawCastProcessor::~DawCastProcessor() {
   juce::Thread::sleep(50);
   ipcClient.disconnect();
   launcher.quit(); // running フラグをリセット
+
+  if (pluginInstanceCount.fetch_sub(1) == 1 && pluginLogger() != nullptr) {
+    juce::Logger::setCurrentLogger(nullptr);
+    pluginLogger().reset();
+  }
 }
 
 void DawCastProcessor::prepareToPlay(double sampleRate,
@@ -103,6 +130,16 @@ void DawCastProcessor::releaseResources() {
 
 void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
                                     juce::MidiBuffer & /*midiMessages*/) {
+  // Peak meter for the UI (max since the editor last read it).
+  const int n = buffer.getNumSamples();
+  for (int ch = 0; ch < juce::jmin(2, buffer.getNumChannels()); ++ch) {
+    const float m = buffer.getMagnitude(ch, 0, n);
+    auto &slot = peak[(size_t)ch];
+    float prev = slot.load(std::memory_order_relaxed);
+    while (m > prev && !slot.compare_exchange_weak(prev, m)) {
+    }
+  }
+
   // 入力バッファをそのままスルーしつつ、録画中のみリングバッファに書き込む
   if (recordingActive.load())
     ringBuffer.write(buffer, buffer.getNumSamples());
@@ -122,7 +159,11 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("overlayText", overlayText);
   xml->setAttribute("overlayPosition", overlayPosition);
   xml->setAttribute("overlaySize", overlaySize);
-  xml->setAttribute("projectExport", projectExport);
+  xml->setAttribute("exportResolve", exportResolve ? 1 : 0);
+  xml->setAttribute("exportPremiere", exportPremiere ? 1 : 0);
+  xml->setAttribute("cropCentreX", cropCentreX);
+  xml->setAttribute("cropCentreY", cropCentreY);
+  xml->setAttribute("cropZoom", cropZoom);
   copyXmlToBinary(*xml, destData);
 }
 
@@ -142,7 +183,16 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     overlayPosition =
         xml->getStringAttribute("overlayPosition", overlayPosition);
     setOverlaySize(xml->getIntAttribute("overlaySize", overlaySize));
-    setProjectExport(xml->getIntAttribute("projectExport", projectExport));
+    if (xml->hasAttribute("projectExport")) { // earlier build's single setting
+      const int pe = xml->getIntAttribute("projectExport");
+      exportResolve = (pe == 1 || pe == 3);
+      exportPremiere = (pe == 2 || pe == 3);
+    }
+    exportResolve = xml->getIntAttribute("exportResolve", exportResolve ? 1 : 0) != 0;
+    exportPremiere = xml->getIntAttribute("exportPremiere", exportPremiere ? 1 : 0) != 0;
+    setCrop(xml->getDoubleAttribute("cropCentreX", cropCentreX),
+            xml->getDoubleAttribute("cropCentreY", cropCentreY),
+            xml->getDoubleAttribute("cropZoom", cropZoom));
   }
 }
 
@@ -155,6 +205,8 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   // 未接続なら再接続を試みる
   if (!ipcClient.isConnected() && !ipcClient.connect(launcher.currentPort())) {
     juce::Logger::writeToLog("DawCastPlugin: cannot connect to recorder");
+    setStatusMessage("Can't reach the recorder yet. Wait for Ready, then try again.", true);
+    relaunchScheduled.store(true);
     return;
   }
 
@@ -167,8 +219,14 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.overlayText = overlayText;
   p.overlayPosition = overlayPosition;
   p.overlaySize = overlaySize;
-  static const char *kProjectExport[] = {"none", "resolve", "premiere", "both"};
-  p.projectExport = kProjectExport[projectExport];
+  p.projectExport = exportResolve && exportPremiere ? "both"
+                    : exportResolve                 ? "resolve"
+                    : exportPremiere                ? "premiere"
+                                                    : "none";
+  p.cropCentreX = cropCentreX;
+  p.cropCentreY = cropCentreY;
+  p.cropZoom = cropZoom;
+  setStatusMessage({}, false);
 
   ipcClient.sendStart(p);
   // タイマーは Recorder からの "recording" 応答で開始する。
@@ -233,24 +291,136 @@ void DawCastProcessor::stopRecording() {
 }
 
 void DawCastProcessor::timerCallback() {
-  // "disconnected" 受信から 1 秒後に呼ばれる単発タイマー。
-  // Recorder を再起動し、IPC 再接続を試みる。
-  stopTimer();
-  relaunchScheduled.store(false);
+  if (!launcher.isRunning())
+    return; // prepareToPlay() hasn't launched it yet
 
-  juce::Logger::writeToLog(
-      "DawCastPlugin: relaunching recorder after disconnect");
+  if (ipcClient.isConnected()) {
+    failedConnects = 0;
+    syncPreview();
+    return;
+  }
 
-  launcher.relaunch();
+  // Not connected: retry a few times, then start a fresh recorder.
+  if (relaunchScheduled.exchange(false) || ++failedConnects > 8) {
+    failedConnects = 0;
+    recorderReady.store(false);
+    {
+      const juce::SpinLock::ScopedLockType sl(uiLock);
+      previewSentFor = {};
+    }
+    juce::Logger::writeToLog("DawCastPlugin: (re)launching recorder");
+    launcher.relaunch();
+    return; // give it a second to start listening
+  }
+  if (ipcClient.connect(launcher.currentPort(), 250))
+    juce::Logger::writeToLog("DawCastPlugin: connected to recorder on port " +
+                             juce::String(launcher.currentPort()));
+}
 
-  // open --background は即時に戻るため、Recorder のソケット listen 開始を
-  // 少し待ってから接続を試みる。失敗しても次回 REC 押下時に再試行される。
-  // aliveFlag で破棄済み this へのアクセスを防ぐ。
-  juce::Timer::callAfterDelay(
-      800, [this, aliveFlag = alive, port = launcher.currentPort()] {
-        if (aliveFlag->load() && !ipcClient.isConnected())
-          ipcClient.connect(port);
-      });
+// ─── Status, preview, messages ───────────────────────────────────
+
+void DawCastProcessor::handleStatus(const juce::String &json) {
+  const juce::var v = juce::JSON::parse(json);
+  const juce::String status = v["status"].toString();
+  const juce::String reason = v["reason"].toString();
+
+  if (status == "ready") {
+    recorderReady.store(true);
+    const juce::SpinLock::ScopedLockType sl(uiLock);
+    previewSentFor = {}; // (re)start preview on the new connection
+  } else if (status == "recording") {
+    recordingStartMs.store(juce::Time::currentTimeMillis());
+  } else if (status == "cancelled") {
+    recordingActive.store(false);
+    recordingStartMs.store(0);
+  } else if (status == "error") {
+    recordingActive.store(false);
+    recordingStartMs.store(0);
+    setStatusMessage(describeError(reason), true);
+  } else if (status == "preview_error") {
+    const juce::SpinLock::ScopedLockType sl(uiLock);
+    previewMessage = describeError(reason);
+  } else if (status == "done") {
+    recordingActive.store(false);
+    recordingStartMs.store(0);
+    const juce::File take(v["path"].toString());
+    juce::String msg = "Saved " + take.getFileName();
+    if (auto *projects = v["projects"].getArray(); projects && !projects->isEmpty())
+      msg << " + " << projects->size() << (projects->size() == 1 ? " project file" : " project files");
+    {
+      const juce::SpinLock::ScopedLockType sl(uiLock);
+      lastTake = take;
+    }
+    setStatusMessage(msg, false);
+  }
+}
+
+void DawCastProcessor::setStatusMessage(const juce::String &msg, bool isError) {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  statusMessage = msg;
+  statusIsError = isError;
+}
+
+juce::String DawCastProcessor::getStatusMessage(bool &isError) const {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  isError = statusIsError;
+  return statusMessage;
+}
+
+juce::File DawCastProcessor::getLastTake() const {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  return lastTake;
+}
+
+juce::Image DawCastProcessor::getPreviewFrame(int &serial) const {
+  serial = previewSerial.load();
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  return previewFrame;
+}
+
+juce::String DawCastProcessor::getPreviewMessage() const {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  return previewMessage;
+}
+
+void DawCastProcessor::setPreviewWanted(bool wanted) {
+  previewWanted.store(wanted);
+  syncPreview();
+}
+
+void DawCastProcessor::syncPreview() {
+  if (!ipcClient.isConnected())
+    return;
+  // Preview follows the capture mode (Region uses the full display).
+  const juce::String mode = captureMode == "application" ? "application" : "display";
+  const juce::String want = previewWanted.load() ? mode : juce::String();
+  juce::String sent;
+  {
+    const juce::SpinLock::ScopedLockType sl(uiLock);
+    sent = previewSentFor;
+    previewSentFor = want;
+  }
+  if (want == sent)
+    return;
+  if (want.isEmpty())
+    ipcClient.sendPreviewStop();
+  else
+    ipcClient.sendPreviewStart(mode, mode == "application" ? getHostBundleID()
+                                                           : juce::String());
+}
+
+juce::String DawCastProcessor::describeError(const juce::String &reason) {
+  if (reason == "screen_recording_permission_denied" ||
+      reason == "no_video_frames" || reason.startsWith("capture_") ||
+      reason == "screen_capture_unavailable")
+    return "Screen Recording is off for DawCastRecorder. Turn it on in System "
+           "Settings > Privacy & Security > Screen & System Audio Recording, "
+           "then remove and re-add DawCast.";
+  if (reason == "muxer open failed")
+    return "Couldn't create the video file. Check the output folder exists and is writable.";
+  if (reason == "shared memory open failed")
+    return "The recorder couldn't receive audio from the plugin. Remove and re-add DawCast.";
+  return reason.isNotEmpty() ? "Recorder error: " + reason : "Recorder error";
 }
 
 juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter() {
