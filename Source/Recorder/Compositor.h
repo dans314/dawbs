@@ -37,6 +37,27 @@ inline int evenDown(int v) { return std::max(2, v & ~1); }
  *  pointers handed to swscale stay SIMD-aligned. */
 inline int align4(int v) { return std::max(0, v & ~3); }
 
+/** Real crop: trims the captured picture's edges (fractions of its width /
+ *  height) before anything else; framing, Position and Follow then work on
+ *  what's left. */
+struct SourceCrop {
+  double l = 0.0, t = 0.0, r = 0.0, b = 0.0;
+  bool active() const { return l > 0.001 || t > 0.001 || r > 0.001 || b > 0.001; }
+  /** Pixel rect kept from a w x h source (x on a 4-pixel boundary for the scaler). */
+  Rect apply(int w, int h) const {
+    const double L = std::clamp(l, 0.0, 0.45), R = std::clamp(r, 0.0, 0.45);
+    const double T = std::clamp(t, 0.0, 0.45), B = std::clamp(b, 0.0, 0.45);
+    const int x0 = align4(static_cast<int>(std::lround(w * L)));
+    const int y0 = static_cast<int>(std::lround(h * T)) & ~1;
+    const int x1 = std::max(x0 + 8, static_cast<int>(std::lround(w * (1.0 - R))));
+    const int y1 = std::max(y0 + 8, static_cast<int>(std::lround(h * (1.0 - B))));
+    return {x0, y0, evenDown(std::min(w, x1) - x0), evenDown(std::min(h, y1) - y0)};
+  }
+  /** A position on the full source -> the same spot on the cropped one. */
+  double mapX(double fx) const { return std::clamp((fx - l) / std::max(0.1, 1.0 - l - r), 0.0, 1.0); }
+  double mapY(double fy) const { return std::clamp((fy - t) / std::max(0.1, 1.0 - t - b), 0.0, 1.0); }
+};
+
 /**
  * Work out crop + placement.
  * anchorX / anchorY (0..1) choose which part of the capture survives a

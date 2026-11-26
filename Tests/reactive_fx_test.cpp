@@ -19,16 +19,15 @@ int main(){
   std::vector<uint8_t> c((size_t)540*960*4);
   for(double t=0.05;t<7.9;t+=1/60.0){ v.analyse(a.data()+(size_t)(t*sr)-2048,2048,1/60.0); auto r=v.reactive();
     if(r.drop>0.99f && prevDrop<0.99f){drops++; dropAt=t;} if(r.kick>0.99f && prevKick<0.99f) kicks++; prevDrop=r.drop; prevKick=r.kick; maxBass=std::max(maxBass,r.bass);
-    if (fabs(t-5.02)<0.009){ for(size_t i=0;i<c.size();i+=4){c[i]=90;c[i+1]=70;c[i+2]=60;c[i+3]=255;} v.render(c.data(),540*4,540,960); v.renderSparks(c.data(),540*4,540,960); save("spectro_sparks.ppm",c,540,960);} }
+    if (fabs(t-5.02)<0.009){ for(size_t i=0;i<c.size();i+=4){c[i]=90;c[i+1]=70;c[i+2]=60;c[i+3]=255;} v.render(c.data(),540*4,540,960); save("spectro.ppm",c,540,960);} }
   auto r=v.reactive();
   printf("drops %d (at %.2fs, expected 1 just after 4 s), kicks %d (expected ~8), hits %d, max bass %.2f\n",drops,dropAt,kicks,r.hits,maxBass);
   assert(drops==1 && dropAt>4.0 && dropAt<4.6 && kicks>=7 && kicks<=9);
-  // zoom: identity + centre stays
-  std::vector<uint8_t> img(64*64*4), sc; for(int i=0;i<64*64;++i){ img[i*4]=i%64*4; img[i*4+1]=i/64*4; img[i*4+2]=7; img[i*4+3]=255;}
-  auto cp=img; zoomRegion(img.data(),64*4,{0,0,64,64},1.0,sc); assert(img==cp);
-  zoomRegion(img.data(),64*4,{0,0,64,64},1.5,sc);
-  printf("zoom 1.5: corner pixel x-colour %d (was 0), centre %d (was 128)\n", img[0], img[(32*64+32)*4]);
-  assert(img[0]>30 && std::abs(img[(32*64+32)*4]-128)<=4);
-  printf("punch kick only %.3f, drop+kick %.3f; bounce %.2f; tint %.2f\n", punchScale({1,0,0,0,0}), punchScale({1,1,0,0,0}), bounceScale(1.0f), tintAmount({0,0,1,0,0}));
+  // real crop maths
+  SourceCrop sc{0.1, 0.05, 0.2, 0.0};
+  auto rc = sc.apply(1920, 1080);
+  printf("crop 1920x1080 L10 T5 R20 -> x%d y%d %dx%d\n", rc.x, rc.y, rc.w, rc.h);
+  assert(rc.x == 192 && rc.y == 54 && rc.w == 1344 && rc.h == 1026 && rc.x % 4 == 0);
+  assert(std::abs(sc.mapX(0.1)) < 1e-9 && std::abs(sc.mapX(0.8) - 1.0) < 1e-9 && std::abs(sc.mapX(0.45) - 0.5) < 1e-9);
   printf("FX PASS\n");
 }

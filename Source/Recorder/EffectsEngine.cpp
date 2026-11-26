@@ -61,6 +61,4 @@ void EffectsEngine::draw(uint8_t *canvas, int stride, int w, int h, double t) {
     return;
   analyseAt(t);
   vis.render(canvas, stride, w, h);
-  if (config.fx.sparks)
-    vis.renderSparks(canvas, stride, w, h);
 }

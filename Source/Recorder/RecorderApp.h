@@ -112,6 +112,16 @@ private:
   std::atomic<bool> cameraMuxOpen{false};
   juce::File cameraFile;
   void writeCameraFile(const uint8_t *bgra, int stride, int w, int h, double ts);
+
+  // ── Follow mode: the whole screen (Fit) as a second file ──
+  std::unique_ptr<FFmpegMuxer> fullMuxer;
+  juce::CriticalSection fullMuxLock;
+  bool fullFileWanted = false;
+  std::atomic<bool> fullMuxOpen{false};
+  juce::File fullFile;
+  int fullLongSide = 1920, fullFps = 60;
+  dawcast::SourceCrop fullSourceCrop;
+  void writeFullFile(const uint8_t *bgra, int stride, int w, int h, double ts);
   bool writeWavSection(const juce::File &source, const juce::File &dest, double start,
                        double length);
   bool writeReplayWav(const juce::File &dest, double seconds);

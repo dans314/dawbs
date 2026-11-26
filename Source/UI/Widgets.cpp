@@ -26,7 +26,9 @@ void endDisabled(juce::Graphics &g, const juce::Component &c) {
 
 // ─── PanelLookAndFeel ─────────────────────────────────────────────
 
-PanelLookAndFeel::PanelLookAndFeel() {
+PanelLookAndFeel::PanelLookAndFeel() { refreshColours(); }
+
+void PanelLookAndFeel::refreshColours() {
   setColour(juce::ResizableWindow::backgroundColourId, colours::paper);
   setColour(juce::TextEditor::backgroundColourId, colours::paperBright);
   setColour(juce::TextEditor::textColourId, colours::ink);
@@ -620,19 +622,8 @@ void FramePreview::paint(juce::Graphics &g) {
     }
     if (visualizer != nullptr) {
       juce::Image::BitmapData bd(comp, juce::Image::BitmapData::readWrite);
-      if (bd.pixelStride == 4) {
-        const auto rf = visualizer->reactive();
-        if (fx.punch)
-          dawcast::zoomRegion(bd.data, bd.lineStride, {0, 0, fw, fh}, dawcast::punchScale(rf), zoomScratch);
-        if (fx.tint) {
-          const uint8_t col[3] = {(uint8_t)(fxColour & 0xff), (uint8_t)((fxColour >> 8) & 0xff),
-                                  (uint8_t)((fxColour >> 16) & 0xff)};
-          dawcast::fillRectBlend(bd.data, bd.lineStride, fw, fh, 0, 0, fw, fh, col, dawcast::tintAmount(rf));
-        }
+      if (bd.pixelStride == 4)
         visualizer->render(bd.data, bd.lineStride, fw, fh);
-        if (fx.sparks)
-          visualizer->renderSparks(bd.data, bd.lineStride, fw, fh);
-      }
     }
   }
   g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
@@ -661,11 +652,8 @@ void FramePreview::paint(juce::Graphics &g) {
     }
     const auto r = dawcast::pipRect(outW, outH, p);
     pipBox = {(float)r.x, (float)r.y, (float)r.w, (float)r.h};
-    auto pr = juce::Rectangle<float>(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
-                                     (float)r.w * sx, (float)r.h * sx);
-    if (fx.bounce && visualizer != nullptr) // swell on the kick, like the recording
-      pr = pr.withSizeKeepingCentre(pr.getWidth() * (float)dawcast::bounceScale(visualizer->reactive().kick),
-                                    pr.getHeight() * (float)dawcast::bounceScale(visualizer->reactive().kick));
+    const juce::Rectangle<float> pr(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
+                                    (float)r.w * sx, (float)r.h * sx);
     juce::Path shape;
     if (p.circle)
       shape.addEllipse(pr);
@@ -691,7 +679,8 @@ void FramePreview::paint(juce::Graphics &g) {
     g.strokePath(shape, juce::PathStrokeType(juce::jmax(1.0f, (float)outW * 0.004f * sx)));
   }
 
-  dawcast::drawWatermark(g, frame, outW, outH, wmText, wmLogo, wmCorner, wmOpacity, zone);
+  wmBox = {};
+  dawcast::drawWatermark(g, frame, outW, outH, wmText, wmLogo, wmCorner, wmOpacity, zone, wmX, wmY, &wmBox);
 
   // Caption — the recorder's own renderer, scaled.
   captionBox = {};
@@ -706,7 +695,7 @@ void FramePreview::paint(juce::Graphics &g) {
 
   // While dragging: outline what's being moved.
   if (dragWhat != DragWhat::None) {
-    const auto b = dragWhat == DragWhat::Pip ? pipBox : dragWhat == DragWhat::Caption ? captionBox : visBox;
+    const auto b = boxFor(dragWhat);
     g.setColour(colours::haint);
     g.drawRect(juce::Rectangle<float>(frame.getX() + b.getX() * sx, frame.getY() + b.getY() * sx,
                                       b.getWidth() * sx, b.getHeight() * sx), 1.5f);
@@ -730,6 +719,8 @@ FramePreview::DragWhat FramePreview::hitTest(juce::Point<float> c) const {
   const float pad = (float)juce::jmin(outW, outH) * 0.02f;
   if (!pipBox.isEmpty() && pipBox.expanded(pad).contains(c) && onPipMoved)
     return DragWhat::Pip;
+  if (!wmBox.isEmpty() && wmBox.expanded(pad).contains(c) && onWatermarkMoved)
+    return DragWhat::Watermark;
   if (!captionBox.isEmpty() && captionBox.expanded(pad).contains(c) && onCaptionMoved)
     return DragWhat::Caption;
   if (!visBox.isEmpty() && visBox.expanded(0, pad).contains(c) && onVisMoved)
@@ -746,8 +737,7 @@ void FramePreview::mouseMove(const juce::MouseEvent &e) {
 void FramePreview::mouseDown(const juce::MouseEvent &e) {
   const auto c = toCanvas(e.position);
   dragWhat = isEnabled() ? hitTest(c) : DragWhat::None;
-  const auto b = dragWhat == DragWhat::Pip ? pipBox : dragWhat == DragWhat::Caption ? captionBox : visBox;
-  dragOffset = b.getCentre() - c;
+  dragOffset = boxFor(dragWhat).getCentre() - c;
   repaint();
 }
 
@@ -761,6 +751,8 @@ void FramePreview::mouseDrag(const juce::MouseEvent &e) {
     onPipMoved(fx, fy);
   else if (dragWhat == DragWhat::Caption && onCaptionMoved)
     onCaptionMoved((float)fy);
+  else if (dragWhat == DragWhat::Watermark && onWatermarkMoved)
+    onWatermarkMoved(fx, fy);
   else if (dragWhat == DragWhat::Vis && onVisMoved)
     onVisMoved((float)fy);
 }
@@ -1103,11 +1095,14 @@ void LevelMeter::paint(juce::Graphics &g) {
     g.setColour(colours::bandDeep);
     g.fillRect(bar);
     const float h = bar.getHeight() * level[i];
-    g.setColour(juce::Colours::white.withAlpha(0.9f));
+    // Clipping: the whole bar goes red (and stays red ~1.5 s so you see it).
+    const bool clipping = hold[i] > 0.0f;
+    const auto red = juce::Colour(0xffff3b30);
+    g.setColour(clipping ? red.withAlpha(0.6f + 0.4f * hold[i]) : juce::Colours::white.withAlpha(0.9f));
     g.fillRect(bar.withTop(bar.getBottom() - h));
-    if (hold[i] > 0.0f) {
-      g.setColour(colours::footer.withAlpha(hold[i]));
-      g.fillRect(bar.withHeight(4.0f));
+    if (clipping) {
+      g.setColour(red);
+      g.fillRect(bar.withHeight(6.0f));
     }
   }
   // dB ticks

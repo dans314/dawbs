@@ -37,11 +37,13 @@ struct QuickEdits {
   int codec = 0;                ///< dawcast::Codec: 0 H.264 MP4, 1 HEVC MP4, 2 ProRes MOV
   int sizeMode = 2;             ///< dawcast::SizeMode: 0 small .. 3 max
   int fps = 60;                 ///< 60 or 30
-  bool fxBounce = false, fxPunch = false, fxTint = false, fxSparks = false; ///< reactive extras
   bool fxWordPop = false;       ///< caption words appear one per hit
+  bool exportFullScreen = true; ///< Follow mode: also save the whole screen (Fit) as its own file
+  float wmX = -1.0f, wmY = -1.0f; ///< dragged watermark centre (fractions; < 0 = corner)
+  float cropL = 0, cropT = 0, cropR = 0, cropB = 0; ///< real crop: capture edges cut away (0..0.45)
   dawcast::ReactiveFx reactiveFx() const {
     dawcast::ReactiveFx f;
-    f.bounce = fxBounce; f.punch = fxPunch; f.tint = fxTint; f.sparks = fxSparks; f.wordPop = fxWordPop;
+    f.wordPop = fxWordPop;
     return f;
   }
   int hotkeys = 1;              ///< global shortcuts: 0 off, 1 ⌃⌥R/P, 2 ⌘⌥R/P, 3 F13/F14
@@ -73,11 +75,14 @@ struct QuickEdits {
     o->setProperty("codec", codec);
     o->setProperty("sizeMode", sizeMode);
     o->setProperty("fps", fps);
-    o->setProperty("fxBounce", fxBounce);
-    o->setProperty("fxPunch", fxPunch);
-    o->setProperty("fxTint", fxTint);
-    o->setProperty("fxSparks", fxSparks);
     o->setProperty("fxWordPop", fxWordPop);
+    o->setProperty("exportFullScreen", exportFullScreen);
+    o->setProperty("wmX", wmX);
+    o->setProperty("wmY", wmY);
+    o->setProperty("cropL", cropL);
+    o->setProperty("cropT", cropT);
+    o->setProperty("cropR", cropR);
+    o->setProperty("cropB", cropB);
     o->setProperty("platform", juce::String(platformKey(platform)));
     o->setProperty("fileName", fileName);
     o->setProperty("exportWav", exportWav);
@@ -114,11 +119,14 @@ struct QuickEdits {
     q.codec = juce::jlimit(0, 2, i("codec", 0));
     q.sizeMode = juce::jlimit(0, 3, i("sizeMode", 2));
     q.fps = i("fps", 60) == 30 ? 30 : 60;
-    q.fxBounce = b("fxBounce", false);
-    q.fxPunch = b("fxPunch", false);
-    q.fxTint = b("fxTint", false);
-    q.fxSparks = b("fxSparks", false);
     q.fxWordPop = b("fxWordPop", false);
+    q.exportFullScreen = b("exportFullScreen", true);
+    q.wmX = v.hasProperty("wmX") ? (float)(double)v["wmX"] : -1.0f;
+    q.wmY = v.hasProperty("wmY") ? (float)(double)v["wmY"] : -1.0f;
+    q.cropL = (float)juce::jlimit(0.0, 0.45, d("cropL", 0.0));
+    q.cropT = (float)juce::jlimit(0.0, 0.45, d("cropT", 0.0));
+    q.cropR = (float)juce::jlimit(0.0, 0.45, d("cropR", 0.0));
+    q.cropB = (float)juce::jlimit(0.0, 0.45, d("cropB", 0.0));
     q.platform = platformFromString(s("platform").toStdString());
     q.fileName = s("fileName");
     q.exportWav = b("exportWav", false);

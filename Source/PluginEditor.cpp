@@ -122,8 +122,31 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
   std::function<void()> closed;
 };
 
+namespace {
+/** User-wide preferences (the skin follows you across projects). */
+juce::PropertiesFile &userPrefs() {
+  static juce::PropertiesFile file([] {
+    juce::PropertiesFile::Options o;
+    o.applicationName = "DawBS";
+    o.folderName = "DawBS";
+    o.filenameSuffix = "settings";
+    o.osxLibrarySubFolder = "Application Support";
+    return o;
+  }());
+  return file;
+}
+juce::String skinLabel() {
+  return juce::String("SKIN: ") + juce::String(dawcast::ui::skins()[(size_t)dawcast::ui::currentSkin()].name)
+                                       .upToFirstOccurrenceOf(" (", false, false)
+                                       .toUpperCase() +
+         (dawcast::ui::currentDark() ? " DARK" : "") + juce::String::fromUTF8(" \xe2\x96\xbe");
+}
+} // namespace
+
 DawCastEditor::DawCastEditor(DawCastProcessor &p)
     : AudioProcessorEditor(&p), processorRef(p) {
+  dawcast::ui::applySkin(userPrefs().getIntValue("skin", 0), userPrefs().getBoolValue("dark", false));
+  lookAndFeel.refreshColours();
   setLookAndFeel(&lookAndFeel);
   content.setLookAndFeel(&lookAndFeel);
   addAndMakeVisible(content);
@@ -161,6 +184,10 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
 
   sizeLink.setTooltip("Window size");
   sizeLink.onClick = [this] { showSizeMenu(); };
+  skinLink.setTooltip("Colour skin, light or dark");
+  skinLink.setButtonText(skinLabel());
+  skinLink.onClick = [this] { showSkinMenu(); };
+  content.addAndMakeVisible(skinLink);
   content.addAndMakeVisible(sizeLink);
 
   // ─── Tabs ─────────────────────────────────────────────────
@@ -257,6 +284,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
     if (i == 1 && processorRef.getCropZoom() > 0.75)
       processorRef.setCrop(processorRef.getCropCentreX(), processorRef.getCropCentreY(), 0.6);
     followSpeedControl.setVisible(page == kRecordPage && i == 1);
+    fullFileTag.setVisible(page == kRecordPage && i == 1);
     layoutContent();
     content.repaint();
     refreshPreview();
@@ -279,6 +307,30 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
                      processorRef.getCropZoom()});
     refreshPreview();
   };
+  { // real crop sliders: L, R, T, B
+    const auto q0 = processorRef.getQuickEdits();
+    const float vals[] = {q0.cropL, q0.cropR, q0.cropT, q0.cropB};
+    static const char *tips[] = {"Cut away the left edge of the capture.", "Cut away the right edge.",
+                                 "Cut away the top (e.g. the DAW's toolbar).", "Cut away the bottom."};
+    for (int i = 0; i < 4; ++i) {
+      auto &sl = edgeSliders[(size_t)i];
+      sl.setSliderStyle(juce::Slider::LinearHorizontal);
+      sl.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+      sl.setRange(0.0, 0.45, 0.005);
+      sl.setDoubleClickReturnValue(true, 0.0);
+      sl.setColour(juce::Slider::trackColourId, colours::accent);
+      sl.setValue(vals[i], juce::dontSendNotification);
+      sl.setTooltip(juce::String(tips[i]) + " Double-click to reset.");
+      sl.onValueChange = [this, i] {
+        const float v = (float)edgeSliders[(size_t)i].getValue();
+        editQuick([i, v](dawcast::QuickEdits &q) {
+          (i == 0 ? q.cropL : i == 1 ? q.cropR : i == 2 ? q.cropT : q.cropB) = v;
+        });
+        lastPreviewSerial = -1; // re-cut the current frame now
+      };
+      content.addChildComponent(sl);
+    }
+  }
   cropXSlider.onValueChange = [this] {
     setCropFromUi({cropXSlider.getValue(), processorRef.getCropCentreY(), processorRef.getCropZoom()});
   };
@@ -408,7 +460,10 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   logoButton.onClick = [this] { chooseLogo(); };
   watermarkCornerControl.setSelectedIndex(quick.watermarkCorner);
   watermarkCornerControl.onChange = [this](int i) {
-    editQuick([i](dawcast::QuickEdits &q) { q.watermarkCorner = i; });
+    editQuick([i](dawcast::QuickEdits &q) {
+      q.watermarkCorner = i;
+      q.wmX = q.wmY = -1.0f; // a corner replaces a dragged position
+    });
   };
 
   // ═══ TEXT page ═════════════════════════════════════════════
@@ -479,13 +534,22 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   nameEditor.onTextChange = [this] {
     editQuick([this](dawcast::QuickEdits &q) { q.fileName = nameEditor.getText(); });
   };
-  codecControl.setSelectedIndex(processorRef.getUseProRes() ? 2 : juce::jlimit(0, 1, quick.codec));
-  codecControl.setTooltip("H.264 MP4 plays everywhere. HEVC MP4 looks the same at about a third "
-                          "smaller (all the apps take it). ProRes MOV is huge, for editing afterwards.");
-  codecControl.onChange = [this](int i) {
-    processorRef.setUseProRes(i == 2);
+  // Buttons run smallest -> largest: H.265 (HEVC), H.264, ProRes.
+  static constexpr int kCodecOrder[] = {dawcast::kCodecHEVC, dawcast::kCodecH264, dawcast::kCodecProRes};
+  {
+    const int cur = processorRef.getUseProRes() ? (int)dawcast::kCodecProRes : juce::jlimit(0, 1, quick.codec);
+    for (int k = 0; k < 3; ++k)
+      if (kCodecOrder[k] == cur)
+        codecControl.setSelectedIndex(k);
+  }
+  codecControl.setTooltip("Smallest to largest. H.265 (also called HEVC) looks the same as H.264 at "
+                          "about a third smaller; TikTok, Instagram and YouTube all take it. H.264 plays "
+                          "everywhere. ProRes MOV is huge, for editing afterwards.");
+  codecControl.onChange = [this](int k) {
+    const int i = kCodecOrder[juce::jlimit(0, 2, k)];
+    processorRef.setUseProRes(i == dawcast::kCodecProRes);
     editQuick([i](dawcast::QuickEdits &q) { q.codec = i; });
-    sizeModeControl.setEnabled(i != 2);
+    sizeModeControl.setEnabled(i != dawcast::kCodecProRes);
     layoutContent();
     content.repaint();
   };
@@ -511,24 +575,18 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   wavTag.setToggleState(quick.exportWav, juce::dontSendNotification);
   wavTag.setTooltip("Saves the exact audio of each clip as a 24-bit WAV next to the video "
                     "(also for replay and trimmed clips).");
-  bounceTag.setToggleState(quick.fxBounce, juce::dontSendNotification);
-  bounceTag.setTooltip("The camera bubble bounces on every kick.");
-  bounceTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxBounce = bounceTag.getToggleState(); }); };
-  punchTag.setToggleState(quick.fxPunch, juce::dontSendNotification);
-  punchTag.setTooltip("The screen punches in a little on kicks, and hard when the track drops.");
-  punchTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxPunch = punchTag.getToggleState(); }); };
-  tintTag.setToggleState(quick.fxTint, juce::dontSendNotification);
-  tintTag.setTooltip("The screen washes towards the VISUAL colour with the bass.");
-  tintTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxTint = tintTag.getToggleState(); }); };
-  sparksTag.setToggleState(quick.fxSparks, juce::dontSendNotification);
-  sparksTag.setTooltip("Bursts of particles (VISUAL colour) on every hit.");
-  sparksTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxSparks = sparksTag.getToggleState(); }); };
+  fullFileTag.setToggleState(quick.exportFullScreen, juce::dontSendNotification);
+  fullFileTag.setTooltip("While Follow records the zoomed-in version, also save the whole screen "
+                         "(Fit, no text) as its own file, for editing in post.");
+  fullFileTag.onClick = [this] {
+    editQuick([this](dawcast::QuickEdits &q) { q.exportFullScreen = fullFileTag.getToggleState(); });
+  };
+  content.addChildComponent(fullFileTag);
   wordPopTag.setToggleState(quick.fxWordPop, juce::dontSendNotification);
   wordPopTag.setTooltip("The caption appears one word per hit, in time with your track. "
                         "(Not with POST TO: All 3.)");
   wordPopTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.fxWordPop = wordPopTag.getToggleState(); }); };
-  for (auto *t : {&bounceTag, &punchTag, &tintTag, &sparksTag, &wordPopTag})
-    content.addAndMakeVisible(*t);
+  content.addAndMakeVisible(wordPopTag);
   wavTag.onClick = [this] {
     editQuick([this](dawcast::QuickEdits &q) { q.exportWav = wavTag.getToggleState(); });
   };
@@ -616,12 +674,14 @@ void DawCastEditor::setPage(int p) {
            &sourceDetail, &countdownControl, &followDawTag, &keysControl})
     c->setVisible(rec);
   // SPEED only matters while Follow is on.
+  for (auto &sl : edgeSliders)
+    sl.setVisible(rec);
   followSpeedControl.setVisible(rec && processorRef.getFollowMouse() && processorRef.getFramingFill());
+  fullFileTag.setVisible(followSpeedControl.isVisible());
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &overlaySourceControl, &overlayShapeControl, &overlayCornerControl,
            &overlaySizeControl, &overlayDetail, &visStyleControl, &visPositionControl,
-           &visSwatches, &watermarkEditor, &logoButton, &watermarkCornerControl, &bounceTag, &punchTag,
-           &tintTag, &sparksTag})
+           &visSwatches, &watermarkEditor, &logoButton, &watermarkCornerControl})
     c->setVisible(lay);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &overlayEditor, &fontSelector, &styleButton, &placeControl, &titleEditor,
@@ -750,6 +810,12 @@ void DawCastEditor::wireDrag(FramePreview &out) {
   out.onVisMoved = [this](float y) {
     editQuick([y](dawcast::QuickEdits &q) { q.visY = y; });
   };
+  out.onWatermarkMoved = [this](double x, double y) {
+    editQuick([x, y](dawcast::QuickEdits &q) {
+      q.wmX = (float)x;
+      q.wmY = (float)y;
+    });
+  };
   out.onCaptionMoved = [this](float y) {
     auto st = processorRef.getTextStyle();
     st.posY = y;
@@ -779,6 +845,78 @@ void DawCastEditor::showSizeMenu() {
                          return;
                        safe->setSize(kW * pct / 100, kH * pct / 100);
                      });
+}
+
+void DawCastEditor::showSkinMenu() {
+  juce::PopupMenu menu;
+  menu.addSectionHeader("SKIN");
+  const auto &list = dawcast::ui::skins();
+  for (int i = 0; i < (int)list.size(); ++i) {
+    juce::PopupMenu::Item it(list[(size_t)i].name);
+    it.itemID = i + 1;
+    it.isTicked = i == dawcast::ui::currentSkin();
+    // a colour chip: the skin's accent next to haint blue
+    juce::Image chip(juce::Image::ARGB, 34, 16, true);
+    {
+      juce::Graphics cg(chip);
+      cg.setColour(juce::Colour(list[(size_t)i].band));
+      cg.fillRoundedRectangle(0, 1, 16, 14, 3);
+      cg.setColour(dawcast::ui::colours::haint);
+      cg.fillRoundedRectangle(18, 1, 16, 14, 3);
+    }
+    it.image = std::make_unique<juce::DrawableImage>(chip);
+    menu.addItem(std::move(it));
+  }
+  menu.addSeparator();
+  menu.addItem(100, "Light mode", true, !dawcast::ui::currentDark());
+  menu.addItem(101, "Dark mode", true, dawcast::ui::currentDark());
+  menu.setLookAndFeel(&getLookAndFeel());
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&skinLink),
+                     [safe = juce::Component::SafePointer<DawCastEditor>(this)](int id) {
+                       if (safe == nullptr || id <= 0)
+                         return;
+                       int skin = dawcast::ui::currentSkin();
+                       bool dark = dawcast::ui::currentDark();
+                       if (id >= 100)
+                         dark = id == 101;
+                       else
+                         skin = id - 1;
+                       dawcast::ui::applySkin(skin, dark);
+                       userPrefs().setValue("skin", skin);
+                       userPrefs().setValue("dark", dark);
+                       userPrefs().saveIfNeeded();
+                       safe->applyTheme();
+                     });
+}
+
+void DawCastEditor::applyTheme() {
+  lookAndFeel.refreshColours();
+  std::function<void(juce::Component &)> recolour = [&](juce::Component &c) {
+    if (auto *te = dynamic_cast<juce::TextEditor *>(&c)) {
+      te->setColour(juce::TextEditor::textColourId, colours::ink);
+      te->setColour(juce::TextEditor::backgroundColourId, colours::paperBright);
+      te->setColour(juce::TextEditor::outlineColourId, colours::line);
+      te->setColour(juce::TextEditor::focusedOutlineColourId, colours::accent);
+      te->setTextToShowWhenEmpty(te->getTextToShowWhenEmpty(), colours::inkMuted);
+      te->applyColourToAllText(colours::ink);
+    } else if (auto *sl = dynamic_cast<juce::Slider *>(&c)) {
+      if (sl != &gainSlider)
+        sl->setColour(juce::Slider::trackColourId, colours::accent);
+    }
+    for (auto *ch : c.getChildren())
+      recolour(*ch);
+  };
+  recolour(content);
+  gainSlider.setColour(juce::Slider::rotarySliderOutlineColourId, colours::bandDeep);
+  skinLink.setButtonText(skinLabel());
+  content.sendLookAndFeelChange();
+  if (popout != nullptr) {
+    recolour(*popout);
+    popout->sendLookAndFeelChange();
+    popout->repaint();
+  }
+  repaint();
+  content.repaint();
 }
 
 void DawCastEditor::updateSizeLink() {
@@ -1118,10 +1256,10 @@ void DawCastEditor::applyPreviewState(LivePreview &live, FramePreview &out) {
   out.setPip(pip, src == "image" ? still : processorRef.getPipPreviewFrame());
 
   out.setVisualizer(q.visStyle != 0 || q.reactiveFx().any() ? &previewVis : nullptr);
-  out.setReactive(q.reactiveFx(), q.visColour);
-  out.setWatermark(q.watermarkText, logoImage, q.watermarkCorner, q.watermarkOpacity);
+  out.setReactive(q.reactiveFx());
+  out.setWatermark(q.watermarkText, logoImage, q.watermarkCorner, q.watermarkOpacity, q.wmX, q.wmY);
   int serial = 0;
-  out.setSource(processorRef.getPreviewFrame(serial), box);
+  out.setSource(previewFrame(serial), box);
 }
 
 void DawCastEditor::updatePipThumbnail() {
@@ -1161,7 +1299,7 @@ void DawCastEditor::refreshPreview() {
     followCrop.zoom = processorRef.getCropZoom();
     livePreview.showCropPosition(followCrop);
     int serial = 0;
-    outputPreview.setSource(processorRef.getPreviewFrame(serial), followCrop);
+    outputPreview.setSource(previewFrame(serial), followCrop);
   }
   if (popout != nullptr)
     applyPreviewState(popout->body.live, popout->body.out);
@@ -1215,6 +1353,16 @@ void DawCastEditor::showFolderMenu() {
       });
 }
 
+juce::Image DawCastEditor::previewFrame(int &serial) const {
+  const juce::Image f = processorRef.getPreviewFrame(serial);
+  const auto q = processorRef.getQuickEdits();
+  const dawcast::SourceCrop sc{q.cropL, q.cropT, q.cropR, q.cropB};
+  if (!f.isValid() || !sc.active())
+    return f;
+  const auto r = sc.apply(f.getWidth(), f.getHeight());
+  return f.getClippedImage({r.x, r.y, r.w, r.h}); // shares the pixels, no copy
+}
+
 void DawCastEditor::updateFolderButton() {
   const juce::String path = processorRef.getOutputPath();
   const juce::String home =
@@ -1232,7 +1380,7 @@ void DawCastEditor::timerCallback() {
     slowUpdate();
 
   int serial = 0;
-  const juce::Image frame = processorRef.getPreviewFrame(serial);
+  const juce::Image frame = previewFrame(serial);
   if (serial != lastPreviewSerial) {
     lastPreviewSerial = serial;
     livePreview.setFrame(frame);
@@ -1264,8 +1412,10 @@ void DawCastEditor::timerCallback() {
         double ease = 0.09, dead = 0.2;
         dawcast::followParams(processorRef.getQuickEdits().followSpeed, ease, dead);
         ease = 1.0 - (1.0 - ease) * (1.0 - ease); // preview steps at 30 fps, video at 60
-        followCrop = dawcast::followStep(followCrop, (m.x - area.getX()) / area.getWidth(),
-                                         (m.y - area.getY()) / area.getHeight(), f.getWidth(),
+        const auto qc = processorRef.getQuickEdits();
+        const dawcast::SourceCrop sc{qc.cropL, qc.cropT, qc.cropR, qc.cropB};
+        followCrop = dawcast::followStep(followCrop, sc.mapX((m.x - area.getX()) / area.getWidth()),
+                                         sc.mapY((m.y - area.getY()) / area.getHeight()), f.getWidth(),
                                          f.getHeight(), w, h, ease, dead);
         livePreview.showCropPosition(followCrop);
         outputPreview.setSource(frame, followCrop);
@@ -1389,11 +1539,12 @@ void DawCastEditor::slowUpdate() {
            &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
            &logoButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
            &titleEditor, &titleSecondsControl, &fadeControl, &countdownControl, &nameEditor,
-           &wavTag, &punchTag, &tintTag, &sparksTag, &wordPopTag})
+           &wavTag, &wordPopTag, &fullFileTag})
     c->setEnabled(!lock);
-  bounceTag.setEnabled(!lock && processorRef.getPipEnabled()); // needs a bubble
   const bool cropEditable = processorRef.getFramingFill() && !processorRef.getFollowMouse();
   cropXSlider.setEnabled(!lock && cropEditable);
+  for (auto &sl : edgeSliders)
+    sl.setEnabled(!lock);
   cropYSlider.setEnabled(!lock && cropEditable);
   snapTag.setEnabled(!lock && processorRef.getFramingFill());
   appsControl.setEnabled(!lock);
@@ -1445,7 +1596,7 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
 
   // ── Left panel text
   g.setColour(colours::accent);
-  g.setFont(fonts::label(22.0f));
+  g.setFont(fonts::label(18.0f));
   g.drawText("LIVE PREVIEW", previewHeaderArea, juce::Justification::centredLeft);
   g.setColour(colours::inkSoft);
   g.setFont(fonts::italic(11.0f));
@@ -1455,41 +1606,41 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
              previewHintArea, juce::Justification::centredLeft, true);
 
   g.setColour(colours::accent);
-  g.setFont(fonts::label(22.0f));
+  g.setFont(fonts::label(18.0f));
   g.drawText("OUTPUT", outputHeaderArea, juce::Justification::centredLeft);
   {
     int w = 1080, h = 1920;
     processorRef.getOutputSize(w, h);
     auto r = outputInfoArea;
     g.setColour(colours::ink);
-    g.setFont(fonts::label(24.0f));
-    g.drawText(juce::String(w) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(h), r.removeFromTop(30),
+    g.setFont(fonts::label(17.0f));
+    g.drawText(juce::String(w) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(h), r.removeFromTop(22),
                juce::Justification::centredLeft);
     g.setColour(colours::inkSoft);
-    g.setFont(fonts::label(12.5f));
+    g.setFont(fonts::label(11.0f));
     const auto q = processorRef.getQuickEdits();
     const bool perApp = q.platform == dawcast::kAllApps && dawcast::isTallFormat(w, h);
     g.drawFittedText(juce::String(q.fps) + juce::String::fromUTF8(" FPS \xc2\xb7 ") +
                    (processorRef.getUseProRes() && !perApp
                         ? juce::String("PRORES 422 HQ")
-                        : juce::String(q.codec == dawcast::kCodecHEVC ? "HEVC" : "H.264") +
+                        : juce::String(q.codec == dawcast::kCodecHEVC ? "H.265" : "H.264") +
                               juce::String::fromUTF8(" \xc2\xb7 ") + bitrateText(q, w, h)),
-               r.removeFromTop(34), juce::Justification::topLeft, 2);
+               r.removeFromTop(30), juce::Justification::topLeft, 2);
     {
       static const char *names[] = {"FOR ANY VERTICAL APP", "FOR TIKTOK", "FOR INSTAGRAM REELS",
                                     "FOR YOUTUBE SHORTS", "TIKTOK + REELS + SHORTS FILES",
                                     "FOR AN INSTAGRAM POST", "FOR AN INSTAGRAM STORY",
                                     "FOR YOUTUBE"};
       g.setColour(colours::accent);
-      g.setFont(fonts::label(12.0f));
+      g.setFont(fonts::label(11.0f));
       g.drawFittedText(names[juce::jlimit(0, dawcast::kNumPlatforms - 1, q.platform)],
-                       r.removeFromTop(30), juce::Justification::topLeft, 2);
+                       r.removeFromTop(28), juce::Justification::topLeft, 2);
     }
   }
   if (statusText.isNotEmpty()) {
     g.setColour(statusIsError ? colours::warn : colours::inkSoft);
-    g.setFont(statusIsError ? fonts::sans(12.5f, true) : fonts::italic(12.5f));
-    g.drawFittedText(statusText, statusArea, juce::Justification::topLeft, 7);
+    g.setFont(statusIsError ? fonts::sans(11.0f, true) : fonts::italic(11.0f));
+    g.drawFittedText(statusText, statusArea, juce::Justification::topLeft, 9);
   }
 
   // ── Centre band
@@ -1592,6 +1743,7 @@ void DawCastEditor::layoutContent() {
   auto all = juce::Rectangle<int>(0, 0, kW, kH);
   footerArea = all.removeFromBottom(kFooterH);
   sizeLink.setBounds(footerArea.getRight() - kPad - 130 - 120, footerArea.getY(), 120, kFooterH);
+  skinLink.setBounds(sizeLink.getX() - 200, footerArea.getY(), 190, kFooterH);
   leftPanel = all.removeFromLeft(kLeftW);
   bandArea = all.removeFromLeft(kBandW);
   rightPanel = all;
@@ -1599,25 +1751,27 @@ void DawCastEditor::layoutContent() {
   // ── Left panel
   {
     auto r = leftPanel.reduced(kPad, 0);
-    r.removeFromTop(10);
-    previewHeaderArea = r.removeFromTop(32);
-    popoutLink.setBounds(previewHeaderArea.withTrimmedLeft(previewHeaderArea.getWidth() - 170));
-    livePreview.setBounds(r.removeFromTop(206));
-    r.removeFromTop(4);
-    previewHintArea = r.removeFromTop(14);
     r.removeFromTop(8);
-    outputHeaderArea = r.removeFromTop(26);
-    auto bottom = r.withTrimmedBottom(10);
-    // The output preview gets most of the room: it's the frame you'll post.
+    previewHeaderArea = r.removeFromTop(26);
+    popoutLink.setBounds(previewHeaderArea.withTrimmedLeft(previewHeaderArea.getWidth() - 170));
+    livePreview.setBounds(r.removeFromTop(168));
+    r.removeFromTop(2);
+    previewHintArea = r.removeFromTop(13);
+    r.removeFromTop(8);
+    // Output: the preview takes the section's full height (as big as the
+    // live preview); a slim column beside it carries the details.
+    auto bottom = r.withTrimmedBottom(8);
     int ow = 1080, oh = 1920;
     processorRef.getOutputSize(ow, oh);
-    const int maxW = bottom.getWidth() - 150; // leave a slim info column
+    const int maxW = bottom.getWidth() - 118;
     const int pw = juce::jlimit(150, maxW, juce::roundToInt(bottom.getHeight() * (double)ow / juce::jmax(1, oh)));
-    outputPreview.setBounds(bottom.removeFromLeft(pw));
-    bottom.removeFromLeft(14);
-    outputInfoArea = bottom.removeFromTop(96);
+    const int ph = juce::jmin(bottom.getHeight(), juce::roundToInt(pw * (double)oh / juce::jmax(1, ow)));
+    outputPreview.setBounds(bottom.removeFromLeft(pw).withHeight(ph));
+    bottom.removeFromLeft(12);
+    outputHeaderArea = bottom.removeFromTop(24);
+    outputInfoArea = bottom.removeFromTop(92);
     bottom.removeFromTop(4);
-    showTakeLink.setBounds(bottom.removeFromBottom(22).withWidth(150));
+    showTakeLink.setBounds(bottom.removeFromBottom(20).withWidth(juce::jmin(120, bottom.getWidth())));
     statusArea = bottom;
   }
 
@@ -1695,26 +1849,44 @@ void DawCastEditor::layoutContent() {
     }
     qualityControl.setBounds(centreRow(row("QUALITY", 46), 28));
     if (processorRef.getFollowMouse() && processorRef.getFramingFill()) {
-      auto rr = lines(row("FRAMING", 74));
+      auto rr = lines(row("FRAMING", 104));
       framingControl.setBounds(rr.removeFromTop(28));
-      rr.removeFromTop(6);
-      smallLabels.add({"SPEED", rr.removeFromLeft(56).withHeight(24)});
-      followSpeedControl.setBounds(rr.removeFromTop(24));
+      rr.removeFromTop(5);
+      auto sp = rr.removeFromTop(24);
+      smallLabels.add({"SPEED", sp.removeFromLeft(56)});
+      followSpeedControl.setBounds(sp);
+      rr.removeFromTop(5);
+      fullFileTag.setBounds(rr.removeFromTop(24));
     } else {
       framingControl.setBounds(centreRow(row("FRAMING", 46), 28));
     }
     {
-      auto rr = lines(row("CROP", 72));
-      auto l1 = rr.removeFromTop(26);
-      smallLabels.add({"X", l1.removeFromLeft(20)});
+      auto l1 = centreRow(row("POSITION", 44), 26);
       snapTag.setBounds(l1.removeFromRight(62).withSizeKeepingCentre(62, 24));
       l1.removeFromRight(8);
-      cropXSlider.setBounds(l1);
-      rr.removeFromTop(4);
-      auto l2 = rr.removeFromTop(26);
-      smallLabels.add({"Y", l2.removeFromLeft(20)});
-      l2.removeFromRight(70);
-      cropYSlider.setBounds(l2);
+      const int half = (l1.getWidth() - 8) / 2;
+      auto lx = l1.removeFromLeft(half);
+      smallLabels.add({"X", lx.removeFromLeft(18)});
+      cropXSlider.setBounds(lx);
+      l1.removeFromLeft(8);
+      smallLabels.add({"Y", l1.removeFromLeft(18)});
+      cropYSlider.setBounds(l1);
+    }
+    {
+      auto rr = row("CROP", 64).reduced(0, 5);
+      static const char *names[] = {"L", "R", "T", "B"};
+      for (int line = 0; line < 2; ++line) {
+        auto l = rr.removeFromTop(26);
+        const int half = (l.getWidth() - 10) / 2;
+        for (int k = 0; k < 2; ++k) {
+          const int i = line * 2 + k;
+          auto cell = l.removeFromLeft(half);
+          smallLabels.add({names[i], cell.removeFromLeft(20)});
+          edgeSliders[(size_t)i].setBounds(cell);
+          l.removeFromLeft(10);
+        }
+        rr.removeFromTop(4);
+      }
     }
     {
       auto rr = lines(row("SOURCE", 68));
@@ -1722,17 +1894,20 @@ void DawCastEditor::layoutContent() {
       rr.removeFromTop(4);
       sourceDetail.setBounds(rr);
     }
-    countdownControl.setBounds(centreRow(row("COUNT IN", 46), 28));
-    followDawTag.setBounds(centreRow(row("AUTO", 46), 28));
+    {
+      auto rr = centreRow(row("START", 46), 28);
+      followDawTag.setBounds(rr.removeFromRight(juce::jmin(120, rr.getWidth() * 36 / 100)));
+      rr.removeFromRight(8);
+      countdownControl.setBounds(rr);
+    }
     {
       static const char *keyHints[] = {
           "No global shortcuts.",
-          "Control + Option + R = record / stop.  Control + Option + P = pause / resume.",
-          "Command + Option + R = record / stop.  Command + Option + P = pause / resume.",
-          "F13 = record / stop.  F14 = pause / resume."};
-      withHint(row("KEYS", 74), keysControl,
-               keyHints[juce::jlimit(0, 3, processorRef.getQuickEdits().hotkeys)] +
-                   juce::String(" Works even when this window is minimised."));
+          "Control + Option + R = record / stop.  Control + Option + P = pause.",
+          "Command + Option + R = record / stop.  Command + Option + P = pause.",
+          "F13 = record / stop.  F14 = pause.  (Work when minimised.)"};
+      withHint(row("KEYS", 60), keysControl,
+               keyHints[juce::jlimit(0, 3, processorRef.getQuickEdits().hotkeys)]);
     }
   } else if (page == kLayersPage) {
     {
@@ -1755,17 +1930,6 @@ void DawCastEditor::layoutContent() {
       visPositionControl.setBounds(rr.removeFromTop(28));
       rr.removeFromTop(4);
       visSwatches.setBounds(rr);
-    }
-    {
-      auto rr = lines(row("REACT", 78));
-      auto l1 = rr.removeFromTop(28);
-      rr.removeFromTop(6);
-      auto l2 = rr.removeFromTop(28);
-      const int half = (l1.getWidth() - 8) / 2;
-      bounceTag.setBounds(l1.removeFromLeft(half));
-      punchTag.setBounds(l1.withTrimmedLeft(8));
-      tintTag.setBounds(l2.removeFromLeft(half));
-      sparksTag.setBounds(l2.withTrimmedLeft(8));
     }
     {
       auto rr = lines(row("MARK", 82));

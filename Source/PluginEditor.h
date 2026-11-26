@@ -88,6 +88,9 @@ private:
   dawcast::ui::TextLink pauseLink{juce::String::fromUTF8("\xe2\x9d\x9a\xe2\x9d\x9a PAUSE"), true};
   dawcast::ui::LevelMeter levelMeter;
   dawcast::ui::TextLink sizeLink{"", true}; ///< footer: GUI size presets
+  dawcast::ui::TextLink skinLink{"", true}; ///< footer: skin + light / dark
+  void showSkinMenu();
+  void applyTheme(); ///< re-colour everything after a skin change
   void showSizeMenu();
   void updateSizeLink();
 
@@ -106,12 +109,15 @@ private:
   dawcast::ui::SegmentedControl qualityControl{{"720p", "1080p", "2K", "4K"}};
   dawcast::ui::SegmentedControl framingControl{{"Focus", "Follow", "Fit"}};
   juce::Slider cropXSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+  /** Real crop: trim the capture's left / right / top / bottom edges. */
+  std::array<juce::Slider, 4> edgeSliders;
+  juce::Image previewFrame(int &serial) const; ///< the capture with the real crop applied
   juce::Slider cropYSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
   dawcast::ui::ToggleTag snapTag{"SNAP"};
   dawcast::ui::SegmentedControl captureControl{{"DAW", "Screen", "Window", "Camera"}};
   dawcast::ui::TextLink sourceDetail{""};
-  dawcast::ui::SegmentedControl countdownControl{{"Instant", "3s", "5s", "10s"}};
-  dawcast::ui::ToggleTag followDawTag{"START + STOP WITH THE DAW"};
+  dawcast::ui::SegmentedControl countdownControl{{"Now", "3s", "5s", "10s"}};
+  dawcast::ui::ToggleTag followDawTag{"DAW SYNC"};
   dawcast::ui::SegmentedControl keysControl{{"Off", "Ctrl+Opt", "Cmd+Opt", "F13/F14"}};
   dawcast::ui::SegmentedControl followSpeedControl{{"Slow", "Medium", "Fast"}};
   juce::Slider gainSlider{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox};
@@ -148,12 +154,12 @@ private:
   void choosePlatform(int platform);
   static juce::String platformName(int platform);
   juce::TextEditor nameEditor;
-  dawcast::ui::SegmentedControl codecControl{{"H.264 MP4", "HEVC MP4", "ProRes MOV"}};
+  dawcast::ui::SegmentedControl codecControl{{"H.265 MP4", "H.264 MP4", "ProRes MOV"}}; ///< smallest -> largest;
   dawcast::ui::SegmentedControl fpsControl{{"60 fps", "30 fps"}};
   dawcast::ui::SegmentedControl sizeModeControl{{"Small", "Medium", "High", "Max"}};
   dawcast::ui::OutlineButton folderButton{"", true};
   dawcast::ui::ToggleTag wavTag{"AUDIO WAV"};
-  dawcast::ui::ToggleTag bounceTag{"BOUNCE"}, punchTag{"PUNCH"}, tintTag{"TINT"}, sparksTag{"SPARKS"};
+  dawcast::ui::ToggleTag fullFileTag{"ALSO SAVE THE FULL SCREEN"};
   dawcast::ui::ToggleTag wordPopTag{"WORDS POP IN ON THE BEAT"};
   dawcast::ui::ToggleTag cameraFileTag{"CAMERA FILE"};
   dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};

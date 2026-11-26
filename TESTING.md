@@ -1,4 +1,16 @@
-# DawBS v0.5.8 — test list
+# DawBS v0.5.9 — test list
+
+## New in v0.5.9: check first
+
+1. **Follow + full screen:** with FRAMING on Follow, "ALSO SAVE THE FULL SCREEN" (on by default) saves a second file, "<name> - FULL SCREEN.mp4". It's the whole screen (Fit, no text or bubble) with the same audio, lined up with the Follow version for editing in post. Pausing pauses both files.
+2. **POSITION** is the old CROP X/Y (where the frame sits). **CROP** is new: L / R / T / B trim the captured picture's edges, e.g. Bitwig's toolbar. The live preview, Follow, the video and the full-screen file all use the trimmed picture. Double-click a slider to reset it.
+3. **Watermark drag:** drag the @handle / logo anywhere on the output preview. Picking a corner snaps it back.
+4. **REACT is gone** (Bounce, Punch, Tint, Sparks removed). Word pop (Text → POP) and Spectrogram stay.
+5. **Bigger output preview**, with smaller text in a column beside it.
+6. **SKIN** (footer): 10 skins with a light and a dark mode each, haint blue kept as the highlight everywhere. Your pick is remembered for every project.
+7. **Meter:** turns red while the signal clips (and stays red about 1.5 s).
+8. **FILE** is ordered smallest → largest: H.265 MP4 (= HEVC), H.264 MP4, ProRes MOV.
+9. **START** row = count-in (Now / 3s / 5s / 10s) + DAW SYNC (was AUTO).
 
 ## New in v0.5.8: audio-reactive extras (check first)
 

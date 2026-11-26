@@ -490,6 +490,8 @@ void RecorderApp::writeScreenFrame(void *pixelBuffer, double ts) {
     if (recordingActive.load())
       ffmpegMuxer->writeVideoFrame(data, stride, srcW, srcH, ts);
   }
+  if (fullFileWanted && recordingActive.load())
+    writeFullFile(data, stride, srcW, srcH, ts);
   CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
 }
 
@@ -680,6 +682,9 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.crop.centreY =
         json.hasProperty("cropCentreY") ? (double)json["cropCentreY"] : 0.5;
     muxSettings.followMouse = static_cast<bool>(json["followMouse"]);
+    muxSettings.sourceCrop = {static_cast<double>(json["cropL"]), static_cast<double>(json["cropT"]),
+                              static_cast<double>(json["cropR"]), static_cast<double>(json["cropB"])};
+    fullSourceCrop = muxSettings.sourceCrop;
     dawcast::followParams(json.hasProperty("followSpeed") ? static_cast<int>(json["followSpeed"]) : 1, muxSettings.followEase,
                           muxSettings.followDeadZone);
     muxSettings.followEase = dawcast::easeForFps(muxSettings.followEase, kOutputFps);
@@ -759,12 +764,14 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                                 ? (float)static_cast<double>(json["watermarkOpacity"])
                                 : 0.8f;
       const int W = kOutputWidth, H = kOutputHeight;
+      const float wmX = json.hasProperty("wmX") ? (float)static_cast<double>(json["wmX"]) : -1.0f;
+      const float wmY = json.hasProperty("wmY") ? (float)static_cast<double>(json["wmY"]) : -1.0f;
       const juce::String title = json["titleText"].toString();
       const double titleSecs = static_cast<double>(json["titleSeconds"]);
       const bool hasTitle = title.trim().isNotEmpty() && titleSecs > 0.0;
       auto staticLayer = [&](const dawcast::SafeZone &z) {
         return renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
-          dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity, z);
+          dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity, z, wmX, wmY);
           dawcast::drawCaption(g, r, W, H, caption, style, z);
         });
       };
@@ -791,7 +798,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                  dawcast::captionWordCount(caption) <= 40) {
         // Word pop: watermark stays; the caption builds up one word per hit.
         muxSettings.overlay = renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
-          dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity, zone);
+          dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity, zone, wmX, wmY);
         });
         const int words = dawcast::captionWordCount(caption);
         for (int k = 1; k <= words; ++k)
@@ -824,10 +831,6 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       if (json.hasProperty("visColour"))
         fx.visualizer.colour = (uint32_t)json["visColour"].toString().getHexValue64();
       fx.sampleRate = muxSettings.sampleRate;
-      fx.fx.bounce = static_cast<bool>(json["fxBounce"]) && muxSettings.pip.enabled;
-      fx.fx.punch = static_cast<bool>(json["fxPunch"]);
-      fx.fx.tint = static_cast<bool>(json["fxTint"]);
-      fx.fx.sparks = static_cast<bool>(json["fxSparks"]);
       fx.fx.wordPop = !muxSettings.wordOverlays.empty();
       effects->configure(fx);
       if (effects->needsFrames())
@@ -835,7 +838,6 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
           effects->draw(c, st, w, h, t);
         };
       muxSettings.fx = fx.fx;
-      muxSettings.fxColour = fx.visualizer.colour;
       if (fx.fx.any())
         muxSettings.reactive = [this](double t) { return effects->reactiveAt(t); };
     }
@@ -880,7 +882,14 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     cameraMuxOpen = false;
     cameraFile = cameraFileWanted ? outputManager->uniqueFile(fileBase + " - CAMERA", "mp4")
                                   : juce::File();
-    if (exportWav || cameraFileWanted)
+    // Follow mode → also the plain full-screen recording (Fit, no text) for post.
+    fullFileWanted = static_cast<bool>(json["exportFullScreen"]) && followMouse.load() &&
+                     static_cast<double>(json["replaySeconds"]) <= 0.0;
+    fullMuxOpen = false;
+    fullLongSide = juce::jmax(kOutputWidth, kOutputHeight);
+    fullFps = kOutputFps;
+    fullFile = fullFileWanted ? outputManager->uniqueFile(fileBase + " - FULL SCREEN", "mp4") : juce::File();
+    if (exportWav || cameraFileWanted || fullFileWanted)
       muxSettings.audioTap = [this](const juce::AudioBuffer<float> &b, double t) { tapAudio(b, t); };
 
     // Instant replay: record into rolling MPEG-TS segments instead of a take.
@@ -1105,6 +1114,15 @@ void RecorderApp::stopCapture() {
         cameraFile.deleteFile();
     }
   }
+  {
+    const juce::ScopedLock fl(fullMuxLock);
+    fullFileWanted = false;
+    if (fullMuxOpen.exchange(false) && fullMuxer) {
+      fullMuxer->close();
+      if (fullMuxer->getLastDurationSeconds() < 0.1)
+        fullFile.deleteFile();
+    }
+  }
   paused = false;
   recordingFromCamera = false;
   recordingPip = false;
@@ -1131,6 +1149,7 @@ void RecorderApp::stopCapture() {
   if (tookSeconds < 0.1) {
     currentOutputFile.deleteFile();
     currentWavFile.deleteFile();
+    fullFile.deleteFile();
     juce::Logger::writeToLog("DawBSRecorder: empty take discarded");
     if (ipcServer)
       ipcServer->sendStatus(R"({"status":"error","reason":"no_video_frames"})");
@@ -1149,6 +1168,8 @@ void RecorderApp::stopCapture() {
     extra.add(currentWavFile.getFileName());
   if (cameraFile.existsAsFile())
     extra.add(cameraFile.getFileName());
+  if (fullFile.existsAsFile())
+    extra.add(fullFile.getFileName());
   reportDone(currentOutputFile, extra);
   makeTrimmed(currentOutputFile, ffmpegMuxer->getLastEnergyLog(),
               currentWavFile.existsAsFile() ? currentWavFile : juce::File());
@@ -1288,6 +1309,8 @@ void RecorderApp::finishPerApp(double tookSeconds) {
         extra.add(wav.getFileName());
       if (cameraFile.existsAsFile())
         extra.add(cameraFile.getFileName());
+      if (fullFile.existsAsFile())
+        extra.add(fullFile.getFileName());
       reportDone(variants.front().output, extra);
       for (size_t i = 0; i < variants.size(); ++i)
         if (variants[i].output.existsAsFile())
@@ -1355,7 +1378,56 @@ void RecorderApp::writeCameraFile(const uint8_t *bgra, int stride, int w, int h,
   cameraMuxer->writeVideoFrame(bgra, stride, w, h, ts - paused);
 }
 
+void RecorderApp::writeFullFile(const uint8_t *bgra, int stride, int w, int h, double ts) {
+  if (!fullFileWanted || bgra == nullptr || w < 2 || h < 2)
+    return;
+  bool inPause = false;
+  const double paused = ffmpegMuxer->pausedBefore(ts, inPause); // has its own lock
+  if (inPause)
+    return;
+  const juce::ScopedLock fl(fullMuxLock);
+  if (!fullFileWanted || !recordingActive.load())
+    return;
+  if (!fullMuxOpen.load()) { // open at the screen's shape on the first frame
+    if (!fullMuxer)
+      fullMuxer = std::make_unique<FFmpegMuxer>();
+    const auto kept = fullSourceCrop.active() ? fullSourceCrop.apply(w, h) : dawcast::Rect{0, 0, w, h};
+    const double scale = juce::jmin(1.0, fullLongSide / (double)juce::jmax(kept.w, kept.h));
+    FFmpegMuxer::Settings fs;
+    fs.outputFile = fullFile;
+    fs.width = juce::jmax(2, (int)std::lround(kept.w * scale)) & ~1;
+    fs.height = juce::jmax(2, (int)std::lround(kept.h * scale)) & ~1;
+    fs.sourceCrop = fullSourceCrop;
+    fs.fps = fullFps;
+    fs.sampleRate = currentSampleRate;
+    fs.numChannels = DawCastShm::kNumChannels;
+    fs.framing = dawcast::Framing::Fit;
+    fs.useHevc = exportHevc;
+    fs.videoBitrate = dawcast::videoBitrate(exportHevc ? dawcast::kCodecHEVC : dawcast::kCodecH264, exportSizeMode,
+                                            fs.width, fs.height, fs.fps);
+    fs.audioBitrate = dawcast::audioBitrate(exportSizeMode);
+    bool ok = fullMuxer->open(fs);
+    if (!ok && fs.useHevc) {
+      fs.useHevc = false;
+      ok = fullMuxer->open(fs);
+    }
+    if (!ok) {
+      juce::Logger::writeToLog("DawBSRecorder: full-screen file open failed");
+      fullFileWanted = false;
+      return;
+    }
+    fullMuxOpen = true;
+    juce::Logger::writeToLog("DawBSRecorder: full-screen file " + fullFile.getFullPathName());
+  }
+  fullMuxer->writeVideoFrame(bgra, stride, w, h, ts - paused);
+}
+
 void RecorderApp::tapAudio(const juce::AudioBuffer<float> &b, double takeSeconds) {
+  if (fullMuxOpen.load()) {
+    const juce::ScopedLock fl(fullMuxLock);
+    if (fullMuxer)
+      fullMuxer->writeAudioSamples(b, takeSeconds);
+  }
   if (cameraMuxOpen.load()) {
     const juce::ScopedLock cl(cameraMuxLock);
     if (cameraMuxer)

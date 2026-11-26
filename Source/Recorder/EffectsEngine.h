@@ -18,7 +18,7 @@ public:
   };
 
   void configure(const Config &cfg);
-  bool needsFrames() const noexcept { return config.visualizer.style != 0 || config.fx.sparks; }
+  bool needsFrames() const noexcept { return config.visualizer.style != 0; }
   bool needsAudio() const noexcept { return config.visualizer.style != 0 || config.fx.any(); }
 
   /** Video thread: what the music is doing at this frame (kick, drop, bass, hits). */

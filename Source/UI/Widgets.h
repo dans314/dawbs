@@ -19,6 +19,8 @@ public:
   void drawTextEditorOutline(juce::Graphics &, int width, int height,
                              juce::TextEditor &) override;
   juce::Font getPopupMenuFont() override { return fonts::sans(14.0f); }
+  /** Re-reads the palette (after a skin change). */
+  void refreshColours();
   void drawRotarySlider(juce::Graphics &, int x, int y, int width, int height, float pos,
                         float startAngle, float endAngle, juce::Slider &) override;
   void drawLinearSlider(juce::Graphics &, int x, int y, int width, int height,
@@ -125,7 +127,7 @@ public:
   void setPip(const dawcast::PipSettings &pip, const juce::Image &cameraFrame);
   void setVisualizer(const dawcast::AudioVisualizer *vis) { visualizer = vis; repaint(); }
   /** Audio-reactive extras, animated from the visualizer's live analysis. */
-  void setReactive(const dawcast::ReactiveFx &f, uint32_t colour) { fx = f; fxColour = colour; repaint(); }
+  void setReactive(const dawcast::ReactiveFx &f) { fx = f; repaint(); }
   /** App template: safe area for text / bubble + the app's UI drawn as guides. */
   void setPlatform(int p) { if (p != platform) { platform = p; repaint(); } }
   void setShowGuides(bool g) { if (g != guides) { guides = g; repaint(); } }
@@ -133,12 +135,14 @@ public:
    *  visualizer and the caption (vertical centre as a fraction). */
   std::function<void(double, double)> onPipMoved;
   std::function<void(float)> onVisMoved, onCaptionMoved;
+  std::function<void(double, double)> onWatermarkMoved; ///< centre x, y (fractions)
   void mouseDown(const juce::MouseEvent &) override;
   void mouseDrag(const juce::MouseEvent &) override;
   void mouseUp(const juce::MouseEvent &) override;
   void mouseMove(const juce::MouseEvent &) override;
-  void setWatermark(const juce::String &text, const juce::Image &logo, int corner, float opacity) {
-    wmText = text; wmLogo = logo; wmCorner = corner; wmOpacity = opacity; repaint();
+  void setWatermark(const juce::String &text, const juce::Image &logo, int corner, float opacity,
+                    float posX = -1.0f, float posY = -1.0f) {
+    wmText = text; wmLogo = logo; wmCorner = corner; wmOpacity = opacity; wmX = posX; wmY = posY; repaint();
   }
   void setTitleCard(const juce::String &text, bool show) {
     if (text != titleText || show != showTitle) { titleText = text; showTitle = show; repaint(); }
@@ -155,12 +159,15 @@ private:
   dawcast::PipSettings pip;
   const dawcast::AudioVisualizer *visualizer = nullptr;
   dawcast::ReactiveFx fx;
-  uint32_t fxColour = 0xffa7d8d4;
-  std::vector<uint8_t> zoomScratch;
   int platform = dawcast::kUniversal;
   // Hit areas from the last paint (canvas pixels) + the frame on screen.
   juce::Rectangle<float> lastFrame, captionBox, pipBox, visBox;
-  enum class DragWhat { None, Pip, Caption, Vis } dragWhat = DragWhat::None;
+  enum class DragWhat { None, Pip, Caption, Vis, Watermark } dragWhat = DragWhat::None;
+  juce::Rectangle<float> wmBox;
+  float wmX = -1.0f, wmY = -1.0f;
+  juce::Rectangle<float> boxFor(DragWhat d) const {
+    return d == DragWhat::Pip ? pipBox : d == DragWhat::Caption ? captionBox : d == DragWhat::Watermark ? wmBox : visBox;
+  }
   juce::Point<float> dragOffset; // pointer to element centre, canvas pixels
   juce::Point<float> toCanvas(juce::Point<float> p) const;
   DragWhat hitTest(juce::Point<float> canvasPos) const;

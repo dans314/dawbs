@@ -35,6 +35,8 @@ public:
     /** How a capture with a different aspect ratio is placed on the
      *  width x height canvas (Fit = letterbox, Fill = centre crop). */
     dawcast::Framing framing = dawcast::Framing::Fit;
+    /** Real crop: edges of the capture cut away before framing. */
+    dawcast::SourceCrop sourceCrop;
     /** Fill only: the user's focus box (centre + zoom) on the capture. */
     dawcast::CropBox crop;
     /** Fill only: move the focus box after the mouse (see setFollowTarget). */
@@ -54,7 +56,6 @@ public:
      *  host time (kick / drop / bass / hit count). */
     std::function<dawcast::ReactiveFrame(double hostSeconds)> reactive;
     dawcast::ReactiveFx fx;
-    uint32_t fxColour = 0xffa7d8d4; ///< ARGB, tint colour
     /** Word pop: [k] = the caption with its first k+1 words (band overlays);
      *  `overlay` then carries only the watermark. */
     std::vector<std::shared_ptr<const dawcast::Overlay>> wordOverlays;

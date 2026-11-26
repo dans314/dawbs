@@ -234,7 +234,8 @@ inline int captionWordCount(const juce::String &text) {
 /** @handle text and/or a logo in a corner (0 TL, 1 TR, 2 BL, 3 BR). */
 inline void drawWatermark(juce::Graphics &g, juce::Rectangle<float> area, int outW, int outH,
                           const juce::String &text, const juce::Image &logo, int corner,
-                          float opacity, const SafeZone &zone = {}) {
+                          float opacity, const SafeZone &zone = {}, float posX = -1.0f,
+                          float posY = -1.0f, juce::Rectangle<float> *outBox = nullptr) {
   if ((text.trim().isEmpty() && !logo.isValid()) || outW <= 0 || outH <= 0)
     return;
   juce::Graphics::ScopedSaveState ss(g);
@@ -257,6 +258,12 @@ inline void drawWatermark(juce::Graphics &g, juce::Rectangle<float> area, int ou
     x = right ? W * (1.0f - (float)zone.right) - totalW : W * (float)zone.left;
     y = low ? H * (1.0f - (float)zone.bottom) - rowH : H * (float)zone.top;
   }
+  if (posX >= 0.0f && posY >= 0.0f) { // dragged: centred there, kept on the frame
+    x = juce::jlimit(0.0f, juce::jmax(0.0f, W - totalW), posX * W - totalW * 0.5f);
+    y = juce::jlimit(0.0f, juce::jmax(0.0f, H - rowH), posY * H - rowH * 0.5f);
+  }
+  if (outBox != nullptr)
+    *outBox = {x, y, totalW, rowH};
   g.setOpacity(juce::jlimit(0.1f, 1.0f, opacity));
   if (logo.isValid())
     g.drawImage(logo, {x, y + (rowH - logoH) * 0.5f, logoW, logoH},
