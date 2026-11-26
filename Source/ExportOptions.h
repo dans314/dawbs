@@ -29,9 +29,9 @@ inline int audioBitrate(int size) {
   return kbps[std::clamp(size, 0, 3)];
 }
 
-/** Rough MB per minute (for the UI hint). ProRes 422 HQ ~ 2.9 bits/px/frame-ish. */
+/** Rough MB per minute (for the UI hint). ProRes 422 HQ ~ 3.5 bits/px/frame (440 Mbps at 1080p60). */
 inline double megabytesPerMinute(int codec, int size, int w, int h, int fps) {
-  const double v = codec == kCodecProRes ? (double)w * h * fps * 1.6
+  const double v = codec == kCodecProRes ? (double)w * h * fps * 3.5
                                          : videoBitrate(codec, size, w, h, fps);
   return (v + (codec == kCodecProRes ? 2304000.0 : audioBitrate(size))) * 60.0 / 8.0 / 1.0e6;
 }

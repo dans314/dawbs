@@ -38,6 +38,9 @@ public:
   void setSelectedIndex(int index, bool notify = false);
   int getSelectedIndex() const noexcept { return selected; }
   void setItemText(int index, const juce::String &text);
+  /** One hover explanation per button (falls back to the control's tooltip). */
+  void setItemTooltips(juce::StringArray tips) { itemTips = std::move(tips); }
+  juce::String getTooltip() override;
   std::function<void(int)> onChange;
 
   void paint(juce::Graphics &) override;
@@ -45,7 +48,7 @@ public:
   void enablementChanged() override { repaint(); }
 
 private:
-  juce::StringArray items;
+  juce::StringArray items, itemTips;
   int selected = 0;
   juce::Rectangle<float> segmentBounds(int index) const;
 };

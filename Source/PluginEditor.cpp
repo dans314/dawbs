@@ -545,6 +545,13 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   codecControl.setTooltip("Smallest to largest. H.265 (also called HEVC) looks the same as H.264 at "
                           "about a third smaller; TikTok, Instagram and YouTube all take it. H.264 plays "
                           "everywhere. ProRes MOV is huge, for editing afterwards.");
+  codecControl.setItemTooltips(
+      {"H.265 MP4 (also called HEVC): the smallest file. Same picture as H.264 at about a third "
+       "less space. TikTok, Instagram, YouTube and iPhones all play it. Best everyday choice.",
+       "H.264 MP4: the classic. A bit bigger than H.265 but plays absolutely everywhere, "
+       "including old computers, browsers and editing apps.",
+       "ProRes MOV: Apple's editing format. Near-lossless and huge (about 30x the size of H.264). "
+       "For re-editing in Final Cut, Premiere or Resolve, not for uploading."});
   codecControl.onChange = [this](int k) {
     const int i = kCodecOrder[juce::jlimit(0, 2, k)];
     processorRef.setUseProRes(i == dawcast::kCodecProRes);
@@ -555,6 +562,8 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   };
   fpsControl.setSelectedIndex(quick.fps == 30 ? 1 : 0);
   fpsControl.setTooltip("30 fps files are about half the size. 60 is smoother for fast scrolling.");
+  fpsControl.setItemTooltips({"60 fps: smoothest motion (scrolling arrangements, Follow mode). Bigger files.",
+                              "30 fps: about half the size. Fine for mostly still screens and talking."});
   fpsControl.onChange = [this](int i) {
     editQuick([i](dawcast::QuickEdits &q) { q.fps = i == 1 ? 30 : 60; });
     layoutContent();
@@ -564,6 +573,11 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   sizeModeControl.setEnabled(!processorRef.getUseProRes());
   sizeModeControl.setTooltip("Small saves space (fine for phones), High keeps DAW text sharp, Max is "
                              "for re-editing. The apps re-compress uploads anyway.");
+  sizeModeControl.setItemTooltips(
+      {"Small: lowest bitrate, saves the most space. Fine on a phone; tiny DAW text may soften.",
+       "Medium: a good balance for posting. The apps re-compress uploads anyway.",
+       "High: keeps DAW text and meters crisp. The default.",
+       "Max: highest bitrate, for re-editing or archiving. Largest files."});
   sizeModeControl.onChange = [this](int i) {
     editQuick([i](dawcast::QuickEdits &q) { q.sizeMode = i; });
     layoutContent();

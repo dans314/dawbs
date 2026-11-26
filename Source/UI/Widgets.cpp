@@ -138,6 +138,16 @@ void SegmentedControl::setSelectedIndex(int index, bool notify) {
     onChange(selected);
 }
 
+juce::String SegmentedControl::getTooltip() {
+  if (!itemTips.isEmpty()) {
+    const auto p = getMouseXYRelative().toFloat();
+    for (int i = 0; i < items.size(); ++i)
+      if (segmentBounds(i).contains(p) && itemTips[i].isNotEmpty())
+        return itemTips[i];
+  }
+  return juce::SettableTooltipClient::getTooltip();
+}
+
 void SegmentedControl::setItemText(int index, const juce::String &text) {
   if (juce::isPositiveAndBelow(index, items.size()) && items[index] != text) {
     items.set(index, text);
