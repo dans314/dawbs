@@ -51,7 +51,11 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
         // ~1.4 s, and blocking while a big frame is encoded made it overflow
         // (audible glitches). Queue the audio and hand it over whenever the
         // muxer is free.
-        pending.push_back({juce::AudioBuffer<float>(chunk), chunkHostTimeSecs});
+        // makeCopyOf: a plain copy of `chunk` would only reference `buf`,
+        // which the next read overwrites (that garbled the audio).
+        juce::AudioBuffer<float> copy;
+        copy.makeCopyOf(chunk);
+        pending.push_back({std::move(copy), chunkHostTimeSecs});
         flushPending(false);
       } else {
         flushPending(false);
@@ -324,11 +328,13 @@ void RecorderApp::initialise(const juce::String &commandLine) {
     const auto h = static_cast<int>(CVPixelBufferGetHeight(pixbuf));
 
     if (recordingActive.load()) {
-      juce::ScopedLock sl(muxerLock);
-      if (recordingFromCamera.load())
+      if (recordingFromCamera.load()) {
+        juce::ScopedLock sl(muxerLock);
         ffmpegMuxer->writeVideoFrame(data, stride, w, h, ts);
-      else if (recordingOverlayKind.load() == 1)
-        ffmpegMuxer->updatePipFrame(data, stride, w, h);
+      } else if (recordingOverlayKind.load() == 1) {
+        ffmpegMuxer->updatePipFrame(data, stride, w, h); // own lock: screen frames don't wait
+        writeCameraFile(data, stride, w, h, ts);
+      }
     }
 
     const double now = juce::Time::getMillisecondCounterHiRes();
@@ -358,10 +364,8 @@ void RecorderApp::initialise(const juce::String &commandLine) {
     const auto stride = static_cast<int>(CVPixelBufferGetBytesPerRow(pixbuf));
     const auto w = static_cast<int>(CVPixelBufferGetWidth(pixbuf));
     const auto h = static_cast<int>(CVPixelBufferGetHeight(pixbuf));
-    if (recordingActive.load() && recordingOverlayKind.load() == 2) {
-      juce::ScopedLock sl(muxerLock);
+    if (recordingActive.load() && recordingOverlayKind.load() == 2)
       ffmpegMuxer->updatePipFrame(data, stride, w, h);
-    }
     if (previewOverlayKind.load() == 2) {
       const double now = juce::Time::getMillisecondCounterHiRes();
       if (now - lastPipPreviewMs.load() >= 1000.0 / DawCastPreview::kFps) {
@@ -786,8 +790,15 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
         if (!wavWriter)
           currentWavFile = juce::File();
       }
-      muxSettings.audioTap = [this](const juce::AudioBuffer<float> &b) { tapAudio(b); };
     }
+    // Camera bubble → also its own file?
+    cameraFileWanted = static_cast<bool>(json["exportCamera"]) && overlayKind == 1 &&
+                       !fromCamera && static_cast<double>(json["replaySeconds"]) <= 0.0;
+    cameraMuxOpen = false;
+    cameraFile = cameraFileWanted ? outputManager->uniqueFile(fileBase + " - CAMERA", "mp4")
+                                  : juce::File();
+    if (exportWav || cameraFileWanted)
+      muxSettings.audioTap = [this](const juce::AudioBuffer<float> &b, double t) { tapAudio(b, t); };
 
     // Instant replay: record into rolling MPEG-TS segments instead of a take.
     replaySeconds = static_cast<double>(json["replaySeconds"]);
@@ -992,6 +1003,15 @@ void RecorderApp::stopCapture() {
     const juce::ScopedLock wl(wavLock);
     wavWriter.reset(); // finishes the WAV header
   }
+  {
+    const juce::ScopedLock cl(cameraMuxLock);
+    cameraFileWanted = false; // late camera frames must not reopen it
+    if (cameraMuxOpen.exchange(false) && cameraMuxer) {
+      cameraMuxer->close();
+      if (cameraMuxer->getLastDurationSeconds() < 0.1)
+        cameraFile.deleteFile();
+    }
+  }
   paused = false;
   recordingFromCamera = false;
   recordingPip = false;
@@ -1034,6 +1054,8 @@ void RecorderApp::stopCapture() {
   juce::StringArray extra;
   if (currentWavFile.existsAsFile())
     extra.add(currentWavFile.getFileName());
+  if (cameraFile.existsAsFile())
+    extra.add(cameraFile.getFileName());
   reportDone(currentOutputFile, extra);
   makeTrimmed(currentOutputFile, ffmpegMuxer->getLastEnergyLog(),
               currentWavFile.existsAsFile() ? currentWavFile : juce::File());
@@ -1168,6 +1190,8 @@ void RecorderApp::finishPerApp(double tookSeconds) {
           extra.add(variants[i].output.getFileName());
       if (wav.existsAsFile())
         extra.add(wav.getFileName());
+      if (cameraFile.existsAsFile())
+        extra.add(cameraFile.getFileName());
       reportDone(variants.front().output, extra);
       for (size_t i = 0; i < variants.size(); ++i)
         if (variants[i].output.existsAsFile())
@@ -1203,7 +1227,46 @@ void RecorderApp::resumeCapture() {
 
 // ─── WAV export ──────────────────────────────────────────────────
 
-void RecorderApp::tapAudio(const juce::AudioBuffer<float> &b) {
+void RecorderApp::writeCameraFile(const uint8_t *bgra, int stride, int w, int h, double ts) {
+  if (!cameraFileWanted || bgra == nullptr || w < 2 || h < 2)
+    return;
+  bool inPause = false;
+  const double paused = ffmpegMuxer->pausedBefore(ts, inPause); // has its own lock
+  if (inPause)
+    return;
+  const juce::ScopedLock cl(cameraMuxLock);
+  if (!cameraFileWanted || !recordingActive.load())
+    return; // stopped meanwhile
+  if (!cameraMuxOpen.load()) { // open at the camera's own size on its first frame
+    if (!cameraMuxer)
+      cameraMuxer = std::make_unique<FFmpegMuxer>();
+    FFmpegMuxer::Settings cs;
+    cs.outputFile = cameraFile;
+    cs.width = w & ~1;
+    cs.height = h & ~1;
+    cs.fps = 30;
+    cs.sampleRate = currentSampleRate;
+    cs.numChannels = DawCastShm::kNumChannels;
+    cs.framing = dawcast::Framing::Fit;
+    if (!cameraMuxer->open(cs)) {
+      juce::Logger::writeToLog("DawBSRecorder: camera file open failed");
+      cameraFileWanted = false;
+      return;
+    }
+    cameraMuxOpen = true;
+    juce::Logger::writeToLog("DawBSRecorder: camera file " + cameraFile.getFullPathName());
+  }
+  cameraMuxer->writeVideoFrame(bgra, stride, w, h, ts - paused);
+}
+
+void RecorderApp::tapAudio(const juce::AudioBuffer<float> &b, double takeSeconds) {
+  if (cameraMuxOpen.load()) {
+    const juce::ScopedLock cl(cameraMuxLock);
+    if (cameraMuxer)
+      cameraMuxer->writeAudioSamples(b, takeSeconds);
+  }
+  if (!exportWav)
+    return;
   const juce::ScopedLock wl(wavLock);
   if (wavWriter)
     wavWriter->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
@@ -1366,10 +1429,8 @@ void RecorderApp::updateVideoSource() {
   }
   const juce::File file = rec ? recordingVideoFile : previewVideoFile;
   videoSource->start(file, 960, [this](const uint8_t *bgra, int stride, int w, int h) {
-    if (recordingActive.load() && recordingOverlayKind.load() == 4) {
-      juce::ScopedLock sl(muxerLock);
+    if (recordingActive.load() && recordingOverlayKind.load() == 4)
       ffmpegMuxer->updatePipFrame(bgra, stride, w, h);
-    }
     if (previewOverlayKind.load() == 4) {
       const double now = juce::Time::getMillisecondCounterHiRes();
       if (now - lastPipPreviewMs.load() >= 1000.0 / DawCastPreview::kFps) {

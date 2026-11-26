@@ -29,6 +29,7 @@ struct QuickEdits {
   int platform = kUniversal;    ///< safe-area template, or kAllApps = one file per app
   juce::String fileName;        ///< custom file name; empty = "<session> <bpm>BPM - DAWBS"
   bool exportWav = false;       ///< also save the recorded audio as a WAV
+  bool exportCamera = false;    ///< also save the camera feed as its own video
 
   juce::var toVar() const {
     auto *o = new juce::DynamicObject(); // NOSONAR - owned by juce::var
@@ -49,6 +50,7 @@ struct QuickEdits {
     o->setProperty("platform", juce::String(platformKey(platform)));
     o->setProperty("fileName", fileName);
     o->setProperty("exportWav", exportWav);
+    o->setProperty("exportCamera", exportCamera);
     return juce::var(o);
   }
 
@@ -78,6 +80,7 @@ struct QuickEdits {
     q.platform = platformFromString(s("platform").toStdString());
     q.fileName = s("fileName");
     q.exportWav = b("exportWav", false);
+    q.exportCamera = b("exportCamera", false);
     return q;
   }
 };

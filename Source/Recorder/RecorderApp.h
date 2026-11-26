@@ -103,7 +103,15 @@ private:
   juce::AudioBuffer<float> replayAudio; ///< last replaySeconds + margin
   int replayAudioPos = 0;
   juce::int64 replayAudioFilled = 0;
-  void tapAudio(const juce::AudioBuffer<float> &written);
+  void tapAudio(const juce::AudioBuffer<float> &written, double takeSeconds);
+
+  // ── Camera as its own file (for editing in post) ──────────
+  std::unique_ptr<FFmpegMuxer> cameraMuxer;
+  juce::CriticalSection cameraMuxLock;
+  bool cameraFileWanted = false;
+  std::atomic<bool> cameraMuxOpen{false};
+  juce::File cameraFile;
+  void writeCameraFile(const uint8_t *bgra, int stride, int w, int h, double ts);
   bool writeWavSection(const juce::File &source, const juce::File &dest, double start,
                        double length);
   bool writeReplayWav(const juce::File &dest, double seconds);

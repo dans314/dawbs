@@ -108,19 +108,37 @@ public:
     kLandscape = 1, ///< 16:9 (YouTube)
     kVertical = 3,  ///< 9:16 (TikTok / Reels / Shorts)
     kSquare = 4,    ///< 1:1
-    kPortrait = 5   ///< 4:5 (Instagram feed)
+    kPortrait = 5,  ///< 4:5 (Instagram feed)
+    kFree = 6       ///< any size: typed in, or drawn on the live preview
   };
   int getFormatPreset() const noexcept { return formatPreset; }
   void setFormatPreset(int id) noexcept {
-    formatPreset = (id == 2) ? kLandscape : juce::jlimit(1, 5, id);
+    formatPreset = (id == 2) ? kLandscape : juce::jlimit(1, 6, id);
   }
   /** Short side in pixels: 720, 1080, 1440 (2K) or 2160 (4K). */
   int getQuality() const noexcept { return quality; }
   void setQuality(int q) noexcept {
+    const int old = quality;
     quality = (q == 720 || q == 1440 || q == 2160) ? q : 1080;
+    if (formatPreset == kFree && old != quality) // keep the free shape, new size
+      setCustomSize(juce::roundToInt(customW * (double)quality / old),
+                    juce::roundToInt(customH * (double)quality / old));
+  }
+  /** Free format size (even, 128..4096 px). */
+  int getCustomWidth() const noexcept { return customW; }
+  int getCustomHeight() const noexcept { return customH; }
+  void setCustomSize(int w, int h) noexcept {
+    auto even = [](int v) { return juce::jlimit(128, 4096, v) & ~1; };
+    customW = even(w);
+    customH = even(h);
   }
   static void outputDimensions(int preset, int quality, int &w, int &h) noexcept;
   void getOutputSize(int &w, int &h) const noexcept {
+    if (formatPreset == kFree) {
+      w = customW;
+      h = customH;
+      return;
+    }
     outputDimensions(formatPreset, quality, w, h);
   }
 
@@ -248,6 +266,7 @@ private:
   bool useProRes{false};
   int formatPreset{kVertical};
   int quality{1080};
+  int customW{1080}, customH{1350};
   bool followMouse{false};
   juce::int64 windowId{0};
   juce::String windowLabel, cameraId, cameraLabel;

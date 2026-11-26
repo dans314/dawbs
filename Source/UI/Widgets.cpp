@@ -713,6 +713,31 @@ void LivePreview::paint(juce::Graphics &g) {
   const auto fa = frameArea();
   g.drawImage(frame, fa);
 
+  if (drawMode) { // drawing a free-format frame
+    g.setColour(juce::Colour(0xff0c1416).withAlpha(0.45f));
+    g.fillRect(fa);
+    if (!drawnRect.isEmpty()) {
+      {
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(drawnRect.toNearestInt());
+        g.drawImage(frame, fa);
+      }
+      g.setColour(colours::haint);
+      g.drawRect(drawnRect, 2.0f);
+      const auto sz = juce::String(juce::roundToInt(drawnRect.getWidth() / fa.getWidth() * frame.getWidth())) +
+                      juce::String::fromUTF8(" \xc3\x97 ") +
+                      juce::String(juce::roundToInt(drawnRect.getHeight() / fa.getHeight() * frame.getHeight()));
+      g.setFont(fonts::label(13.0f));
+      g.drawText(sz, drawnRect.withHeight(18.0f).translated(0, -18.0f).toNearestInt(),
+                 juce::Justification::centredLeft);
+    } else {
+      g.setColour(colours::haint);
+      g.setFont(fonts::label(18.0f));
+      g.drawText("DRAG TO DRAW YOUR FRAME", fa.toNearestInt(), juce::Justification::centred);
+    }
+    return;
+  }
+
   if (!fill) {
     g.setColour(colours::haint);
     g.drawRect(fa, 2.0f);
@@ -761,7 +786,18 @@ void LivePreview::paint(juce::Graphics &g) {
       g.fillRect(juce::Rectangle<float>(9.0f, 9.0f).withCentre(c));
 }
 
+void LivePreview::setDrawMode(bool d) {
+  drawMode = d;
+  drawnRect = {};
+  setMouseCursor(d ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+  repaint();
+}
+
 void LivePreview::mouseMove(const juce::MouseEvent &e) {
+  if (drawMode) {
+    setMouseCursor(juce::MouseCursor::CrosshairCursor);
+    return;
+  }
   if (locked || !fill || !frame.isValid())
     setMouseCursor(juce::MouseCursor::NormalCursor);
   else if (nearCorner(e.position))
@@ -776,6 +812,11 @@ void LivePreview::mouseMove(const juce::MouseEvent &e) {
 
 void LivePreview::mouseDown(const juce::MouseEvent &e) {
   drag = Drag::None;
+  if (drawMode && frame.isValid() && !locked) {
+    dragOrigin = e.position;
+    drawnRect = {e.position, e.position};
+    return;
+  }
   if (locked || !fill || !frame.isValid())
     return;
   if (nearCorner(e.position)) {
@@ -797,6 +838,11 @@ void LivePreview::mouseDown(const juce::MouseEvent &e) {
 }
 
 void LivePreview::mouseDrag(const juce::MouseEvent &e) {
+  if (drawMode && frame.isValid() && !locked) {
+    drawnRect = juce::Rectangle<float>(dragOrigin, e.position).getIntersection(frameArea());
+    repaint();
+    return;
+  }
   if (drag == Drag::None)
     return;
   const auto fa = frameArea();
@@ -818,7 +864,24 @@ void LivePreview::mouseDrag(const juce::MouseEvent &e) {
   setCropAndNotify(b);
 }
 
-void LivePreview::mouseUp(const juce::MouseEvent &) { drag = Drag::None; }
+void LivePreview::mouseUp(const juce::MouseEvent &) {
+  drag = Drag::None;
+  if (!drawMode)
+    return;
+  const auto fa = frameArea();
+  if (drawnRect.getWidth() > 8.0f && drawnRect.getHeight() > 8.0f && !fa.isEmpty()) {
+    const juce::Rectangle<double> r((drawnRect.getX() - fa.getX()) / fa.getWidth(),
+                                    (drawnRect.getY() - fa.getY()) / fa.getHeight(),
+                                    drawnRect.getWidth() / fa.getWidth(),
+                                    drawnRect.getHeight() / fa.getHeight());
+    setDrawMode(false);
+    if (onBoxDrawn)
+      onBoxDrawn(r);
+  } else {
+    drawnRect = {};
+    repaint();
+  }
+}
 
 void LivePreview::mouseDoubleClick(const juce::MouseEvent &) {
   if (!locked && fill)

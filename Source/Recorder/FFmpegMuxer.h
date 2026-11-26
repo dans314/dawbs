@@ -56,7 +56,7 @@ public:
     bool segmented = false;
     /** Called with the exact audio written to the file (after fades, with
      *  paused stretches removed): WAV export + replay audio buffer. */
-    std::function<void(const juce::AudioBuffer<float> &)> audioTap;
+    std::function<void(const juce::AudioBuffer<float> &, double takeHostSeconds)> audioTap;
     /** Tests only: force a specific FFmpeg video encoder by name. */
     juce::String testVideoEncoder;
   };

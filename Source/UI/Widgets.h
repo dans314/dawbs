@@ -161,6 +161,11 @@ public:
   /** Follow-mouse mode: the box position is driven from outside (only its
    *  size can be changed by the user). */
   void setFollow(bool shouldFollow);
+  /** Free format: the next drag draws a new frame shape on the preview.
+   *  onBoxDrawn gets it as a fraction of the source (x, y, w, h). */
+  void setDrawMode(bool shouldDraw);
+  bool isDrawing() const noexcept { return drawMode; }
+  std::function<void(juce::Rectangle<double>)> onBoxDrawn;
   /** Snap the box to a grid (eighths + thirds of the frame, zoom in 5% steps). */
   void setSnap(bool shouldSnap) { snap = shouldSnap; repaint(); }
   static dawcast::CropBox snapped(dawcast::CropBox b);
@@ -181,7 +186,8 @@ public:
 private:
   juce::Image frame;
   int outW = 1080, outH = 1920;
-  bool fill = true, locked = false, follow = false, snap = false;
+  bool fill = true, locked = false, follow = false, snap = false, drawMode = false;
+  juce::Rectangle<float> drawnRect;
   dawcast::CropBox crop;
   juce::String message;
   enum class Drag { None, Move, Resize } drag = Drag::None;

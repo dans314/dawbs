@@ -1,4 +1,13 @@
-# DawBS v0.5 — test list
+# DawBS v0.5.4 — test list
+
+## Fixed in this build: check first
+- **Audio:** record a simple lead for 30+ s (with the camera bubble on too). It should sound exactly like Bitwig, with no garble. This was a bug in the last build, now tested bit-exact under heavy load.
+- **Camera + Follow together:** the take should be smooth.
+- **Free format:** tap FREE, type 1600 × 1000, record. Then tap DRAW › and drag a box on the live preview. The output takes that shape and crops exactly to it.
+- **Centring:** on 9:16 with Place = Center, the caption should sit at the true middle of the frame.
+- **Camera file:** turn on Export > Camera, use the camera bubble, and record. You should also get `… - CAMERA.mp4`: the plain camera with the same audio, for editing.
+- **Size menu:** pick sizes from SIZE in the footer.
+
 
 **Rebuild first:** quit your DAW, then double-click **Build DawBS.command** in `Mementos/DawBS`.
 

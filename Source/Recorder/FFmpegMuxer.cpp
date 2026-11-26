@@ -55,6 +55,10 @@ struct FFmpegMuxer::Impl {
   std::vector<uint8_t> pipBuf;
   dawcast::Rect pipDst;
   bool pipValid = false;
+  dawcast::PipMask pipMask; // bubble shape, rebuilt only when its size changes
+  // Guards the bubble image so camera / video frames can be fed in without
+  // the muxer-wide lock (the screen capture no longer waits for them).
+  juce::CriticalSection pipLock;
   SwsContext *pipSws = nullptr;
   int pipSrcW = 0, pipSrcH = 0;
   dawcast::Rect pipCrop, pipInner;
@@ -147,6 +151,7 @@ FFmpegMuxer::~FFmpegMuxer() { close(); }
 
 bool FFmpegMuxer::open(const Settings &settings) {
   close(); // 前回の状態をリセット
+  const juce::ScopedLock pl(impl->pipLock);
   impl->settings = settings;
 
   const std::string path = settings.outputFile.getFullPathName().toStdString();
@@ -388,6 +393,15 @@ bool FFmpegMuxer::open(const Settings &settings) {
 }
 
 void FFmpegMuxer::close() {
+  if (impl)
+    impl->pipLock.enter();
+  struct Unlock {
+    FFmpegMuxer::Impl *i;
+    ~Unlock() {
+      if (i)
+        i->pipLock.exit();
+    }
+  } unlock{impl.get()};
   if (!impl)
     return;
 
@@ -629,6 +643,8 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
             dstLinesize.data());
 
   // 2) overlay feed: bubble, or the other half of a split
+  {
+    const juce::ScopedLock pipGuard(impl->pipLock); // only while blending the bubble
   if (st.pip.enabled && impl->pipValid) {
     static const uint8_t ring[3] = {0xd4, 0xd8, 0xa7}; // haint blue (BGR)
     if (st.pip.layout == 1) {
@@ -647,10 +663,14 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
         dawcast::fillRectBlend(impl->canvas.data(), impl->canvasStride, outW, outH,
                                impl->pipDst.x - thick / 2, 0, thick, outH, ring, 1.0f);
     } else {
-      dawcast::blendPip(impl->canvas.data(), impl->canvasStride, outW, outH,
-                        impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
-                        st.pip.circle, juce::jmax(2.0f, (float)outW * 0.004f), ring);
+      const float ringPx = juce::jmax(2.0f, (float)outW * 0.004f);
+      if (!impl->pipMask.matches(impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx))
+        dawcast::buildPipMask(impl->pipMask, impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx);
+      dawcast::blendPipMasked(impl->canvas.data(), impl->canvasStride, outW, outH,
+                              impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
+                              impl->pipMask, ring);
     }
+  }
   }
 
   // 3) audio-reactive layers + live badges (visualizer, BPM ...)
@@ -752,6 +772,7 @@ void FFmpegMuxer::setFollowTarget(double x, double y) {
 
 void FFmpegMuxer::updatePipFrame(const uint8_t *pixelData, int stride,
                                  int srcWidth, int srcHeight) {
+  const juce::ScopedLock pl(impl->pipLock);
   if (!impl->opened || !impl->settings.pip.enabled || pixelData == nullptr ||
       srcWidth <= 0 || srcHeight <= 0)
     return;
@@ -875,8 +896,11 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
     src = &faded;
   }
 
-  if (impl->settings.audioTap)
-    impl->settings.audioTap(*src);
+  if (impl->settings.audioTap) {
+    bool inPause = false; // pass the time with paused stretches taken out
+    const double pausedSecs = pausedBefore(timestampSeconds, inPause);
+    impl->settings.audioTap(*src, timestampSeconds - pausedSecs);
+  }
 
   // float planar 入力ポインタ配列を作成
   std::array<const uint8_t *, 8> inPtrs = {}; // NOSONAR - uint8_t* required by swr_convert (FFmpeg C API)

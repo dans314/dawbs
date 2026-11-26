@@ -16,7 +16,8 @@ inline juce::String sessionNameFromTitle(juce::String title) {
                                    "audition", "dawbs", "dawcast", "luna", "tracktion",
                                    "waveform", "ardour", "maschine"};
   static const char *viewWords[] = {"tracks", "mixer", "arrange", "arrangement", "edit", "mix",
-                                    "playlist", "piano roll", "channel rack", "session"};
+                                    "playlist", "piano roll", "channel rack", "session", "window",
+                                    "main window", "project", "untitled project"};
   static const char *exts[] = {".als", ".flp", ".rpp", ".logicx", ".bwproject", ".song",
                                ".cpr", ".ptx", ".aup3", ".reason", ".band", ".dawproject"};
 

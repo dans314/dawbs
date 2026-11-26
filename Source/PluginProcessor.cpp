@@ -35,7 +35,8 @@ DawCastProcessor::DawCastProcessor()
   }
 
   ipcClient.setStatusCallback([this, aliveFlag = alive](const juce::String &json) {
-    juce::Logger::writeToLog("DawBS: status from recorder: " + json);
+    if (!json.contains("\"session\"") && !json.contains("capture_bounds"))
+      juce::Logger::writeToLog("DawBS: status from recorder: " + json);
     if (aliveFlag->load())
       handleStatus(json);
   });
@@ -197,6 +198,8 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("useProRes", useProRes ? 1 : 0);
   xml->setAttribute("formatPreset", formatPreset);
   xml->setAttribute("quality", quality);
+  xml->setAttribute("customW", customW);
+  xml->setAttribute("customH", customH);
   xml->setAttribute("followMouse", followMouse ? 1 : 0);
   xml->setAttribute("windowId", juce::String(windowId));
   xml->setAttribute("windowLabel", windowLabel);
@@ -237,6 +240,7 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
       quality = xml->getIntAttribute("resolution4K") != 0 ? 2160 : 1080;
     }
     setQuality(xml->getIntAttribute("quality", quality));
+    setCustomSize(xml->getIntAttribute("customW", customW), xml->getIntAttribute("customH", customH));
     followMouse = xml->getIntAttribute("followMouse", followMouse ? 1 : 0) != 0;
     windowId = xml->getStringAttribute("windowId", juce::String(windowId)).getLargeIntValue();
     windowLabel = xml->getStringAttribute("windowLabel", windowLabel);

@@ -96,6 +96,11 @@ private:
 
   // ── RECORD page
   juce::OwnedArray<dawcast::ui::FormatTile> formatTiles;
+  dawcast::ui::ToggleTag freeTag{"FREE"};
+  juce::TextEditor freeWEditor, freeHEditor;
+  dawcast::ui::TextLink drawLink{juce::String::fromUTF8("DRAW \xe2\x80\xba")};
+  void applyFreeSize(int w, int h);
+  void syncFormatButtons();
   dawcast::ui::SegmentedControl qualityControl{{"720p", "1080p", "2K", "4K"}};
   dawcast::ui::SegmentedControl framingControl{{"Focus", "Follow", "Fit"}};
   juce::Slider cropXSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
@@ -134,6 +139,7 @@ private:
   dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
   dawcast::ui::OutlineButton folderButton{"", true};
   dawcast::ui::ToggleTag wavTag{"ALSO SAVE THE AUDIO AS A WAV"};
+  dawcast::ui::ToggleTag cameraFileTag{"SAVE CAMERA AS ITS OWN FILE"};
   dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};
   dawcast::ui::SegmentedControl trimControl{{"Off", "2s", "5s", "10s"}};
 

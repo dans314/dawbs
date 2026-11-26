@@ -168,10 +168,58 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
     const int id = f.presetId;
     tile->onClick = [this, id] {
       processorRef.setFormatPreset(id);
+      syncFormatButtons();
       refreshPreview();
     };
     content.addChildComponent(tile);
   }
+  // FREE: any size, typed in or drawn on the live preview.
+  freeTag.setTooltip("Any shape: type the size, or draw the frame on the live preview.");
+  freeTag.onClick = [this] {
+    processorRef.setFormatPreset(freeTag.getToggleState() ? DawCastProcessor::kFree
+                                                          : DawCastProcessor::kVertical);
+    syncFormatButtons();
+    refreshPreview();
+  };
+  for (auto *ed : {&freeWEditor, &freeHEditor}) {
+    setupField(*ed, "", {});
+    ed->setInputRestrictions(4, "0123456789");
+    ed->setJustification(juce::Justification::centred);
+    ed->onReturnKey = [this] { applyFreeSize(freeWEditor.getText().getIntValue(), freeHEditor.getText().getIntValue()); };
+    ed->onFocusLost = ed->onReturnKey;
+  }
+  freeWEditor.setTooltip("Width in pixels");
+  freeHEditor.setTooltip("Height in pixels");
+  drawLink.setTooltip("Drag a box on the live preview: that becomes the frame and its shape.");
+  drawLink.onClick = [this] {
+    livePreview.setDrawMode(!livePreview.isDrawing());
+    if (popout != nullptr)
+      popout->body.live.setDrawMode(livePreview.isDrawing());
+  };
+  livePreview.onBoxDrawn = [this](juce::Rectangle<double> r) {
+    const auto &f = livePreview.getFrame();
+    if (!f.isValid() || r.isEmpty())
+      return;
+    const double aspect = (r.getWidth() * f.getWidth()) / (r.getHeight() * f.getHeight());
+    const int q = processorRef.getQuality();
+    int w = aspect >= 1.0 ? juce::roundToInt(q * aspect) : q;
+    int h = aspect >= 1.0 ? q : juce::roundToInt(q / aspect);
+    if (w > 4096) { h = juce::roundToInt(h * 4096.0 / w); w = 4096; }
+    if (h > 4096) { w = juce::roundToInt(w * 4096.0 / h); h = 4096; }
+    processorRef.setCustomSize(w, h);
+    processorRef.setFormatPreset(DawCastProcessor::kFree);
+    processorRef.setFramingFill(true);
+    processorRef.setFollowMouse(false);
+    framingControl.setSelectedIndex(0);
+    // Crop exactly to what was drawn.
+    int ow = 0, oh = 0;
+    processorRef.getOutputSize(ow, oh);
+    const auto full = dawcast::cropRectFor(f.getWidth(), f.getHeight(), ow, oh, {0.5, 0.5, 1.0});
+    const double zoom = full.w > 0 ? (r.getWidth() * f.getWidth()) / full.w : 1.0;
+    setCropFromUi({r.getCentreX(), r.getCentreY(), zoom});
+    syncFormatButtons();
+    refreshPreview();
+  };
   for (int i = 0; i < 4; ++i)
     if (kQualities[i] == processorRef.getQuality())
       qualityControl.setSelectedIndex(i);
@@ -390,6 +438,12 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   wavTag.onClick = [this] {
     editQuick([this](dawcast::QuickEdits &q) { q.exportWav = wavTag.getToggleState(); });
   };
+  cameraFileTag.setToggleState(quick.exportCamera, juce::dontSendNotification);
+  cameraFileTag.setTooltip("When the camera bubble is on, also save the plain camera video (with "
+                           "the audio, for syncing) as '<name> - CAMERA.mp4' for editing later.");
+  cameraFileTag.onClick = [this] {
+    editQuick([this](dawcast::QuickEdits &q) { q.exportCamera = cameraFileTag.getToggleState(); });
+  };
   replayControl.setSelectedIndex(0); // replay is never armed on open
   replayControl.onChange = [this](int i) {
     const bool wasBuffering = processorRef.isReplayBuffering();
@@ -412,8 +466,10 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
            &visStyleControl, &visPositionControl, &visSwatches, &watermarkEditor, &logoButton,
            &watermarkCornerControl, &overlayEditor, &fontSelector, &styleButton, &placeControl,
            &titleEditor, &titleSecondsControl, &fadeControl, &appsControl, &nameEditor,
-           &codecControl, &folderButton, &wavTag, &replayControl, &trimControl})
+           &codecControl, &folderButton, &wavTag, &replayControl, &trimControl, &freeTag,
+           &freeWEditor, &freeHEditor, &drawLink, &cameraFileTag})
     content.addChildComponent(c);
+  syncFormatButtons();
 
   previewSamples.assign(dawcast::AudioVisualizer::kFft, 0.0f);
   logoPath = quick.watermarkLogo;
@@ -458,6 +514,9 @@ void DawCastEditor::setPage(int p) {
              exp = p == kExportPage;
   for (auto *t : formatTiles)
     t->setVisible(rec);
+  for (juce::Component *c : std::initializer_list<juce::Component *>{&freeTag, &freeWEditor, &freeHEditor, &drawLink})
+    c->setVisible(rec);
+  cameraFileTag.setVisible(exp);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
            &sourceDetail, &countdownControl, &followDawTag})
@@ -484,6 +543,29 @@ void DawCastEditor::editQuick(const std::function<void(dawcast::QuickEdits &)> &
   change(q);
   processorRef.setQuickEdits(q);
   refreshPreview();
+}
+
+void DawCastEditor::applyFreeSize(int w, int h) {
+  if (w <= 0 || h <= 0)
+    return;
+  processorRef.setCustomSize(w, h);
+  processorRef.setFormatPreset(DawCastProcessor::kFree);
+  syncFormatButtons();
+  refreshPreview();
+}
+
+void DawCastEditor::syncFormatButtons() {
+  const bool free = processorRef.getFormatPreset() == DawCastProcessor::kFree;
+  for (int i = 0; i < formatTiles.size(); ++i)
+    formatTiles[i]->setToggleState(!free && processorRef.getFormatPreset() == kFormats[i].presetId,
+                                   juce::dontSendNotification);
+  freeTag.setToggleState(free, juce::dontSendNotification);
+  if (!freeWEditor.hasKeyboardFocus(false))
+    freeWEditor.setText(juce::String(processorRef.getCustomWidth()), juce::dontSendNotification);
+  if (!freeHEditor.hasKeyboardFocus(false))
+    freeHEditor.setText(juce::String(processorRef.getCustomHeight()), juce::dontSendNotification);
+  freeWEditor.setAlpha(free ? 1.0f : 0.55f);
+  freeHEditor.setAlpha(free ? 1.0f : 0.55f);
 }
 
 void DawCastEditor::setCropFromUi(const dawcast::CropBox &in) {
@@ -526,6 +608,7 @@ void DawCastEditor::togglePopout() {
       });
   });
   popout->body.live.onCropChanged = [this](const dawcast::CropBox &b) { setCropFromUi(b); };
+  popout->body.live.onBoxDrawn = livePreview.onBoxDrawn;
   popout->setLookAndFeel(&lookAndFeel);
   refreshPreview();
   lastPreviewSerial = -1; // push the current frame into the new window
@@ -1072,6 +1155,8 @@ void DawCastEditor::slowUpdate() {
   const bool tall = dawcast::isTallFormat(w, h);
   for (auto *t : formatTiles)
     t->setEnabled(!lock);
+  for (juce::Component *c : std::initializer_list<juce::Component *>{&freeTag, &freeWEditor, &freeHEditor, &drawLink, &cameraFileTag})
+    c->setEnabled(!lock);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &captureControl, &codecControl, &folderButton,
            &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
@@ -1337,13 +1422,23 @@ void DawCastEditor::layoutContent() {
 
   if (page == kRecordPage) {
     {
-      auto rr = row("FORMAT", 78).reduced(0, 8);
+      auto rr = row("FORMAT", 108).reduced(0, 6);
+      auto tiles = rr.removeFromTop(62);
       const int gap = 6, n = formatTiles.size();
-      const int tileW = (rr.getWidth() - gap * (n - 1)) / n;
+      const int tileW = (tiles.getWidth() - gap * (n - 1)) / n;
       for (int i = 0; i < n; ++i) {
-        formatTiles[i]->setBounds(rr.removeFromLeft(tileW));
-        rr.removeFromLeft(gap);
+        formatTiles[i]->setBounds(tiles.removeFromLeft(tileW));
+        tiles.removeFromLeft(gap);
       }
+      rr.removeFromTop(6);
+      auto fl = rr.removeFromTop(28);
+      freeTag.setBounds(fl.removeFromLeft(58));
+      fl.removeFromLeft(6);
+      freeWEditor.setBounds(fl.removeFromLeft(54));
+      smallLabels.add({juce::String::fromUTF8("\xc3\x97"), fl.removeFromLeft(16).withTrimmedLeft(4)});
+      freeHEditor.setBounds(fl.removeFromLeft(54));
+      fl.removeFromLeft(6);
+      drawLink.setBounds(fl);
     }
     qualityControl.setBounds(centreRow(row("QUALITY", 46), 28));
     framingControl.setBounds(centreRow(row("FRAMING", 46), 28));
@@ -1442,11 +1537,12 @@ void DawCastEditor::layoutContent() {
       rr.removeFromLeft(8);
       folderButton.setBounds(rr);
     }
-    wavTag.setBounds(centreRow(row("AUDIO", 46), 28));
-    withHint(row("REPLAY", 78), replayControl,
+    wavTag.setBounds(centreRow(row("AUDIO", 42), 28));
+    cameraFileTag.setBounds(centreRow(row("CAMERA", 42), 28));
+    withHint(row("REPLAY", 74), replayControl,
              "Records in the background without saving. Tap the big button whenever "
              "something good happens to save just the last 30 / 60 s.");
-    withHint(row("TRIM", 78), trimControl,
+    withHint(row("TRIM", 74), trimControl,
              "After a take, also saves a copy with the silent stretches cut out, keeping "
              "2 / 5 / 10 s before each spot where sound comes back.");
   }

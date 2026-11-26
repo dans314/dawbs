@@ -110,8 +110,12 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
 
   const float W = (float)outW, H = (float)outH;
   const bool safe = zone.active();
-  const float leftM = safe ? W * (float)zone.left : W * 0.07f;
-  const float rightM = safe ? W * (float)zone.right : W * 0.07f;
+  float leftM = safe ? W * (float)zone.left : W * 0.07f;
+  float rightM = safe ? W * (float)zone.right : W * 0.07f;
+  // Centred text stays centred on the FRAME (the apps' zones are lopsided:
+  // more is covered on the right), so use the bigger margin on both sides.
+  if (safe && st.align == 1)
+    leftM = rightM = juce::jmax(leftM, rightM);
   const float topM = safe ? H * (float)zone.top : 0.0f;
   const float bottomM = safe ? H * (float)zone.bottom : 0.0f;
   const float safeH = H - topM - bottomM;
@@ -152,7 +156,9 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
   float boxX = st.align == 0   ? leftM
                : st.align == 2 ? W - rightM - boxW
                                : leftM + (W - leftM - rightM - boxW) * 0.5f;
-  float boxY = safe ? topM + juce::jlimit(0.0f, 1.0f, st.posY) * juce::jmax(0.0f, safeH - boxH)
+  // posY is the centre of the text on the frame (0.5 = true middle); with a
+  // safe zone it is then kept inside it (Top / Bottom = its edges).
+  float boxY = safe ? juce::jlimit(topM, juce::jmax(topM, H - bottomM - boxH), st.posY * H - boxH * 0.5f)
                     : juce::jlimit(0.0f, juce::jmax(0.0f, H - boxH), st.posY * H - boxH * 0.5f);
   const float dx = boxX + pad - textBounds.getX();
   const float dy = boxY + pad - textBounds.getY();

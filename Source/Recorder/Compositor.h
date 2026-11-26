@@ -315,25 +315,29 @@ inline Rect pipSourceCrop(int camW, int camH, int w, int h) {
  * Composites a w x h BGRA camera image at `dst` on the canvas, masked to a
  * circle (or rounded rectangle) with an anti-aliased edge and a ring.
  */
-inline void blendPip(uint8_t *canvas, int canvasStride, int canvasW,
-                     int canvasH, const uint8_t *pip, int pipStride,
-                     const Rect &dst, bool circle, float ringPx,
-                     const uint8_t ringBGR[3]) {
-  if (canvas == nullptr || pip == nullptr || dst.w <= 0 || dst.h <= 0)
-    return;
-  const float cx = dst.w * 0.5f, cy = dst.h * 0.5f;
-  const float radius = circle ? std::min(cx, cy) : std::min(dst.w, dst.h) * 0.14f;
-  for (int y = 0; y < dst.h; ++y) {
-    const int oy = dst.y + y;
-    if (oy < 0 || oy >= canvasH)
-      continue;
-    const uint8_t *src = pip + static_cast<size_t>(y) * static_cast<size_t>(pipStride);
-    uint8_t *out = canvas + static_cast<size_t>(oy) * static_cast<size_t>(canvasStride);
-    for (int x = 0; x < dst.w; ++x) {
-      const int ox = dst.x + x;
-      if (ox < 0 || ox >= canvasW)
-        continue;
-      // Signed distance to the shape edge (positive = inside).
+/** Shape of the bubble (anti-aliased edge + ring), computed once per size so
+ *  the per-frame blend is plain integer maths. */
+struct PipMask {
+  int w = 0, h = 0;
+  bool circle = true;
+  float ringPx = 0.0f;
+  std::vector<uint8_t> coverage, ring; ///< 0..255 per pixel
+  bool matches(int W, int H, bool c, float r) const {
+    return w == W && h == H && circle == c && std::abs(ringPx - r) < 0.01f;
+  }
+};
+
+inline void buildPipMask(PipMask &m, int w, int h, bool circle, float ringPx) {
+  m.w = w;
+  m.h = h;
+  m.circle = circle;
+  m.ringPx = ringPx;
+  m.coverage.assign(static_cast<size_t>(std::max(0, w * h)), 0);
+  m.ring.assign(m.coverage.size(), 0);
+  const float cx = w * 0.5f, cy = h * 0.5f;
+  const float radius = circle ? std::min(cx, cy) : std::min(w, h) * 0.14f;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
       const float px = x + 0.5f, py = y + 0.5f;
       float inside;
       if (circle) {
@@ -343,18 +347,52 @@ inline void blendPip(uint8_t *canvas, int canvasStride, int canvasW,
         const float qy = std::max(std::abs(py - cy) - (cy - radius), 0.0f);
         inside = radius - std::sqrt(qx * qx + qy * qy);
       }
-      const float coverage = std::clamp(inside + 0.5f, 0.0f, 1.0f);
-      if (coverage <= 0.0f)
+      const size_t i = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+      m.coverage[i] = static_cast<uint8_t>(std::lround(std::clamp(inside + 0.5f, 0.0f, 1.0f) * 255.0f));
+      m.ring[i] = static_cast<uint8_t>(std::lround(std::clamp(ringPx - inside + 0.5f, 0.0f, 1.0f) * 255.0f));
+    }
+}
+
+/** Blend the bubble using a prepared mask (fast path, every frame). */
+inline void blendPipMasked(uint8_t *canvas, int canvasStride, int canvasW, int canvasH,
+                           const uint8_t *pip, int pipStride, const Rect &dst,
+                           const PipMask &m, const uint8_t ringBGR[3]) {
+  if (canvas == nullptr || pip == nullptr || dst.w != m.w || dst.h != m.h)
+    return;
+  for (int y = 0; y < dst.h; ++y) {
+    const int oy = dst.y + y;
+    if (oy < 0 || oy >= canvasH)
+      continue;
+    const uint8_t *src = pip + static_cast<size_t>(y) * static_cast<size_t>(pipStride);
+    uint8_t *out = canvas + static_cast<size_t>(oy) * static_cast<size_t>(canvasStride);
+    const uint8_t *cov = m.coverage.data() + static_cast<size_t>(y) * static_cast<size_t>(m.w);
+    const uint8_t *rng = m.ring.data() + static_cast<size_t>(y) * static_cast<size_t>(m.w);
+    for (int x = 0; x < dst.w; ++x) {
+      const unsigned a = cov[x];
+      const int ox = dst.x + x;
+      if (a == 0 || ox < 0 || ox >= canvasW)
         continue;
-      const float ring = std::clamp(ringPx - inside + 0.5f, 0.0f, 1.0f);
+      const unsigned r = rng[x];
       uint8_t *d = out + static_cast<size_t>(ox) * 4;
       const uint8_t *s = src + static_cast<size_t>(x) * 4;
       for (int c = 0; c < 3; ++c) {
-        const float pix = s[c] * (1.0f - ring) + ringBGR[c] * ring;
-        d[c] = static_cast<uint8_t>(std::lround(d[c] * (1.0f - coverage) + pix * coverage));
+        const unsigned pix = (s[c] * (255u - r) + ringBGR[c] * r + 127u) / 255u;
+        d[c] = static_cast<uint8_t>((d[c] * (255u - a) + pix * a + 127u) / 255u);
       }
     }
   }
+}
+
+/** Convenience (tests, previews): builds the mask and blends. */
+inline void blendPip(uint8_t *canvas, int canvasStride, int canvasW,
+                     int canvasH, const uint8_t *pip, int pipStride,
+                     const Rect &dst, bool circle, float ringPx,
+                     const uint8_t ringBGR[3]) {
+  if (canvas == nullptr || pip == nullptr || dst.w <= 0 || dst.h <= 0)
+    return;
+  PipMask m;
+  buildPipMask(m, dst.w, dst.h, circle, ringPx);
+  blendPipMasked(canvas, canvasStride, canvasW, canvasH, pip, pipStride, dst, m, ringBGR);
 }
 
 } // namespace dawcast

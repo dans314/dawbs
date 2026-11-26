@@ -58,7 +58,8 @@ public:
   }
 
   void onMessage(const juce::String &json) const {
-    juce::Logger::writeToLog("IPCServer: command received: " + json);
+    if (!json.contains("session_info")) // asked every few seconds: keep the log readable
+      juce::Logger::writeToLog("IPCServer: command received: " + json);
     if (commandCallback)
       commandCallback(json);
   }

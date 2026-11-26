@@ -37,7 +37,8 @@ public:
     }
     juce::String json(static_cast<const char *>(message.getData()),
                       message.getSize());
-    juce::Logger::writeToLog("IPCClient: status received: " + json);
+    if (!json.contains("\"session\"") && !json.contains("capture_bounds"))
+      juce::Logger::writeToLog("IPCClient: status received: " + json);
     if (onMessage)
       onMessage(json);
   }
