@@ -37,15 +37,15 @@ EditsLookAndFeel::EditsLookAndFeel() {
   setColour(juce::TextEditor::backgroundColourId, colours::card);
   setColour(juce::TextEditor::textColourId, colours::textPrimary);
   setColour(juce::TextEditor::highlightColourId,
-            colours::g1.withAlpha(0.45f));
+            colours::g1.withAlpha(0.5f));
   setColour(juce::TextEditor::highlightedTextColourId, colours::textPrimary);
   setColour(juce::TextEditor::outlineColourId, colours::border);
-  setColour(juce::TextEditor::focusedOutlineColourId, colours::g2);
-  setColour(juce::CaretComponent::caretColourId, colours::g2);
+  setColour(juce::TextEditor::focusedOutlineColourId, colours::accent);
+  setColour(juce::CaretComponent::caretColourId, colours::accent);
   setColour(juce::PopupMenu::backgroundColourId, colours::cardRaised);
   setColour(juce::PopupMenu::textColourId, colours::textPrimary);
   setColour(juce::PopupMenu::highlightedBackgroundColourId,
-            juce::Colour(0xff2a2c33));
+            juce::Colour(0xff1d2e33));
   setColour(juce::PopupMenu::highlightedTextColourId, colours::textPrimary);
   setColour(juce::ScrollBar::thumbColourId, colours::border);
 }
@@ -106,10 +106,10 @@ void SegmentedControl::paint(juce::Graphics &g) {
     const auto seg = segmentBounds(i);
     const bool isSel = (i == selected);
     if (isSel) {
-      g.setColour(colours::textPrimary);
+      g.setColour(colours::accent);
       g.fillRoundedRectangle(seg, seg.getHeight() * 0.5f);
     }
-    g.setColour(isSel ? colours::background : colours::textSecondary);
+    g.setColour(isSel ? colours::accentInk : colours::textSecondary);
     g.setFont(fonts::sans(12.5f, isSel));
     g.drawFittedText(items[i], seg.toNearestInt().reduced(4, 0),
                      juce::Justification::centred, 1);
@@ -230,7 +230,7 @@ void RecordButton::paintButton(juce::Graphics &g, bool highlighted,
     const auto sq = juce::Rectangle<float>(size * 0.32f, size * 0.32f)
                         .withCentre(b.getCentre())
                         .reduced(shrink);
-    g.setColour(colours::live);
+    g.setGradientFill(brandGradient(sq));
     g.fillRoundedRectangle(sq, size * 0.06f);
   } else {
     const auto dot = b.reduced(size * 0.11f + shrink);
@@ -320,19 +320,19 @@ void FramePreview::setCaption(const juce::String &t, const juce::String &p,
 
 void FramePreview::drawDawMock(juce::Graphics &g,
                                juce::Rectangle<float> a) const {
-  g.setColour(juce::Colour(0xff1b1c21));
+  g.setColour(juce::Colour(0xff1a2226));
   g.fillRect(a);
   // Transport bar
-  g.setColour(juce::Colour(0xff2a2b31));
+  g.setColour(juce::Colour(0xff263236));
   g.fillRect(a.withHeight(a.getHeight() * 0.09f));
   // Track headers column
   const auto body = a.withTrimmedTop(a.getHeight() * 0.11f);
-  g.setColour(juce::Colour(0xff24252b));
+  g.setColour(juce::Colour(0xff212c30));
   g.fillRect(body.withWidth(a.getWidth() * 0.12f));
 
-  static const juce::uint32 clipColours[] = {0xff8b5cf6, 0xffec4899,
-                                             0xfff97316, 0xff14b8a6,
-                                             0xff3b82f6, 0xffeab308};
+  static const juce::uint32 clipColours[] = {0xff5aa9b4, 0xff9fd6d3,
+                                             0xff3f8f9b, 0xffc9e9e4,
+                                             0xff74bcc2, 0xff2b6f7b};
   static const float starts[6][3] = {{0.14f, 0.42f, 0.70f}, {0.20f, 0.55f, 0.0f},
                                      {0.14f, 0.30f, 0.62f}, {0.36f, 0.80f, 0.0f},
                                      {0.14f, 0.50f, 0.0f},  {0.25f, 0.66f, 0.0f}};
@@ -364,7 +364,7 @@ void FramePreview::paint(juce::Graphics &g) {
   g.saveState();
   juce::Path clipPath = roundedRectPath(frame, radius);
   g.reduceClipRegion(clipPath);
-  g.setColour(juce::Colour(0xff050506));
+  g.setColour(juce::Colour(0xff030607));
   g.fillRect(frame);
 
   constexpr float dawW = 16.0f, dawH = 10.0f;
@@ -462,7 +462,7 @@ void StatusChip::paint(juce::Graphics &g) {
   juce::String label = "Starting";
   switch (state) {
   case State::Ready:
-    dot = juce::Colour(0xff34d399);
+    dot = colours::accent;
     label = "Ready";
     break;
   case State::Recording:

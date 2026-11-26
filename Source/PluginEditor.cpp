@@ -16,7 +16,7 @@ constexpr FormatInfo kFormats[] = {
 };
 
 constexpr int kWidth = 380;
-constexpr int kHeight = 694;
+constexpr int kHeight = 766;
 constexpr int kMargin = 20;
 } // namespace
 
@@ -118,6 +118,15 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   folderButton.onClick = [this] { showFolderMenu(); };
   updateFolderButton();
   addAndMakeVisible(folderButton);
+
+  addAndMakeVisible(projectLabel);
+  projectControl.setSelectedIndex(processorRef.getProjectExport());
+  projectControl.onChange = [this](int i) { processorRef.setProjectExport(i); };
+  projectControl.setTooltip(
+      "After each take, save a timeline next to the video: "
+      ".fcpxml for DaVinci Resolve (File > Import > Timeline), "
+      "_Premiere.xml for Premiere Pro (File > Import).");
+  addAndMakeVisible(projectControl);
 
   refreshPreview();
   timerCallback();
@@ -243,6 +252,7 @@ void DawCastEditor::timerCallback() {
   overlaySizeControl.setEnabled(!rec);
   codecControl.setEnabled(!rec);
   folderButton.setEnabled(!rec);
+  projectControl.setEnabled(!rec);
 }
 
 juce::String DawCastEditor::formatElapsed(juce::int64 elapsedMs) noexcept {
@@ -382,6 +392,13 @@ void DawCastEditor::resized() {
     row.removeFromLeft(8);
     folderButton.setBounds(row);
   }
+  area.removeFromTop(18);
+
+  // Editor project
+  projectLabel.setBounds(area.removeFromTop(14));
+  area.removeFromTop(8);
+  projectControl.setBounds(area.removeFromTop(32));
+
   area.removeFromTop(14);
   footerArea = area.removeFromTop(16);
 }

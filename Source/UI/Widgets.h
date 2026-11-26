@@ -20,7 +20,8 @@ public:
 
 /** Pill-shaped segmented control; the selected segment is a white pill with
  *  black text (like the zoom selector in Edits). */
-class SegmentedControl : public juce::Component {
+class SegmentedControl : public juce::Component,
+                         public juce::SettableTooltipClient {
 public:
   explicit SegmentedControl(juce::StringArray items);
 

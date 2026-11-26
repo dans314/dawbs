@@ -41,6 +41,9 @@ public:
     juce::String overlayText;      // caption burned into the video ("" = none)
     juce::String overlayPosition = "top"; // "top" | "center" | "bottom"
     int overlaySize = 2;           // 1 = small, 2 = medium, 3 = large
+    /** Editor timeline written beside the video after each take:
+     *  "none" | "resolve" (FCPXML) | "premiere" (FCP7 XML) | "both" */
+    juce::String projectExport = "none";
   };
 
   /** 録画アプリからのステータス通知 JSON を受け取るコールバック。

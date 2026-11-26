@@ -79,6 +79,10 @@ public:
   bool getFramingFill() const noexcept { return framingFill; }
   void setFramingFill(bool v) noexcept { framingFill = v; }
 
+  // ── Editor project export (0 none, 1 Resolve, 2 Premiere, 3 both) ──
+  int getProjectExport() const noexcept { return projectExport; }
+  void setProjectExport(int v) noexcept { projectExport = juce::jlimit(0, 3, v); }
+
   // ── Text overlay (burned into the video) ──────────────────
   juce::String getOverlayText() const { return overlayText; }
   void setOverlayText(const juce::String &t) { overlayText = t; }
@@ -107,6 +111,7 @@ private:
   juce::String overlayText;
   juce::String overlayPosition{"top"};
   int overlaySize{2};
+  int projectExport{0};
 
   // ── Recorder 自動再起動用 Timer ───────────────────────────
   // "disconnected" ステータス受信時にシングルショットで起動し、

@@ -37,6 +37,8 @@ struct FFmpegMuxer::Impl {
   int canvasStride = 0;
   SwsContext *swsCanvasToEnc = nullptr;
   int64_t videoFrameIdx = 0;
+  int64_t maxVideoPts = -1;         // highest video PTS written (in frames)
+  double lastDurationSeconds = 0.0; // survives close() for project export
 
   // 音声・映像共通の時刻原点（秒）。
   // 映像・音声のどちらかが先に到着した方を原点とする。
@@ -355,6 +357,17 @@ void FFmpegMuxer::close() {
 
     if (impl->headerWritten)
       av_write_trailer(impl->fmtCtx);
+
+    const double videoSecs =
+        impl->settings.fps > 0
+            ? static_cast<double>(impl->maxVideoPts + 1) / impl->settings.fps
+            : 0.0;
+    const double audioSecs =
+        impl->settings.sampleRate > 0.0
+            ? static_cast<double>(impl->audioStartSamples + impl->audioPts) /
+                  impl->settings.sampleRate
+            : 0.0;
+    impl->lastDurationSeconds = std::max(videoSecs, audioSecs);
   }
 
   // ── リソース解放 ──────────────────────────────────────────────
@@ -402,12 +415,17 @@ void FFmpegMuxer::close() {
   impl->videoStream = nullptr;
   impl->audioStream = nullptr;
   impl->videoFrameIdx = 0;
+  impl->maxVideoPts = -1;
   impl->firstTs = -1.0;
   impl->audioPts = 0;
   impl->audioStartSamples = 0;
   impl->audioStartAligned = false;
   impl->opened = false;
   impl->headerWritten = false;
+}
+
+double FFmpegMuxer::getLastDurationSeconds() const noexcept {
+  return impl ? impl->lastDurationSeconds : 0.0;
 }
 
 void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
@@ -498,6 +516,7 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   const double relativeTs = timestampSeconds - impl->firstTs;
   impl->videoFrame->pts =
       static_cast<int64_t>(std::round(relativeTs * impl->settings.fps));
+  impl->maxVideoPts = std::max(impl->maxVideoPts, impl->videoFrame->pts);
 
   drainEncoder(impl->videoCtx, impl->videoStream, impl->fmtCtx,
                impl->videoFrame);

@@ -122,6 +122,7 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("overlayText", overlayText);
   xml->setAttribute("overlayPosition", overlayPosition);
   xml->setAttribute("overlaySize", overlaySize);
+  xml->setAttribute("projectExport", projectExport);
   copyXmlToBinary(*xml, destData);
 }
 
@@ -141,6 +142,7 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     overlayPosition =
         xml->getStringAttribute("overlayPosition", overlayPosition);
     setOverlaySize(xml->getIntAttribute("overlaySize", overlaySize));
+    setProjectExport(xml->getIntAttribute("projectExport", projectExport));
   }
 }
 
@@ -165,6 +167,8 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.overlayText = overlayText;
   p.overlayPosition = overlayPosition;
   p.overlaySize = overlaySize;
+  static const char *kProjectExport[] = {"none", "resolve", "premiere", "both"};
+  p.projectExport = kProjectExport[projectExport];
 
   ipcClient.sendStart(p);
   // タイマーは Recorder からの "recording" 応答で開始する。

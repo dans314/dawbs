@@ -106,6 +106,7 @@ void IPCClient::sendStart(const StartParams &params) {
   }
 
   obj->setProperty("framing", juce::var(params.framing));
+  obj->setProperty("projectExport", juce::var(params.projectExport));
   if (params.overlayText.trim().isNotEmpty()) {
     obj->setProperty("overlayText", juce::var(params.overlayText));
     obj->setProperty("overlayPosition", juce::var(params.overlayPosition));

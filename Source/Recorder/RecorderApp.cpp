@@ -4,6 +4,7 @@
 #include "FFmpegMuxer.h"
 #include "IPCServer.h"
 #include "OutputManager.h"
+#include "ProjectExporter.h"
 #include "RecordingBorderWindow.h"
 #include "RegionSelectorWindow.h"
 #include "ScreenRecorder.h"
@@ -323,6 +324,12 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
         json["overlayText"].toString(), json["overlayPosition"].toString(),
         static_cast<int>(json["overlaySize"]), kOutputWidth, kOutputHeight);
 
+    currentProjectExport = json["projectExport"].toString();
+    currentWidth = kOutputWidth;
+    currentHeight = kOutputHeight;
+    currentFps = kOutputFps;
+    currentSampleRate = muxSettings.sampleRate;
+
     juce::ScopedLock sl(muxerLock);
     if (!ffmpegMuxer->open(muxSettings)) {
       ipcServer->sendStatus(
@@ -404,11 +411,32 @@ void RecorderApp::stopCapture() {
       ffmpegMuxer->close();
   }
 
+  // ── Resolve / Premiere timeline beside the recording ─────────
+  juce::Array<juce::File> projectFiles;
+  if (ffmpegMuxer && currentProjectExport.isNotEmpty() &&
+      currentProjectExport != "none") {
+    dawcast::RecordingInfo info;
+    info.mediaFile = currentOutputFile;
+    info.width = currentWidth;
+    info.height = currentHeight;
+    info.fps = currentFps;
+    info.sampleRate = static_cast<int>(currentSampleRate);
+    info.audioChannels = DawCastShm::kNumChannels;
+    info.durationFrames = static_cast<juce::int64>(
+        std::ceil(ffmpegMuxer->getLastDurationSeconds() * currentFps));
+    projectFiles =
+        dawcast::ProjectExporter::writeProjects(info, currentProjectExport);
+  }
+
   // 完了通知: {"status":"done","path":"..."} をプラグインへ返す
   if (ipcServer) {
     juce::DynamicObject::Ptr obj(new juce::DynamicObject());
     obj->setProperty("status", juce::var(juce::String("done")));
     obj->setProperty("path", juce::var(currentOutputFile.getFullPathName()));
+    juce::Array<juce::var> projects;
+    for (const auto &f : projectFiles)
+      projects.add(juce::var(f.getFullPathName()));
+    obj->setProperty("projects", juce::var(projects));
     ipcServer->sendStatus(juce::JSON::toString(juce::var(obj.get())));
   }
 

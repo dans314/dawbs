@@ -66,6 +66,10 @@ private:
   // ─── 状態 ─────────────────────────────────────────────────────
   std::atomic<bool> recordingActive{false};
   juce::File currentOutputFile;
+  // For the Resolve / Premiere timeline written after each take.
+  juce::String currentProjectExport; // "none" | "resolve" | "premiere" | "both"
+  int currentWidth = 1920, currentHeight = 1080, currentFps = 60;
+  double currentSampleRate = 48000.0;
   juce::CriticalSection muxerLock; ///< frameCallback とポンプスレッドの排他
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RecorderApp)

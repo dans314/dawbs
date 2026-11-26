@@ -1,31 +1,35 @@
 #pragma once
 // Theme.h — visual language for the plugin UI.
-// Inspired by the Instagram Edits look: pure black canvas, frosted dark
-// cards, a warm violet → magenta → pink → orange gradient used sparingly for
-// the record ring / selection outlines, monospace display type for time.
+// Layout inspired by the Instagram Edits look (dark canvas, rounded cards,
+// pill toggles, monospace time), coloured in haint blue: a deep teal → haint
+// blue → pale sky gradient used sparingly for the record ring / selections.
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace dawcast::ui {
 
 namespace colours {
-inline const juce::Colour background{0xff000000};
-inline const juce::Colour card{0xff111215};
-inline const juce::Colour cardRaised{0xff1a1b20};
-inline const juce::Colour border{0xff26282e};
-inline const juce::Colour textPrimary{0xffffffff};
-inline const juce::Colour textSecondary{0xff9a9ca4};
-inline const juce::Colour textMuted{0xff5c5f68};
-inline const juce::Colour live{0xffff2d6f}; // recording / live indicator
+// Haint blue theme — the pale blue-green of Southern porch ceilings, on a
+// near-black blue canvas.
+inline const juce::Colour background{0xff05090b};
+inline const juce::Colour card{0xff0d1417};
+inline const juce::Colour cardRaised{0xff142024};
+inline const juce::Colour border{0xff22343a};
+inline const juce::Colour textPrimary{0xffeef8f6};
+inline const juce::Colour textSecondary{0xff92aaae};
+inline const juce::Colour textMuted{0xff55696e};
+inline const juce::Colour accent{0xffa7d8d4};    // haint blue
+inline const juce::Colour accentInk{0xff06191b}; // text on haint blue
+inline const juce::Colour live{0xff8fe6de};      // recording indicator
 
-// Gradient stops (violet → magenta → pink → orange)
-inline const juce::Colour g0{0xff7b3cff};
-inline const juce::Colour g1{0xffd61fbf};
-inline const juce::Colour g2{0xffff2d6f};
-inline const juce::Colour g3{0xffff8a1f};
+// Gradient stops: deep porch-shadow teal → haint blue → pale sky
+inline const juce::Colour g0{0xff2b6f7b};
+inline const juce::Colour g1{0xff5aa9b4};
+inline const juce::Colour g2{0xff9fd6d3};
+inline const juce::Colour g3{0xffdaf3ee};
 } // namespace colours
 
-/** 45° sunset gradient across the given bounds. */
+/** 45° haint-blue gradient across the given bounds. */
 inline juce::ColourGradient brandGradient(juce::Rectangle<float> r) {
   juce::ColourGradient g(colours::g0, r.getBottomLeft(), colours::g3,
                          r.getTopRight(), false);

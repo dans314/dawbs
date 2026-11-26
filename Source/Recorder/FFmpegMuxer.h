@@ -38,6 +38,10 @@ public:
   bool open(const Settings &settings);
   void close();
 
+  /** Length of the most recently closed recording, in seconds (longest of
+   *  the video and audio tracks). Valid after close(). */
+  double getLastDurationSeconds() const noexcept;
+
   /** 映像フレームを追加する。srcWidth/srcHeight は実キャプチャ寸法。
    *  出力サイズ（Settings.width/height）と異なる場合 swscale がリサイズする。
    */

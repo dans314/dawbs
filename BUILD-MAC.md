@@ -6,7 +6,8 @@ This is a fork of [DawCast](https://github.com/auditive-tokyo/DawCast) (GPLv3) w
 - **Framing**: *Fill* crops the centre of the capture to fill the frame; *Fit* shows the whole capture with black bars
 - **Text overlay editor**: type a title or caption in the plugin; it's burned into the video with a dark backing box, placed Top / Center / Bottom so it stays clear of TikTok / Reels UI
 - Capture modes from upstream: Full Screen, DAW Window, Custom Region, at 60 fps
-- **New UI** inspired by Instagram Edits: black canvas, gradient record ring, aspect-ratio format tiles, pill toggles, and a live frame preview showing crop, caption position and the Reels / TikTok button zones
+- **Editor project export**: after each take, a timeline file is saved next to the video for **DaVinci Resolve** (`.fcpxml`) and/or **Premiere Pro** (`_Premiere.xml`)
+- **New UI** in haint blue, laid out after Instagram Edits: dark canvas, gradient record ring, aspect-ratio format tiles, pill toggles, and a live frame preview showing crop, caption position and the Reels / TikTok button zones
 
 ## 1. One-time setup
 
@@ -44,6 +45,20 @@ Rescan plugins in your DAW, then put **DawCast** on the **master channel**.
 2. Optionally type a caption in **Text overlay**, then choose position and size.
 3. Press **● REC**. The first time, macOS asks for **Screen Recording** permission for *DawCastRecorder*. Allow it in System Settings → Privacy & Security, then press REC again.
 4. Press **■ STOP**. The file lands in the folder you picked (default `~/Movies/DawCast`).
+
+## Opening a take in your editor
+
+Set **Editor project** to Resolve, Premiere or Both before you record. After you press STOP, the folder holds:
+
+| File | Open it with |
+| --- | --- |
+| `DawCast_….mp4` | the video itself |
+| `DawCast_….fcpxml` | **DaVinci Resolve**: *File → Import → Timeline…* and pick the file. Media is linked automatically. |
+| `DawCast_…_Premiere.xml` | **Premiere Pro**: *File → Import…* and pick the file. You get a sequence at the right size (e.g. 1080×1920) and frame rate. |
+
+Keep the project file in the same folder as the video. It points to the video by its full path, so if you move both, Resolve or Premiere will ask you to relink. Resolve and Premiere don't let other apps write their native `.drp` / `.prproj` files, so these standard interchange timelines are used instead.
+
+The caption you type is burned into the video. If you'd rather add titles in the editor, leave the text box empty.
 
 ## Tips
 

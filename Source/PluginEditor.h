@@ -12,6 +12,7 @@
  *   CAPTURE     Full screen / DAW window / Region
  *   TEXT        caption editor + position + size
  *   EXPORT      MP4 / ProRes + output folder menu
+ *   EDITOR PROJECT  timeline file for Resolve (FCPXML) / Premiere (XML)
  */
 class DawCastEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
@@ -58,6 +59,10 @@ private:
   dawcast::ui::Eyebrow exportLabel{"EXPORT"};
   dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
   dawcast::ui::GradientPillButton folderButton{"", true};
+
+  dawcast::ui::Eyebrow projectLabel{"EDITOR PROJECT"};
+  dawcast::ui::SegmentedControl projectControl{
+      {"Off", "Resolve", "Premiere", "Both"}};
   std::unique_ptr<juce::FileChooser> fileChooser;
 
   // Painted areas
