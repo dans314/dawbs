@@ -125,20 +125,85 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   };
   addAndMakeVisible(outputFormatBox);
 
-  // ─── 出力解像度選択 ───────────────────────────────────────────
-  resolutionBox.addItem(juce::String::fromUTF8("HD  (1920×1080)"), 1);
-  resolutionBox.addItem(juce::String::fromUTF8("4K  (3840×2160)"), 2);
-  resolutionBox.setSelectedId(processorRef.getResolution4K() ? 2 : 1,
+  // ─── 出力フォーマット (social presets) ────────────────────────
+  resolutionBox.addItem(juce::String::fromUTF8("16:9  YouTube HD (1920×1080)"),
+                        DawCastProcessor::kLandscapeHD);
+  resolutionBox.addItem(juce::String::fromUTF8("16:9  4K (3840×2160)"),
+                        DawCastProcessor::kLandscape4K);
+  resolutionBox.addItem(
+      juce::String::fromUTF8("9:16  TikTok / Reels / Shorts (1080×1920)"),
+      DawCastProcessor::kVertical);
+  resolutionBox.addItem(juce::String::fromUTF8("1:1  Square (1080×1080)"),
+                        DawCastProcessor::kSquare);
+  resolutionBox.addItem(
+      juce::String::fromUTF8("4:5  Instagram feed (1080×1350)"),
+      DawCastProcessor::kPortrait);
+  resolutionBox.setSelectedId(processorRef.getFormatPreset(),
                               juce::dontSendNotification);
   resolutionBox.onChange = [this] {
-    processorRef.setResolution4K(resolutionBox.getSelectedId() == 2);
+    processorRef.setFormatPreset(resolutionBox.getSelectedId());
   };
   addAndMakeVisible(resolutionBox);
+
+  framingBox.addItem("Fill frame (crop centre)", 1);
+  framingBox.addItem("Fit whole capture (black bars)", 2);
+  framingBox.setSelectedId(processorRef.getFramingFill() ? 1 : 2,
+                           juce::dontSendNotification);
+  framingBox.onChange = [this] {
+    processorRef.setFramingFill(framingBox.getSelectedId() == 1);
+  };
+  addAndMakeVisible(framingBox);
+
+  // ─── Text overlay editor ─────────────────────────────────────
+  overlayHeader.setText("Text overlay (burned into video)",
+                        juce::dontSendNotification);
+  overlayHeader.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+  addAndMakeVisible(overlayHeader);
+
+  overlayEditor.setMultiLine(true, true);
+  overlayEditor.setReturnKeyStartsNewLine(true);
+  overlayEditor.setScrollbarsShown(true);
+  overlayEditor.setTextToShowWhenEmpty("Type a title or caption... (empty = none)",
+                                       juce::Colours::grey);
+  overlayEditor.setText(processorRef.getOverlayText(),
+                        juce::dontSendNotification);
+  overlayEditor.onTextChange = [this] {
+    processorRef.setOverlayText(overlayEditor.getText());
+  };
+  addAndMakeVisible(overlayEditor);
+
+  overlayPositionBox.addItem("Top", 1);
+  overlayPositionBox.addItem("Center", 2);
+  overlayPositionBox.addItem("Bottom", 3);
+  {
+    const juce::String pos = processorRef.getOverlayPosition();
+    overlayPositionBox.setSelectedId(pos == "center"   ? 2
+                                     : pos == "bottom" ? 3
+                                                       : 1,
+                                     juce::dontSendNotification);
+  }
+  overlayPositionBox.onChange = [this] {
+    const int id = overlayPositionBox.getSelectedId();
+    processorRef.setOverlayPosition(id == 2   ? "center"
+                                    : id == 3 ? "bottom"
+                                              : "top");
+  };
+  addAndMakeVisible(overlayPositionBox);
+
+  overlaySizeBox.addItem("Small text", 1);
+  overlaySizeBox.addItem("Medium text", 2);
+  overlaySizeBox.addItem("Large text", 3);
+  overlaySizeBox.setSelectedId(processorRef.getOverlaySize(),
+                               juce::dontSendNotification);
+  overlaySizeBox.onChange = [this] {
+    processorRef.setOverlaySize(overlaySizeBox.getSelectedId());
+  };
+  addAndMakeVisible(overlaySizeBox);
 
   // 200ms ごとに UI を更新
   startTimer(200);
 
-  setSize(300, 232);
+  setSize(340, 372);
 }
 
 DawCastEditor::~DawCastEditor() { stopTimer(); }
@@ -171,6 +236,10 @@ void DawCastEditor::timerCallback() {
   browseButton.setEnabled(!rec);
   outputFormatBox.setEnabled(!rec);
   resolutionBox.setEnabled(!rec);
+  framingBox.setEnabled(!rec);
+  overlayEditor.setReadOnly(rec);
+  overlayPositionBox.setEnabled(!rec);
+  overlaySizeBox.setEnabled(!rec);
 }
 
 juce::String DawCastEditor::formatElapsed(juce::int64 elapsedMs) noexcept {
@@ -218,8 +287,24 @@ void DawCastEditor::resized() {
 
   area.removeFromTop(4);
 
-  // 出力解像度
+  // 出力フォーマット + framing
   resolutionBox.setBounds(area.removeFromTop(24));
+  area.removeFromTop(4);
+  framingBox.setBounds(area.removeFromTop(24));
+
+  area.removeFromTop(8);
+
+  // Text overlay
+  overlayHeader.setBounds(area.removeFromTop(18));
+  overlayEditor.setBounds(area.removeFromTop(64));
+  area.removeFromTop(4);
+  {
+    auto row = area.removeFromTop(24);
+    const int half = (row.getWidth() - 4) / 2;
+    overlayPositionBox.setBounds(row.removeFromLeft(half));
+    row.removeFromLeft(4);
+    overlaySizeBox.setBounds(row);
+  }
 
   area.removeFromTop(4);
 

@@ -117,7 +117,11 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("outputPath", outputPath);
   xml->setAttribute("captureMode", captureMode);
   xml->setAttribute("useProRes", useProRes ? 1 : 0);
-  xml->setAttribute("resolution4K", resolution4K ? 1 : 0);
+  xml->setAttribute("formatPreset", formatPreset);
+  xml->setAttribute("framingFill", framingFill ? 1 : 0);
+  xml->setAttribute("overlayText", overlayText);
+  xml->setAttribute("overlayPosition", overlayPosition);
+  xml->setAttribute("overlaySize", overlaySize);
   copyXmlToBinary(*xml, destData);
 }
 
@@ -127,8 +131,16 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     outputPath = xml->getStringAttribute("outputPath", outputPath);
     captureMode = xml->getStringAttribute("captureMode", captureMode);
     useProRes = xml->getIntAttribute("useProRes", useProRes ? 1 : 0) != 0;
-    resolution4K =
-        xml->getIntAttribute("resolution4K", resolution4K ? 1 : 0) != 0;
+    if (xml->hasAttribute("formatPreset"))
+      setFormatPreset(xml->getIntAttribute("formatPreset", formatPreset));
+    else if (xml->hasAttribute("resolution4K")) // sessions saved by DawCast
+      setFormatPreset(xml->getIntAttribute("resolution4K") != 0 ? kLandscape4K
+                                                                : kLandscapeHD);
+    framingFill = xml->getIntAttribute("framingFill", framingFill ? 1 : 0) != 0;
+    overlayText = xml->getStringAttribute("overlayText", overlayText);
+    overlayPosition =
+        xml->getStringAttribute("overlayPosition", overlayPosition);
+    setOverlaySize(xml->getIntAttribute("overlaySize", overlaySize));
   }
 }
 
@@ -148,13 +160,11 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.sampleRate = currentSampleRate;
   p.outputPath = outputPath;
   p.useProRes = useProRes;
-  if (resolution4K) {
-    p.outputWidth = 3840;
-    p.outputHeight = 2160;
-  } else {
-    p.outputWidth = 1920;
-    p.outputHeight = 1080;
-  }
+  presetDimensions(formatPreset, p.outputWidth, p.outputHeight);
+  p.framing = framingFill ? "fill" : "fit";
+  p.overlayText = overlayText;
+  p.overlayPosition = overlayPosition;
+  p.overlaySize = overlaySize;
 
   ipcClient.sendStart(p);
   // タイマーは Recorder からの "recording" 応答で開始する。
@@ -166,6 +176,32 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   // 同じ原点で音声 PTS を計算するために使う。長時間録画でも A/V
   // ズレが生じない。
   ringBuffer.setRecordingStart();
+}
+
+void DawCastProcessor::presetDimensions(int presetId, int &w,
+                                        int &h) noexcept {
+  switch (presetId) {
+  case kLandscape4K:
+    w = 3840;
+    h = 2160;
+    break;
+  case kVertical:
+    w = 1080;
+    h = 1920;
+    break;
+  case kSquare:
+    w = 1080;
+    h = 1080;
+    break;
+  case kPortrait:
+    w = 1080;
+    h = 1350;
+    break;
+  default:
+    w = 1920;
+    h = 1080;
+    break;
+  }
 }
 
 juce::String DawCastProcessor::getHostBundleID() noexcept {

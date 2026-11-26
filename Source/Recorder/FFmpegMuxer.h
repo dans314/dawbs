@@ -1,6 +1,9 @@
 #pragma once
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
+#include <memory>
+
+#include "Compositor.h"
 
 /**
  * FFmpegMuxer
@@ -21,6 +24,15 @@ public:
     double sampleRate = 48000.0;
     int numChannels = 2;
     bool useProRes = false; // false = H.264
+
+    // ── Social-format output ──────────────────────────────────
+    /** How a capture with a different aspect ratio is placed on the
+     *  width x height canvas (Fit = letterbox, Fill = centre crop). */
+    dawcast::Framing framing = dawcast::Framing::Fit;
+    double cropAnchorX = 0.5; ///< Fill only: 0 = left, 0.5 = centre, 1 = right
+    /** Optional full-canvas overlay (caption text), burned into every frame.
+     *  Must be width x height; ignored otherwise. */
+    std::shared_ptr<const dawcast::Overlay> overlay;
   };
 
   bool open(const Settings &settings);

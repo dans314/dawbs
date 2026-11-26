@@ -9,6 +9,7 @@
 #include "ScreenRecorder.h"
 
 #include <CoreMedia/CoreMedia.h>
+#include <juce_graphics/juce_graphics.h>
 #include <CoreVideo/CoreVideo.h>
 
 // ─── 音声ポンプスレッド ────────────────────────────────────────────
@@ -50,6 +51,96 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
   double recordingStartSecs; // mach_absolute_time を秒変換した録画開始時刻
   double sampleRate;
 };
+
+// ─── Caption overlay rendering ────────────────────────────────────
+// Renders the plugin's text-overlay into a full-canvas premultiplied BGRA
+// image once per recording; FFmpegMuxer blends it into every frame.
+// Placement keeps text out of the zones TikTok / Reels / Shorts cover with
+// their own UI (top bar, and the caption + buttons area at the bottom).
+
+namespace {
+std::shared_ptr<const dawcast::Overlay>
+renderTextOverlay(const juce::String &rawText, const juce::String &position,
+                  int sizeLevel, int canvasW, int canvasH) {
+  const juce::String text = rawText.trim();
+  if (text.isEmpty() || canvasW <= 0 || canvasH <= 0)
+    return nullptr;
+
+  const bool portrait = canvasH > canvasW;
+  const float base = static_cast<float>(std::min(canvasW, canvasH));
+  float scale = 0.055f; // medium
+  if (sizeLevel == 1)
+    scale = 0.04f;
+  else if (sizeLevel == 3)
+    scale = 0.075f;
+  const float fontPx = base * scale;
+  const float pad = fontPx * 0.45f;
+  const float maxTextW = static_cast<float>(canvasW) * 0.84f - 2.0f * pad;
+
+  juce::AttributedString as;
+  as.append(text, juce::Font(juce::FontOptions(fontPx, juce::Font::bold)),
+            juce::Colours::white);
+  as.setJustification(juce::Justification::centred);
+  as.setWordWrap(juce::AttributedString::byWord);
+
+  juce::TextLayout layout;
+  layout.createLayout(as, maxTextW);
+  const float textW = std::min(maxTextW, layout.getWidth());
+  const float textH = layout.getHeight();
+  const float boxW = textW + 2.0f * pad;
+  const float boxH = textH + 2.0f * pad;
+
+  // Safe-zone aware vertical placement.
+  const auto h = static_cast<float>(canvasH);
+  const float topY = h * (portrait ? 0.12f : 0.06f);
+  const float bottomLimit = h * (portrait ? 0.72f : 0.92f);
+  float boxY = topY;
+  if (position == "center")
+    boxY = (h - boxH) * 0.5f;
+  else if (position == "bottom")
+    boxY = bottomLimit - boxH;
+  boxY = juce::jlimit(0.0f, std::max(0.0f, h - boxH), boxY);
+  const float boxX = (static_cast<float>(canvasW) - boxW) * 0.5f;
+
+  juce::Image img(juce::Image::ARGB, canvasW, canvasH, true,
+                  juce::SoftwareImageType());
+  {
+    juce::Graphics g(img);
+    const juce::Rectangle<float> box(boxX, boxY, boxW, boxH);
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillRoundedRectangle(box, fontPx * 0.35f);
+    layout.draw(g, box.reduced(pad).withSizeKeepingCentre(textW, textH));
+  }
+
+  // JUCE ARGB images are premultiplied and stored B,G,R,A in memory on
+  // Apple Silicon (little-endian) — the same layout as the capture frames.
+  auto ov = std::make_shared<dawcast::Overlay>();
+  ov->width = canvasW;
+  ov->height = canvasH;
+  ov->bgra.resize(static_cast<size_t>(canvasW) * canvasH * 4);
+  {
+    const juce::Image::BitmapData bd(img, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < canvasH; ++y) {
+      const uint8_t *line = bd.getLinePointer(y);
+      uint8_t *dst = ov->bgra.data() + static_cast<size_t>(y) * canvasW * 4;
+      if (bd.pixelStride == 4) {
+        std::memcpy(dst, line, static_cast<size_t>(canvasW) * 4);
+      } else {
+        for (int x = 0; x < canvasW; ++x) {
+          const auto c = bd.getPixelColour(x, y);
+          const auto a = c.getAlpha();
+          dst[x * 4 + 0] = static_cast<uint8_t>(c.getBlue() * a / 255);
+          dst[x * 4 + 1] = static_cast<uint8_t>(c.getGreen() * a / 255);
+          dst[x * 4 + 2] = static_cast<uint8_t>(c.getRed() * a / 255);
+          dst[x * 4 + 3] = a;
+        }
+      }
+    }
+  }
+  ov->computeBounds();
+  return ov;
+}
+} // namespace
 
 // ─── RecorderApp ──────────────────────────────────────────────────
 
@@ -196,24 +287,15 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     region.height = regionH;
   }
 
-  // region モードのときは選択サイズを出力解像度にする（偶数アラインメント済み）
-  // それ以外は JSON の outputWidth/Height を優先（プラグイン UI で HD/4K 選択）
+  // Output canvas comes from the plugin's format preset (16:9 / 9:16 / 1:1
+  // / 4:5). Capture of any shape is fitted or cropped into it, so a custom
+  // region no longer dictates the output size.
   const auto requestedW = static_cast<int>(json["outputWidth"]);
   const auto requestedH = static_cast<int>(json["outputHeight"]);
-  int kOutputWidth;
-  if (modeStr == "region" && regionW > 0)
-    kOutputWidth = regionW;
-  else if (requestedW > 0)
-    kOutputWidth = requestedW;
-  else
-    kOutputWidth = 1920;
-  int kOutputHeight;
-  if (modeStr == "region" && regionH > 0)
-    kOutputHeight = regionH;
-  else if (requestedH > 0)
-    kOutputHeight = requestedH;
-  else
-    kOutputHeight = 1080;
+  const int kOutputWidth =
+      requestedW > 0 ? dawcast::evenDown(requestedW) : 1920;
+  const int kOutputHeight =
+      requestedH > 0 ? dawcast::evenDown(requestedH) : 1080;
   constexpr int kOutputFps = 60;
 
   // ── 保存先ディレクトリ（プラグインから指定された場合は上書き） ────────
@@ -233,6 +315,13 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.height = kOutputHeight;
     muxSettings.fps = kOutputFps;
     muxSettings.useProRes = useProRes;
+    muxSettings.framing = json["framing"].toString() == "fill"
+                              ? dawcast::Framing::Fill
+                              : dawcast::Framing::Fit;
+    muxSettings.cropAnchorX = 0.5;
+    muxSettings.overlay = renderTextOverlay(
+        json["overlayText"].toString(), json["overlayPosition"].toString(),
+        static_cast<int>(json["overlaySize"]), kOutputWidth, kOutputHeight);
 
     juce::ScopedLock sl(muxerLock);
     if (!ffmpegMuxer->open(muxSettings)) {

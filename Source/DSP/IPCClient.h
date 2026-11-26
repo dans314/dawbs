@@ -35,6 +35,12 @@ public:
     bool useProRes = false; // false = H.264/AAC MP4, true = ProRes MOV
     int outputWidth = 0;    // 0 = Recorder デフォルト (1920)
     int outputHeight = 0;   // 0 = Recorder デフォルト (1080)
+
+    // ── Social-format output ──────────────────────────────────
+    juce::String framing = "fit";  // "fit" (letterbox) | "fill" (crop)
+    juce::String overlayText;      // caption burned into the video ("" = none)
+    juce::String overlayPosition = "top"; // "top" | "center" | "bottom"
+    int overlaySize = 2;           // 1 = small, 2 = medium, 3 = large
   };
 
   /** 録画アプリからのステータス通知 JSON を受け取るコールバック。

@@ -61,9 +61,31 @@ public:
   bool getUseProRes() const noexcept { return useProRes; }
   void setUseProRes(bool v) noexcept { useProRes = v; }
 
-  /** 4K (3840x2160) 出力。false = HD (1920x1080) */
-  bool getResolution4K() const noexcept { return resolution4K; }
-  void setResolution4K(bool v) noexcept { resolution4K = v; }
+  // ── Output format preset ──────────────────────────────────
+  enum FormatPreset {
+    kLandscapeHD = 1, ///< 16:9 1920x1080 (YouTube)
+    kLandscape4K = 2, ///< 16:9 3840x2160
+    kVertical = 3,    ///< 9:16 1080x1920 (TikTok / Reels / Shorts)
+    kSquare = 4,      ///< 1:1  1080x1080
+    kPortrait = 5     ///< 4:5  1080x1350 (Instagram feed)
+  };
+  int getFormatPreset() const noexcept { return formatPreset; }
+  void setFormatPreset(int id) noexcept {
+    formatPreset = juce::jlimit(1, 5, id);
+  }
+  static void presetDimensions(int presetId, int &w, int &h) noexcept;
+
+  /** true = crop to fill the frame, false = fit with black bars. */
+  bool getFramingFill() const noexcept { return framingFill; }
+  void setFramingFill(bool v) noexcept { framingFill = v; }
+
+  // ── Text overlay (burned into the video) ──────────────────
+  juce::String getOverlayText() const { return overlayText; }
+  void setOverlayText(const juce::String &t) { overlayText = t; }
+  juce::String getOverlayPosition() const { return overlayPosition; }
+  void setOverlayPosition(const juce::String &p) { overlayPosition = p; }
+  int getOverlaySize() const noexcept { return overlaySize; }
+  void setOverlaySize(int s) noexcept { overlaySize = juce::jlimit(1, 3, s); }
 
   /** ホストアプリ（DAW）の Bundle ID を返す。取得できない場合は空文字列。 */
   static juce::String getHostBundleID() noexcept;
@@ -80,7 +102,11 @@ private:
   juce::String outputPath;
   juce::String captureMode{"display"};
   bool useProRes{false};
-  bool resolution4K{false};
+  int formatPreset{kVertical};
+  bool framingFill{true};
+  juce::String overlayText;
+  juce::String overlayPosition{"top"};
+  int overlaySize{2};
 
   // ── Recorder 自動再起動用 Timer ───────────────────────────
   // "disconnected" ステータス受信時にシングルショットで起動し、

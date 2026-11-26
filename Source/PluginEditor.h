@@ -33,8 +33,15 @@ private:
   // 出力フォーマット選択 UI
   juce::ComboBox outputFormatBox;
 
-  // 出力解像度選択 UI
-  juce::ComboBox resolutionBox;
+  // 出力フォーマット (aspect preset) + framing
+  juce::ComboBox resolutionBox; // format preset: 16:9 / 9:16 / 1:1 / 4:5
+  juce::ComboBox framingBox;    // Fill (crop) / Fit (letterbox)
+
+  // Text overlay editor (burned into the video)
+  juce::Label overlayHeader;
+  juce::TextEditor overlayEditor;
+  juce::ComboBox overlayPositionBox;
+  juce::ComboBox overlaySizeBox;
 
   /** プリセット ID (1=Movies, 2=Desktop, 3=Downloads) に対応するフォルダパス。
    */

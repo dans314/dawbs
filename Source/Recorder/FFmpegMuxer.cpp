@@ -1,5 +1,6 @@
 #include "FFmpegMuxer.h"
 #include <array>
+#include <algorithm>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -21,9 +22,20 @@ struct FFmpegMuxer::Impl {
   AVCodecContext *videoCtx = nullptr;
   AVStream *videoStream = nullptr;
   AVFrame *videoFrame = nullptr;
-  SwsContext *swsCtx = nullptr;
+  SwsContext *swsCtx = nullptr; // capture crop -> canvas (or -> encoder)
   int swsSrcWidth = 0; // swsCtx 生成時の入力寸法（変わったら再生成）
   int swsSrcHeight = 0;
+
+  // Social-format compositing, always two swscale passes:
+  //   crop -> scaled BGRA canvas (at plan.dst), blend overlay,
+  //   canvas -> encoder pixel format (same size).
+  // A single scale+convert pass (BGRA -> YUV with resize) produced corrupt
+  // output at some scale ratios in testing; the split path is reliable and
+  // the extra BGRA pass is cheap on Apple Silicon memory bandwidth.
+  dawcast::FramingPlan plan;
+  std::vector<uint8_t> canvas; // width * height * 4 BGRA
+  int canvasStride = 0;
+  SwsContext *swsCanvasToEnc = nullptr;
   int64_t videoFrameIdx = 0;
 
   // 音声・映像共通の時刻原点（秒）。
@@ -197,6 +209,17 @@ bool FFmpegMuxer::open(const Settings &settings) {
       return false;
     }
 
+    // Canvas → encoder converter (fixed size, so it can be made now).
+    impl->canvasStride = vc->width * 4;
+    impl->canvas.assign(static_cast<size_t>(impl->canvasStride) * vc->height, 0);
+    impl->swsCanvasToEnc = sws_getContext(
+        vc->width, vc->height, AV_PIX_FMT_BGRA, vc->width, vc->height,
+        vc->pix_fmt, SWS_POINT, nullptr, nullptr, nullptr);
+    if (!impl->swsCanvasToEnc) {
+      close();
+      return false;
+    }
+
     // swscale は初回フレームで実キャプチャ寸法が判明してから
     // 遅延生成する（writeVideoFrame() 内）。キャプチャ寸法は Retina /
     // 非 Retina / DAW ウィンドウサイズにより不定のため。
@@ -341,6 +364,14 @@ void FFmpegMuxer::close() {
   }
   impl->swsSrcWidth = 0;
   impl->swsSrcHeight = 0;
+  if (impl->swsCanvasToEnc) {
+    sws_freeContext(impl->swsCanvasToEnc);
+    impl->swsCanvasToEnc = nullptr;
+  }
+  impl->canvas.clear();
+  impl->canvas.shrink_to_fit();
+  impl->canvasStride = 0;
+  impl->plan = {};
   if (impl->swrCtx) {
     swr_free(&impl->swrCtx);
   }
@@ -388,33 +419,71 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   if (srcWidth <= 0 || srcHeight <= 0)
     return;
 
-  // 初回 or キャプチャ寸法が変わったときに swscale コンテキストを作る。
-  // エンコーダ出力寸法（settings.width/height）は一定。
-  // キャプチャ == 出力 なら 1:1 コピー、それ以外は BICUBIC リサイズ。
+  const int outW = impl->settings.width;
+  const int outH = impl->settings.height;
+  const auto &overlay = impl->settings.overlay;
+  const bool hasOverlay = overlay && !overlay->empty() &&
+                          overlay->width == outW && overlay->height == outH;
+
+  // 初回 or キャプチャ寸法が変わったときに framing と swscale を作り直す。
+  // Fit: capture keeps its aspect ratio, black bars fill the rest.
+  // Fill: capture is cropped (around cropAnchorX) to fill the canvas.
   if (impl->swsCtx == nullptr || impl->swsSrcWidth != srcWidth ||
       impl->swsSrcHeight != srcHeight) {
     if (impl->swsCtx) {
       sws_freeContext(impl->swsCtx);
       impl->swsCtx = nullptr;
     }
-    impl->swsCtx = sws_getContext(srcWidth, srcHeight, AV_PIX_FMT_BGRA,
-                                  impl->settings.width, impl->settings.height,
-                                  impl->videoCtx->pix_fmt, SWS_BICUBIC, nullptr,
-                                  nullptr, nullptr);
+    impl->plan = dawcast::planFraming(srcWidth, srcHeight, outW, outH,
+                                      impl->settings.framing,
+                                      impl->settings.cropAnchorX);
+    if (impl->plan.srcCrop.w <= 0 || impl->plan.dst.w <= 0)
+      return;
+    impl->swsCtx = sws_getContext(impl->plan.srcCrop.w, impl->plan.srcCrop.h,
+                                  AV_PIX_FMT_BGRA, impl->plan.dst.w,
+                                  impl->plan.dst.h, AV_PIX_FMT_BGRA, SWS_BICUBIC,
+                                  nullptr, nullptr, nullptr);
     if (!impl->swsCtx)
       return;
     impl->swsSrcWidth = srcWidth;
     impl->swsSrcHeight = srcHeight;
+    // Bars are black; clear once (the capture area is overwritten per frame).
+    std::fill(impl->canvas.begin(), impl->canvas.end(), uint8_t{0});
+    for (size_t i = 3; i < impl->canvas.size(); i += 4)
+      impl->canvas[i] = 255;
   }
 
   if (av_frame_make_writable(impl->videoFrame) < 0)
     return;
 
-  // BGRA → エンコーダの入力フォーマットに変換
-  const std::array<const uint8_t *, 4> srcData = {pixelData, nullptr, nullptr, nullptr};
+  // Source pointer offset to the crop origin.
+  const auto &crop = impl->plan.srcCrop;
+  const uint8_t *cropPtr = pixelData +
+                           static_cast<ptrdiff_t>(crop.y) * stride +
+                           static_cast<ptrdiff_t>(crop.x) * 4;
+  const std::array<const uint8_t *, 4> srcData = {cropPtr, nullptr, nullptr,
+                                                  nullptr};
   const std::array<int, 4> srcLinesize = {stride, 0, 0, 0};
 
-  sws_scale(impl->swsCtx, srcData.data(), srcLinesize.data(), 0, srcHeight,
+  // 1) crop → canvas (at the dst rect)
+  const auto &dst = impl->plan.dst;
+  uint8_t *dstPtr = impl->canvas.data() +
+                    static_cast<ptrdiff_t>(dst.y) * impl->canvasStride +
+                    static_cast<ptrdiff_t>(dst.x) * 4;
+  std::array<uint8_t *, 4> dstData = {dstPtr, nullptr, nullptr, nullptr};
+  const std::array<int, 4> dstLinesize = {impl->canvasStride, 0, 0, 0};
+  sws_scale(impl->swsCtx, srcData.data(), srcLinesize.data(), 0, crop.h,
+            dstData.data(), dstLinesize.data());
+
+  // 2) burn in caption overlay
+  if (hasOverlay)
+    dawcast::blendOverlay(impl->canvas.data(), impl->canvasStride, *overlay);
+
+  // 3) canvas → encoder pixel format
+  const std::array<const uint8_t *, 4> cData = {impl->canvas.data(), nullptr,
+                                                nullptr, nullptr};
+  const std::array<int, 4> cLinesize = {impl->canvasStride, 0, 0, 0};
+  sws_scale(impl->swsCanvasToEnc, cData.data(), cLinesize.data(), 0, outH,
             impl->videoFrame->data, impl->videoFrame->linesize);
 
   // 実タイムスタンプ（CMSampleBufferGetPresentationTimeStamp）を使って PTS

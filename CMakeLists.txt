@@ -12,9 +12,19 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Build arm64 only")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.3" CACHE STRING "Minimum macOS version (ScreenCaptureKit requires 12.3+)")
 
-# JUCEのパスを指定（CI では -DJUCE_PATH=... で上書き）
-set(JUCE_PATH "/Volumes/AUDITIVE/development/JUCE" CACHE PATH "Path to JUCE")
-add_subdirectory(${JUCE_PATH} JUCE)
+# JUCE: use -DJUCE_PATH=/path/to/JUCE if you have a local checkout,
+# otherwise it is downloaded automatically on first configure.
+set(JUCE_PATH "" CACHE PATH "Path to a local JUCE checkout (optional)")
+if(JUCE_PATH AND EXISTS "${JUCE_PATH}/CMakeLists.txt")
+    add_subdirectory(${JUCE_PATH} JUCE)
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 8.0.15
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(JUCE)
+endif()
 
 # 配布ビルド設定: FFmpeg dylib を埋め込み + Hardened Runtime + entitlements
 # 開発時はデフォルト OFF（Hardened Runtime + ad-hoc 署名 + 外部 dylib の組み合わせは
@@ -36,7 +46,7 @@ juce_add_plugin(DawCastPlugin
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE AudI
     PLUGIN_CODE DwCt

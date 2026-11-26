@@ -105,6 +105,13 @@ void IPCClient::sendStart(const StartParams &params) {
     obj->setProperty("outputHeight", juce::var(params.outputHeight));
   }
 
+  obj->setProperty("framing", juce::var(params.framing));
+  if (params.overlayText.trim().isNotEmpty()) {
+    obj->setProperty("overlayText", juce::var(params.overlayText));
+    obj->setProperty("overlayPosition", juce::var(params.overlayPosition));
+    obj->setProperty("overlaySize", juce::var(params.overlaySize));
+  }
+
   sendJsonMessage(impl->connection, juce::var(obj));
 }
 
