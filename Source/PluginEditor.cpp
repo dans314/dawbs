@@ -550,7 +550,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
        "less space. TikTok, Instagram, YouTube and iPhones all play it. Best everyday choice.",
        "H.264 MP4: the classic. A bit bigger than H.265 but plays absolutely everywhere, "
        "including old computers, browsers and editing apps.",
-       "ProRes MOV: Apple's editing format. Near-lossless and huge (about 30x the size of H.264). "
+       "ProRes MOV: Apple's editing format. Near-lossless and huge (about 35x the size of H.264). "
        "For re-editing in Final Cut, Premiere or Resolve, not for uploading."});
   codecControl.onChange = [this](int k) {
     const int i = kCodecOrder[juce::jlimit(0, 2, k)];
