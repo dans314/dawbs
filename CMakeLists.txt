@@ -60,6 +60,7 @@ target_sources(DawCastPlugin
     PRIVATE
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
+        Source/UI/Widgets.cpp
         Source/DSP/AudioRingBuffer.cpp
         Source/DSP/IPCClient.cpp
         Source/DSP/RecorderAppLauncher.cpp

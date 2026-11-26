@@ -1,7 +1,18 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "UI/Widgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
+/**
+ * DawCastEditor — Edits-inspired plugin window.
+ *
+ *   header      wordmark · status chip
+ *   hero        live frame preview | timecode, output info, record button
+ *   FORMAT      aspect tiles (16:9 HD / 4K, 9:16, 1:1, 4:5) + Fill/Fit
+ *   CAPTURE     Full screen / DAW window / Region
+ *   TEXT        caption editor + position + size
+ *   EXPORT      MP4 / ProRes + output folder menu
+ */
 class DawCastEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
   explicit DawCastEditor(DawCastProcessor &);
@@ -12,43 +23,47 @@ public:
 
 private:
   void timerCallback() override;
+  void toggleRecording();
+  void refreshPreview();
+  void showFolderMenu();
+  void updateFolderButton();
 
-  /** 録画経過時間を "HH:MM:SS" 形式の文字列に変換する。 */
   static juce::String formatElapsed(juce::int64 elapsedMs) noexcept;
-
-  DawCastProcessor &processorRef;
-
-  juce::TextButton recButton{juce::String::fromUTF8("● REC")};
-  juce::TextButton stopButton{juce::String::fromUTF8("■ STOP")};
-  juce::Label timeLabel;
-  juce::Label statusLabel;
-  juce::ComboBox captureModeBox;
-
-  // 保存先フォルダ選択 UI
-  juce::ComboBox pathPresetBox;
-  juce::TextButton browseButton{"Browse..."};
-  juce::Label pathLabel;
-  std::unique_ptr<juce::FileChooser> fileChooser;
-
-  // 出力フォーマット選択 UI
-  juce::ComboBox outputFormatBox;
-
-  // 出力フォーマット (aspect preset) + framing
-  juce::ComboBox resolutionBox; // format preset: 16:9 / 9:16 / 1:1 / 4:5
-  juce::ComboBox framingBox;    // Fill (crop) / Fit (letterbox)
-
-  // Text overlay editor (burned into the video)
-  juce::Label overlayHeader;
-  juce::TextEditor overlayEditor;
-  juce::ComboBox overlayPositionBox;
-  juce::ComboBox overlaySizeBox;
-
-  /** プリセット ID (1=Movies, 2=Desktop, 3=Downloads) に対応するフォルダパス。
-   */
+  /** Preset ID (1=Movies, 2=Desktop, 3=Downloads) → folder. */
   static juce::File pathForPreset(int presetId) noexcept;
 
-  /** pathLabel の表示をプロセッサーの outputPath で更新する。 */
-  void updatePathDisplay();
+  DawCastProcessor &processorRef;
+  dawcast::ui::EditsLookAndFeel lookAndFeel; // must outlive the children
+
+  // Header + hero
+  dawcast::ui::StatusChip statusChip;
+  dawcast::ui::FramePreview framePreview;
+  dawcast::ui::RecordButton recordButton;
+
+  // Sections
+  dawcast::ui::Eyebrow formatLabel{"FORMAT"};
+  juce::OwnedArray<dawcast::ui::FormatTile> formatTiles;
+  dawcast::ui::SegmentedControl framingControl{{"Fill frame", "Fit with bars"}};
+
+  dawcast::ui::Eyebrow captureLabel{"CAPTURE"};
+  dawcast::ui::SegmentedControl captureControl{
+      {"Full screen", "DAW window", "Region"}};
+
+  dawcast::ui::Eyebrow textLabel{"TEXT OVERLAY"};
+  juce::TextEditor overlayEditor;
+  dawcast::ui::SegmentedControl overlayPositionControl{
+      {"Top", "Center", "Bottom"}};
+  dawcast::ui::SegmentedControl overlaySizeControl{{"S", "M", "L"}};
+
+  dawcast::ui::Eyebrow exportLabel{"EXPORT"};
+  dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
+  dawcast::ui::GradientPillButton folderButton{"", true};
+  std::unique_ptr<juce::FileChooser> fileChooser;
+
+  // Painted areas
+  juce::Rectangle<int> wordmarkArea, timeArea, metaArea, hintArea, footerArea;
+  juce::String timeText{"00:00:00"};
+  juce::String hintText;
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawCastEditor)
 };

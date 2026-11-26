@@ -6,6 +6,7 @@ This is a fork of [DawCast](https://github.com/auditive-tokyo/DawCast) (GPLv3) w
 - **Framing**: *Fill* crops the centre of the capture to fill the frame; *Fit* shows the whole capture with black bars
 - **Text overlay editor**: type a title or caption in the plugin; it's burned into the video with a dark backing box, placed Top / Center / Bottom so it stays clear of TikTok / Reels UI
 - Capture modes from upstream: Full Screen, DAW Window, Custom Region, at 60 fps
+- **New UI** inspired by Instagram Edits: black canvas, gradient record ring, aspect-ratio format tiles, pill toggles, and a live frame preview showing crop, caption position and the Reels / TikTok button zones
 
 ## 1. One-time setup
 

@@ -1,316 +1,254 @@
 #include "PluginEditor.h"
 
+using namespace dawcast::ui;
+
+namespace {
+struct FormatInfo {
+  int presetId, aspectW, aspectH;
+  const char *title, *subtitle;
+};
+constexpr FormatInfo kFormats[] = {
+    {DawCastProcessor::kVertical, 9, 16, "9:16", "Reels"},
+    {DawCastProcessor::kPortrait, 4, 5, "4:5", "Feed"},
+    {DawCastProcessor::kSquare, 1, 1, "1:1", "Square"},
+    {DawCastProcessor::kLandscapeHD, 16, 9, "16:9", "HD"},
+    {DawCastProcessor::kLandscape4K, 16, 9, "16:9", "4K"},
+};
+
+constexpr int kWidth = 380;
+constexpr int kHeight = 694;
+constexpr int kMargin = 20;
+} // namespace
+
 DawCastEditor::DawCastEditor(DawCastProcessor &p)
     : AudioProcessorEditor(&p), processorRef(p) {
-  // ─── キャプチャモード選択 ─────────────────────────────────────
-  captureModeBox.addItem("Full Screen", 1);
-  captureModeBox.addItem("DAW Window", 2);
-  captureModeBox.addItem("Custom Region", 3);
+  setLookAndFeel(&lookAndFeel);
 
-  // プロセッサー保存値から起動時に復元
+  addAndMakeVisible(statusChip);
+  addAndMakeVisible(framePreview);
+
+  // ─── Record / stop ───────────────────────────────────────────
+  recordButton.onClick = [this] { toggleRecording(); };
+  addAndMakeVisible(recordButton);
+
+  // ─── Format tiles ────────────────────────────────────────────
+  addAndMakeVisible(formatLabel);
+  for (const auto &f : kFormats) {
+    auto *tile = formatTiles.add(
+        new FormatTile(f.aspectW, f.aspectH, f.title, f.subtitle));
+    tile->setRadioGroupId(1001);
+    tile->setToggleState(processorRef.getFormatPreset() == f.presetId,
+                         juce::dontSendNotification);
+    const int id = f.presetId;
+    tile->onClick = [this, id] {
+      processorRef.setFormatPreset(id);
+      refreshPreview();
+    };
+    addAndMakeVisible(tile);
+  }
+
+  framingControl.setSelectedIndex(processorRef.getFramingFill() ? 0 : 1);
+  framingControl.onChange = [this](int i) {
+    processorRef.setFramingFill(i == 0);
+    refreshPreview();
+  };
+  addAndMakeVisible(framingControl);
+
+  // ─── Capture mode ────────────────────────────────────────────
+  addAndMakeVisible(captureLabel);
   {
     const juce::String mode = processorRef.getCaptureMode();
-    int initId = 1;
-    if (mode == "application")
-      initId = 2;
-    else if (mode == "region")
-      initId = 3;
-    captureModeBox.setSelectedId(initId, juce::dontSendNotification);
+    captureControl.setSelectedIndex(mode == "application" ? 1
+                                    : mode == "region"    ? 2
+                                                          : 0);
   }
-
-  captureModeBox.onChange = [this] {
-    switch (captureModeBox.getSelectedId()) {
-    case 2:
-      processorRef.setCaptureMode("application");
-      break;
-    case 3:
-      processorRef.setCaptureMode("region");
-      break;
-    default:
-      processorRef.setCaptureMode("display");
-      break;
-    }
+  captureControl.onChange = [this](int i) {
+    processorRef.setCaptureMode(i == 1   ? "application"
+                                : i == 2 ? "region"
+                                         : "display");
   };
+  addAndMakeVisible(captureControl);
 
-  // ─── REC ボタン ───────────────────────────────────────────────
-  recButton.onClick = [this] {
-    if (processorRef.isRecording())
-      return;
-
-    IPCClient::StartParams params;
-    params.sampleRate = processorRef.getCurrentSampleRate();
-    params.captureMode = processorRef.getCaptureMode();
-
-    if (params.captureMode == "application")
-      params.applicationBundleId = DawCastProcessor::getHostBundleID();
-
-    processorRef.startRecording(params);
-  };
-
-  // ─── STOP ボタン ──────────────────────────────────────────────
-  stopButton.onClick = [this] { processorRef.stopRecording(); };
-
-  // ─── ラベル初期設定 ───────────────────────────────────────────
-  timeLabel.setText("Time: 00:00:00", juce::dontSendNotification);
-  statusLabel.setText(
-      "Audio: " +
-          juce::String(processorRef.getCurrentSampleRate() / 1000.0, 1) + "kHz",
-      juce::dontSendNotification);
-
-  // ─── ウィジェット追加 ─────────────────────────────────────────
-  addAndMakeVisible(recButton);
-  addAndMakeVisible(stopButton);
-  addAndMakeVisible(timeLabel);
-  addAndMakeVisible(statusLabel);
-  addAndMakeVisible(captureModeBox);
-
-  // ─── 保存先フォルダ選択 ────────────────────────────────────────
-  pathPresetBox.addItem("Movies", 1);
-  pathPresetBox.addItem("Desktop", 2);
-  pathPresetBox.addItem("Downloads", 3);
-  pathPresetBox.addItem("Custom...", 4);
-
-  // プロセッサーの outputPath から初期選択を復元
-  {
-    const juce::String saved = processorRef.getOutputPath();
-    int initId = 4; // Custom
-    for (int i = 1; i <= 3; ++i) {
-      if (saved == pathForPreset(i).getFullPathName()) {
-        initId = i;
-        break;
-      }
-    }
-    pathPresetBox.setSelectedId(initId, juce::dontSendNotification);
-  }
-
-  pathPresetBox.onChange = [this] {
-    const int id = pathPresetBox.getSelectedId();
-    if (id >= 1 && id <= 3) {
-      processorRef.setOutputPath(pathForPreset(id).getFullPathName());
-      updatePathDisplay();
-    }
-  };
-
-  browseButton.onClick = [this] {
-    fileChooser = std::make_unique<juce::FileChooser>(
-        "Select output folder", juce::File(processorRef.getOutputPath()));
-    fileChooser->launchAsync(
-        juce::FileBrowserComponent::openMode |
-            juce::FileBrowserComponent::canSelectDirectories,
-        [this](const juce::FileChooser &fc) {
-          const auto result = fc.getResult();
-          if (result.isDirectory()) {
-            processorRef.setOutputPath(result.getFullPathName());
-            pathPresetBox.setSelectedId(4, juce::dontSendNotification);
-            updatePathDisplay();
-          }
-        });
-  };
-
-  pathLabel.setFont(juce::FontOptions(11.0f));
-  pathLabel.setJustificationType(juce::Justification::centredLeft);
-  updatePathDisplay();
-
-  addAndMakeVisible(pathPresetBox);
-  addAndMakeVisible(browseButton);
-  addAndMakeVisible(pathLabel);
-
-  // ─── 出力フォーマット選択 ──────────────────────────────────
-  outputFormatBox.addItem("H.264 / AAC  (.mp4)", 1);
-  outputFormatBox.addItem("ProRes / AAC (.mov)", 2);
-  outputFormatBox.setSelectedId(processorRef.getUseProRes() ? 2 : 1,
-                                juce::dontSendNotification);
-  outputFormatBox.onChange = [this] {
-    processorRef.setUseProRes(outputFormatBox.getSelectedId() == 2);
-  };
-  addAndMakeVisible(outputFormatBox);
-
-  // ─── 出力フォーマット (social presets) ────────────────────────
-  resolutionBox.addItem(juce::String::fromUTF8("16:9  YouTube HD (1920×1080)"),
-                        DawCastProcessor::kLandscapeHD);
-  resolutionBox.addItem(juce::String::fromUTF8("16:9  4K (3840×2160)"),
-                        DawCastProcessor::kLandscape4K);
-  resolutionBox.addItem(
-      juce::String::fromUTF8("9:16  TikTok / Reels / Shorts (1080×1920)"),
-      DawCastProcessor::kVertical);
-  resolutionBox.addItem(juce::String::fromUTF8("1:1  Square (1080×1080)"),
-                        DawCastProcessor::kSquare);
-  resolutionBox.addItem(
-      juce::String::fromUTF8("4:5  Instagram feed (1080×1350)"),
-      DawCastProcessor::kPortrait);
-  resolutionBox.setSelectedId(processorRef.getFormatPreset(),
-                              juce::dontSendNotification);
-  resolutionBox.onChange = [this] {
-    processorRef.setFormatPreset(resolutionBox.getSelectedId());
-  };
-  addAndMakeVisible(resolutionBox);
-
-  framingBox.addItem("Fill frame (crop centre)", 1);
-  framingBox.addItem("Fit whole capture (black bars)", 2);
-  framingBox.setSelectedId(processorRef.getFramingFill() ? 1 : 2,
-                           juce::dontSendNotification);
-  framingBox.onChange = [this] {
-    processorRef.setFramingFill(framingBox.getSelectedId() == 1);
-  };
-  addAndMakeVisible(framingBox);
-
-  // ─── Text overlay editor ─────────────────────────────────────
-  overlayHeader.setText("Text overlay (burned into video)",
-                        juce::dontSendNotification);
-  overlayHeader.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-  addAndMakeVisible(overlayHeader);
-
+  // ─── Text overlay ────────────────────────────────────────────
+  addAndMakeVisible(textLabel);
   overlayEditor.setMultiLine(true, true);
   overlayEditor.setReturnKeyStartsNewLine(true);
-  overlayEditor.setScrollbarsShown(true);
-  overlayEditor.setTextToShowWhenEmpty("Type a title or caption... (empty = none)",
-                                       juce::Colours::grey);
-  overlayEditor.setText(processorRef.getOverlayText(),
-                        juce::dontSendNotification);
+  overlayEditor.setScrollbarsShown(false);
+  overlayEditor.setFont(fonts::sans(14.0f));
+  overlayEditor.setIndents(12, 10);
+  overlayEditor.setTextToShowWhenEmpty("Add a title or caption", colours::textMuted);
+  overlayEditor.setText(processorRef.getOverlayText(), juce::dontSendNotification);
   overlayEditor.onTextChange = [this] {
     processorRef.setOverlayText(overlayEditor.getText());
+    refreshPreview();
   };
   addAndMakeVisible(overlayEditor);
 
-  overlayPositionBox.addItem("Top", 1);
-  overlayPositionBox.addItem("Center", 2);
-  overlayPositionBox.addItem("Bottom", 3);
   {
     const juce::String pos = processorRef.getOverlayPosition();
-    overlayPositionBox.setSelectedId(pos == "center"   ? 2
-                                     : pos == "bottom" ? 3
-                                                       : 1,
-                                     juce::dontSendNotification);
+    overlayPositionControl.setSelectedIndex(pos == "center"   ? 1
+                                            : pos == "bottom" ? 2
+                                                              : 0);
   }
-  overlayPositionBox.onChange = [this] {
-    const int id = overlayPositionBox.getSelectedId();
-    processorRef.setOverlayPosition(id == 2   ? "center"
-                                    : id == 3 ? "bottom"
-                                              : "top");
+  overlayPositionControl.onChange = [this](int i) {
+    processorRef.setOverlayPosition(i == 1   ? "center"
+                                    : i == 2 ? "bottom"
+                                             : "top");
+    refreshPreview();
   };
-  addAndMakeVisible(overlayPositionBox);
+  addAndMakeVisible(overlayPositionControl);
 
-  overlaySizeBox.addItem("Small text", 1);
-  overlaySizeBox.addItem("Medium text", 2);
-  overlaySizeBox.addItem("Large text", 3);
-  overlaySizeBox.setSelectedId(processorRef.getOverlaySize(),
-                               juce::dontSendNotification);
-  overlaySizeBox.onChange = [this] {
-    processorRef.setOverlaySize(overlaySizeBox.getSelectedId());
+  overlaySizeControl.setSelectedIndex(processorRef.getOverlaySize() - 1);
+  overlaySizeControl.onChange = [this](int i) {
+    processorRef.setOverlaySize(i + 1);
+    refreshPreview();
   };
-  addAndMakeVisible(overlaySizeBox);
+  addAndMakeVisible(overlaySizeControl);
 
-  // 200ms ごとに UI を更新
+  // ─── Export ──────────────────────────────────────────────────
+  addAndMakeVisible(exportLabel);
+  codecControl.setSelectedIndex(processorRef.getUseProRes() ? 1 : 0);
+  codecControl.onChange = [this](int i) {
+    processorRef.setUseProRes(i == 1);
+    refreshPreview();
+  };
+  addAndMakeVisible(codecControl);
+
+  folderButton.setLeadingIcon(true);
+  folderButton.onClick = [this] { showFolderMenu(); };
+  updateFolderButton();
+  addAndMakeVisible(folderButton);
+
+  refreshPreview();
+  timerCallback();
   startTimer(200);
-
-  setSize(340, 372);
+  setSize(kWidth, kHeight);
 }
 
-DawCastEditor::~DawCastEditor() { stopTimer(); }
+DawCastEditor::~DawCastEditor() {
+  stopTimer();
+  setLookAndFeel(nullptr);
+}
+
+// ─── Behaviour ───────────────────────────────────────────────────
+
+void DawCastEditor::toggleRecording() {
+  if (processorRef.isRecording()) {
+    processorRef.stopRecording();
+    return;
+  }
+  IPCClient::StartParams params;
+  params.sampleRate = processorRef.getCurrentSampleRate();
+  params.captureMode = processorRef.getCaptureMode();
+  if (params.captureMode == "application")
+    params.applicationBundleId = DawCastProcessor::getHostBundleID();
+  processorRef.startRecording(params);
+}
+
+void DawCastEditor::refreshPreview() {
+  int w = 1920, h = 1080;
+  DawCastProcessor::presetDimensions(processorRef.getFormatPreset(), w, h);
+  framePreview.setFormat(w, h);
+  framePreview.setFill(processorRef.getFramingFill());
+  framePreview.setCaption(processorRef.getOverlayText(),
+                          processorRef.getOverlayPosition(),
+                          processorRef.getOverlaySize());
+  repaint(metaArea);
+}
+
+void DawCastEditor::showFolderMenu() {
+  const juce::String current = processorRef.getOutputPath();
+  juce::PopupMenu menu;
+  const char *names[] = {"Movies", "Desktop", "Downloads"};
+  for (int i = 1; i <= 3; ++i)
+    menu.addItem(i, names[i - 1], true,
+                 current == pathForPreset(i).getFullPathName());
+  menu.addSeparator();
+  menu.addItem(4, "Choose folder...");
+
+  menu.showMenuAsync(
+      juce::PopupMenu::Options().withTargetComponent(&folderButton),
+      [safeThis = juce::Component::SafePointer<DawCastEditor>(this)](int id) {
+        if (safeThis == nullptr || id == 0)
+          return;
+        auto &self = *safeThis;
+        if (id >= 1 && id <= 3) {
+          self.processorRef.setOutputPath(pathForPreset(id).getFullPathName());
+          self.updateFolderButton();
+          return;
+        }
+        self.fileChooser = std::make_unique<juce::FileChooser>(
+            "Select output folder", juce::File(self.processorRef.getOutputPath()));
+        self.fileChooser->launchAsync(
+            juce::FileBrowserComponent::openMode |
+                juce::FileBrowserComponent::canSelectDirectories,
+            [safeThis](const juce::FileChooser &fc) {
+              if (safeThis == nullptr)
+                return;
+              const auto result = fc.getResult();
+              if (result.isDirectory()) {
+                safeThis->processorRef.setOutputPath(result.getFullPathName());
+                safeThis->updateFolderButton();
+              }
+            });
+      });
+}
+
+void DawCastEditor::updateFolderButton() {
+  const juce::String path = processorRef.getOutputPath();
+  const juce::String home =
+      juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+          .getFullPathName();
+  folderButton.setButtonText(path.startsWith(home)
+                                 ? "~" + path.substring(home.length())
+                                 : path);
+  folderButton.setTooltip(path);
+}
 
 void DawCastEditor::timerCallback() {
   const bool rec = processorRef.isRecording();
+  const bool ready = processorRef.isRecorderReady();
+  const bool connected = processorRef.getIPCClient().isConnected();
 
-  // 録画時間の更新
-  if (rec) {
-    const juce::int64 startMs = processorRef.getRecordingStartTime();
-    const juce::int64 elapsed = juce::Time::currentTimeMillis() - startMs;
-    timeLabel.setText("Time: " + formatElapsed(elapsed),
-                      juce::dontSendNotification);
-  } else {
-    timeLabel.setText("Time: 00:00:00", juce::dontSendNotification);
+  using State = StatusChip::State;
+  statusChip.setState(rec     ? State::Recording
+                      : ready ? State::Ready
+                      : connected ? State::Starting
+                                  : State::Offline);
+  recordButton.setRecording(rec);
+  recordButton.setEnabled(rec || ready);
+
+  const juce::int64 startMs = processorRef.getRecordingStartTime();
+  const juce::String newTime =
+      (rec && startMs > 0)
+          ? formatElapsed(juce::Time::currentTimeMillis() - startMs)
+          : "00:00:00";
+  juce::String newHint = rec     ? "Recording. Tap to stop."
+                         : ready ? "Tap to record"
+                                 : "Waiting for recorder...";
+  if (newTime != timeText || newHint != hintText) {
+    timeText = newTime;
+    hintText = newHint;
+    repaint(timeArea.getUnion(hintArea));
   }
 
-  // 接続状態とサンプルレートの表示
-  const bool connected = processorRef.getIPCClient().isConnected();
-  const juce::String srStr =
-      juce::String(processorRef.getCurrentSampleRate() / 1000.0, 1) + "kHz";
-  const juce::String connStr = connected ? "" : " [disconnected]";
-  statusLabel.setText("Audio: " + srStr + connStr, juce::dontSendNotification);
-
-  // ボタンの有効 / 無効
-  recButton.setEnabled(!rec && processorRef.isRecorderReady());
-  stopButton.setEnabled(rec);
-  captureModeBox.setEnabled(!rec);
-  pathPresetBox.setEnabled(!rec);
-  browseButton.setEnabled(!rec);
-  outputFormatBox.setEnabled(!rec);
-  resolutionBox.setEnabled(!rec);
-  framingBox.setEnabled(!rec);
+  // Settings are locked while a take is running.
+  for (auto *t : formatTiles)
+    t->setEnabled(!rec);
+  framingControl.setEnabled(!rec);
+  captureControl.setEnabled(!rec);
   overlayEditor.setReadOnly(rec);
-  overlayPositionBox.setEnabled(!rec);
-  overlaySizeBox.setEnabled(!rec);
+  overlayEditor.setAlpha(rec ? 0.5f : 1.0f);
+  overlayPositionControl.setEnabled(!rec);
+  overlaySizeControl.setEnabled(!rec);
+  codecControl.setEnabled(!rec);
+  folderButton.setEnabled(!rec);
 }
 
 juce::String DawCastEditor::formatElapsed(juce::int64 elapsedMs) noexcept {
   const auto totalSec = (int)(elapsedMs / 1000);
-  const int h = totalSec / 3600;
-  const int m = (totalSec % 3600) / 60;
-  const int s = totalSec % 60;
-
-  return juce::String::formatted("%02d:%02d:%02d", h, m, s);
-}
-
-void DawCastEditor::paint(juce::Graphics &g) {
-  g.fillAll(juce::Colours::darkgrey);
-}
-
-void DawCastEditor::resized() {
-  auto area = getLocalBounds().reduced(8);
-
-  // 上段: REC / STOP
-  auto top = area.removeFromTop(36);
-  recButton.setBounds(top.removeFromLeft(120));
-  top.removeFromLeft(8);
-  stopButton.setBounds(top.removeFromLeft(120));
-
-  area.removeFromTop(4);
-
-  // キャプチャモード
-  captureModeBox.setBounds(area.removeFromTop(24));
-
-  area.removeFromTop(4);
-
-  // 保存先フォルダ選択
-  auto pathRow = area.removeFromTop(24);
-  browseButton.setBounds(pathRow.removeFromRight(72));
-  pathRow.removeFromRight(4);
-  pathPresetBox.setBounds(pathRow);
-
-  area.removeFromTop(2);
-  pathLabel.setBounds(area.removeFromTop(14));
-
-  area.removeFromTop(4);
-
-  // 出力フォーマット
-  outputFormatBox.setBounds(area.removeFromTop(24));
-
-  area.removeFromTop(4);
-
-  // 出力フォーマット + framing
-  resolutionBox.setBounds(area.removeFromTop(24));
-  area.removeFromTop(4);
-  framingBox.setBounds(area.removeFromTop(24));
-
-  area.removeFromTop(8);
-
-  // Text overlay
-  overlayHeader.setBounds(area.removeFromTop(18));
-  overlayEditor.setBounds(area.removeFromTop(64));
-  area.removeFromTop(4);
-  {
-    auto row = area.removeFromTop(24);
-    const int half = (row.getWidth() - 4) / 2;
-    overlayPositionBox.setBounds(row.removeFromLeft(half));
-    row.removeFromLeft(4);
-    overlaySizeBox.setBounds(row);
-  }
-
-  area.removeFromTop(4);
-
-  // Time / Status
-  timeLabel.setBounds(area.removeFromTop(20));
-  statusLabel.setBounds(area.removeFromTop(20));
+  return juce::String::formatted("%02d:%02d:%02d", totalSec / 3600,
+                                 (totalSec % 3600) / 60, totalSec % 60);
 }
 
 juce::File DawCastEditor::pathForPreset(int id) noexcept {
@@ -327,12 +265,123 @@ juce::File DawCastEditor::pathForPreset(int id) noexcept {
   }
 }
 
-void DawCastEditor::updatePathDisplay() {
-  const juce::String path = processorRef.getOutputPath();
-  const juce::String home =
-      juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-          .getFullPathName();
-  const juce::String display =
-      path.startsWith(home) ? "~" + path.substring(home.length()) : path;
-  pathLabel.setText(display, juce::dontSendNotification);
+// ─── Painting + layout ───────────────────────────────────────────
+
+void DawCastEditor::paint(juce::Graphics &g) {
+  g.fillAll(colours::background);
+
+  // Wordmark: gradient mark + mono name
+  {
+    auto r = wordmarkArea.toFloat();
+    const auto mark = r.removeFromLeft(18.0f).withSizeKeepingCentre(16.0f, 16.0f);
+    g.setGradientFill(brandGradient(mark));
+    g.fillRoundedRectangle(mark, 4.5f);
+    g.setColour(colours::background);
+    g.fillEllipse(mark.withSizeKeepingCentre(6.0f, 6.0f));
+    r.removeFromLeft(8.0f);
+    g.setColour(colours::textPrimary);
+    g.setFont(fonts::mono(17.0f, true));
+    g.drawText("DawCast", r.toNearestInt(), juce::Justification::centredLeft);
+  }
+
+  // Timecode
+  g.setColour(colours::textPrimary);
+  g.setFont(fonts::mono(34.0f));
+  g.drawText(timeText, timeArea, juce::Justification::centredLeft);
+
+  // Output info
+  {
+    int w = 1920, h = 1080;
+    DawCastProcessor::presetDimensions(processorRef.getFormatPreset(), w, h);
+    const juce::String meta = juce::String(w) + juce::String::fromUTF8(" × ") +
+                              juce::String(h) + juce::String::fromUTF8(" · 60 fps · ") +
+                              (processorRef.getUseProRes() ? "ProRes" : "H.264");
+    g.setColour(colours::textSecondary);
+    g.setFont(fonts::sans(12.0f));
+    g.drawText(meta, metaArea, juce::Justification::centredLeft);
+  }
+
+  // Hint next to the record button
+  g.setColour(processorRef.isRecording() ? colours::textPrimary
+                                         : colours::textSecondary);
+  g.setFont(fonts::sans(12.5f, processorRef.isRecording()));
+  g.drawFittedText(hintText, hintArea, juce::Justification::centredLeft, 2);
+
+  // Footer
+  g.setColour(colours::textMuted);
+  g.setFont(fonts::sans(11.0f));
+  g.drawText(juce::String(processorRef.getCurrentSampleRate() / 1000.0, 1) +
+                 juce::String::fromUTF8(" kHz · master bus · no virtual audio device"),
+             footerArea, juce::Justification::centred);
+}
+
+void DawCastEditor::resized() {
+  auto area = getLocalBounds().reduced(kMargin);
+
+  // Header
+  auto header = area.removeFromTop(28);
+  statusChip.setBounds(header.removeFromRight(82).withSizeKeepingCentre(82, 26));
+  wordmarkArea = header;
+  area.removeFromTop(16);
+
+  // Hero: preview | timecode + record
+  auto hero = area.removeFromTop(152);
+  framePreview.setBounds(hero.removeFromLeft(100));
+  hero.removeFromLeft(18);
+  timeArea = hero.removeFromTop(42);
+  metaArea = hero.removeFromTop(18);
+  hero.removeFromTop(14);
+  auto recRow = hero.removeFromTop(76);
+  recordButton.setBounds(recRow.removeFromLeft(76));
+  recRow.removeFromLeft(12);
+  hintArea = recRow;
+  area.removeFromTop(18);
+
+  // Format
+  formatLabel.setBounds(area.removeFromTop(14));
+  area.removeFromTop(8);
+  {
+    auto row = area.removeFromTop(66);
+    const int gap = 6;
+    const int n = formatTiles.size();
+    const int tileW = (row.getWidth() - gap * (n - 1)) / n;
+    for (int i = 0; i < n; ++i) {
+      formatTiles[i]->setBounds(row.removeFromLeft(tileW));
+      row.removeFromLeft(gap);
+    }
+  }
+  area.removeFromTop(10);
+  framingControl.setBounds(area.removeFromTop(32));
+  area.removeFromTop(18);
+
+  // Capture
+  captureLabel.setBounds(area.removeFromTop(14));
+  area.removeFromTop(8);
+  captureControl.setBounds(area.removeFromTop(32));
+  area.removeFromTop(18);
+
+  // Text overlay
+  textLabel.setBounds(area.removeFromTop(14));
+  area.removeFromTop(8);
+  overlayEditor.setBounds(area.removeFromTop(56));
+  area.removeFromTop(8);
+  {
+    auto row = area.removeFromTop(32);
+    overlaySizeControl.setBounds(row.removeFromRight(110));
+    row.removeFromRight(8);
+    overlayPositionControl.setBounds(row);
+  }
+  area.removeFromTop(18);
+
+  // Export
+  exportLabel.setBounds(area.removeFromTop(14));
+  area.removeFromTop(8);
+  {
+    auto row = area.removeFromTop(32);
+    codecControl.setBounds(row.removeFromLeft(130));
+    row.removeFromLeft(8);
+    folderButton.setBounds(row);
+  }
+  area.removeFromTop(14);
+  footerArea = area.removeFromTop(16);
 }
