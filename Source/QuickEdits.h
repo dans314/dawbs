@@ -14,7 +14,7 @@ inline void followParams(int speed, double &ease, double &deadZone) {
 
 struct QuickEdits {
   // Visualizer
-  int visStyle = 0;             ///< 0 off, 1 bars, 2 wave, 3 pulse
+  int visStyle = 0;             ///< dawcast::VisStyle: 0 off, 1 bars, 2 wave, 3 pulse, 4 ferro, 5 ring, 6 mirror
   int visPosition = 0;          ///< 0 bottom, 1 middle, 2 top
   juce::uint32 visColour = 0xffa7d8d4;
   float visY = -1.0f;           ///< dragged vertical centre (fraction); < 0 = visPosition preset
@@ -33,6 +33,9 @@ struct QuickEdits {
   bool followDaw = false;       ///< start / stop with the DAW transport
   int countdown = 0;            ///< seconds before recording starts (0 = instant)
   int followSpeed = 1;          ///< follow-mouse speed: 0 slow, 1 medium, 2 fast
+  int codec = 0;                ///< dawcast::Codec: 0 H.264 MP4, 1 HEVC MP4, 2 ProRes MOV
+  int sizeMode = 2;             ///< dawcast::SizeMode: 0 small .. 3 max
+  int fps = 60;                 ///< 60 or 30
   int hotkeys = 1;              ///< global shortcuts: 0 off, 1 ⌃⌥R/P, 2 ⌘⌥R/P, 3 F13/F14
   // Export
   int platform = kUniversal;    ///< safe-area template, or kAllApps = one file per app
@@ -59,6 +62,9 @@ struct QuickEdits {
     o->setProperty("countdown", countdown);
     o->setProperty("hotkeys", hotkeys);
     o->setProperty("followSpeed", followSpeed);
+    o->setProperty("codec", codec);
+    o->setProperty("sizeMode", sizeMode);
+    o->setProperty("fps", fps);
     o->setProperty("platform", juce::String(platformKey(platform)));
     o->setProperty("fileName", fileName);
     o->setProperty("exportWav", exportWav);
@@ -74,7 +80,7 @@ struct QuickEdits {
     auto d = [&](const char *k, double def) { return v.hasProperty(k) ? (double)v[k] : def; };
     auto b = [&](const char *k, bool def) { return v.hasProperty(k) ? (bool)v[k] : def; };
     auto s = [&](const char *k) { return v[k].toString(); };
-    q.visStyle = juce::jlimit(0, 3, i("visStyle", 0));
+    q.visStyle = juce::jlimit(0, 6, i("visStyle", 0));
     q.visPosition = juce::jlimit(0, 2, i("visPosition", 0));
     q.visY = (float)juce::jlimit(-1.0, 1.0, d("visY", -1.0));
     if (v.hasProperty("visColour"))
@@ -92,6 +98,9 @@ struct QuickEdits {
     q.countdown = juce::jlimit(0, 10, i("countdown", 0));
     q.hotkeys = juce::jlimit(0, 3, i("hotkeys", 1));
     q.followSpeed = juce::jlimit(0, 2, i("followSpeed", 1));
+    q.codec = juce::jlimit(0, 2, i("codec", 0));
+    q.sizeMode = juce::jlimit(0, 3, i("sizeMode", 2));
+    q.fps = i("fps", 60) == 30 ? 30 : 60;
     q.platform = platformFromString(s("platform").toStdString());
     q.fileName = s("fileName");
     q.exportWav = b("exportWav", false);

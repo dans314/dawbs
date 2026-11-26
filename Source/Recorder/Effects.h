@@ -76,19 +76,27 @@ inline void fillRectBlend(uint8_t *canvas, int stride, int cw, int ch, int x, in
 
 // ─── Audio analysis + visualizer ────────────────────────────────
 
+enum VisStyle { kVisOff = 0, kVisBars, kVisWave, kVisPulse, kVisFerro, kVisRing, kVisMirror, kNumVisStyles };
+
 struct VisualizerSettings {
-  int style = 0;           ///< 0 off, 1 bars, 2 wave, 3 pulse (edge flash on kicks)
+  int style = 0;           ///< VisStyle
   int position = 0;        ///< 0 bottom, 1 middle, 2 top
   uint32_t colour = 0xffa7d8d4; ///< ARGB
   float size = 1.0f;       ///< height multiplier
   float customY = -1.0f;   ///< dragged position: centre as a fraction of height (< 0 = preset)
 };
 
+/** Pulse lights the whole frame edge: it has no band to place or drag. */
+inline bool visHasArea(int style) { return style != kVisOff && style != kVisPulse; }
+
 /** Where the visualizer band sits (top + height in pixels) on a w x h canvas. */
 inline void visualizerArea(const VisualizerSettings &s, int w, int h, int &top, int &areaH) {
   const bool tall = h > w * 3 / 2;
   const float size = std::clamp(s.size, 0.4f, 2.0f);
-  areaH = static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size));
+  const bool round = s.style == kVisFerro || s.style == kVisRing; // needs a squarer box
+  areaH = round ? static_cast<int>(std::lround(std::min(w * (tall ? 0.62 : 0.34), h * (tall ? 0.3 : 0.42)) * size))
+                : static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size));
+  areaH = std::min(areaH, h);
   if (s.customY >= 0.0f)
     top = std::clamp(static_cast<int>(std::lround(s.customY * h)) - areaH / 2, 0, std::max(0, h - areaH));
   else if (s.position == 2)
@@ -96,13 +104,14 @@ inline void visualizerArea(const VisualizerSettings &s, int w, int h, int &top, 
   else if (s.position == 1)
     top = (h - areaH) / 2;
   else // bottom, above TikTok / Reels caption area on tall formats
-    top = static_cast<int>(std::lround(h * (tall ? 0.74 : 0.94))) - areaH;
+    top = std::max(0, static_cast<int>(std::lround(h * (tall ? 0.74 : 0.94))) - areaH);
 }
 
 class AudioVisualizer {
 public:
   static constexpr int kFft = 2048;
   static constexpr int kBands = 32;
+  static constexpr int kSpikes = 21; ///< ferrofluid spikes across the dome
 
   void configure(const VisualizerSettings &s, double sr) {
     settings = s;
@@ -119,11 +128,24 @@ public:
   void analyse(const float *mono, int n, double frameSeconds = 1.0 / 60.0) {
     if (n <= 0 || mono == nullptr)
       return;
+    frameSeconds = std::clamp(frameSeconds, 0.001, 0.2);
     // Waveform snapshot (last ~43 ms)
     const int waveN = std::min(n, 1024);
     for (int i = 0; i < kWave; ++i) {
       const int idx = n - waveN + (i * waveN) / kWave;
       wave[static_cast<size_t>(i)] = mono[std::clamp(idx, 0, n - 1)];
+    }
+    // Loudness (last ~20 ms RMS) -> 0..1 over a -48..-6 dBFS range.
+    {
+      const int m = std::min(n, 1024);
+      double sum = 0.0;
+      for (int i = n - m; i < n; ++i)
+        sum += static_cast<double>(mono[i]) * mono[i];
+      const float db = 10.0f * std::log10(static_cast<float>(sum / std::max(1, m)) + 1e-12f);
+      const float norm = std::clamp((db + 48.0f) / 42.0f, 0.0f, 1.0f);
+      const float att = 1.0f - static_cast<float>(std::pow(0.001, frameSeconds));  // fast up
+      const float rel = 1.0f - static_cast<float>(std::pow(0.15, frameSeconds));   // slower down
+      level += (norm - level) * (norm > level ? att : rel);
     }
     // Spectrum
     std::vector<std::complex<float>> buf(kFft);
@@ -136,7 +158,7 @@ public:
     const double binHz = sampleRate / kFft;
     const double lo = 40.0, hi = std::min(16000.0, sampleRate * 0.45);
     const float release = static_cast<float>(std::pow(0.08, frameSeconds)); // ~fast decay
-    float lowEnergy = 0.0f;
+    float lowEnergy = 0.0f, flux = 0.0f;
     for (int b = 0; b < kBands; ++b) {
       const double f0 = lo * std::pow(hi / lo, static_cast<double>(b) / kBands);
       const double f1 = lo * std::pow(hi / lo, static_cast<double>(b + 1) / kBands);
@@ -149,6 +171,8 @@ public:
       const float db = 20.0f * std::log10(std::max(peak / (kFft * 0.25f), 1e-6f));
       const float norm = std::clamp((db + 66.0f) / 60.0f, 0.0f, 1.0f);
       auto &band = bands[static_cast<size_t>(b)];
+      flux += std::max(0.0f, norm - raw[static_cast<size_t>(b)]);
+      raw[static_cast<size_t>(b)] = norm;
       band = std::max(norm, band * release);
       if (f1 <= 160.0)
         lowEnergy += peak;
@@ -156,23 +180,49 @@ public:
     // Kick detection: low-band energy jumping well above its running average.
     const bool rising = lowEnergy > lowAverage * 1.45f + 1e-3f && lowEnergy > 0.02f * kFft;
     sinceKick += frameSeconds;
+    sinceHit += frameSeconds;
     kickNow = rising && sinceKick > 0.12;
-    if (kickNow) {
+    if (kickNow)
       sinceKick = 0.0;
-      pulse = 1.0f;
-    } else {
-      pulse *= static_cast<float>(std::pow(0.02, frameSeconds));
-    }
     lowAverage = lowAverage * 0.9f + lowEnergy * 0.1f;
+    // Onsets of any kind (a synth stab, a snare...), not just kicks: spectral
+    // flux well above its running average.
+    const bool onset = (flux > fluxAverage * 2.2f + 0.45f && sinceHit > 0.16) || kickNow;
+    fluxAverage = fluxAverage * 0.85f + flux * 0.15f;
+    if (onset) {
+      sinceHit = 0.0;
+      hit = 1.0f;
+    } else {
+      hit *= static_cast<float>(std::pow(0.015, frameSeconds));
+    }
+    pulse = std::max(hit, kickNow ? 1.0f : pulse * static_cast<float>(std::pow(0.02, frameSeconds)));
+
+    // Ferrofluid: each spike is a damped spring chasing its band, so peaks
+    // grow and settle like liquid instead of jumping.
+    const float dt = static_cast<float>(frameSeconds);
+    for (int i = 0; i < kSpikes; ++i) {
+      // centre spike = lows, outer spikes = highs (mirrored)
+      const int half = kSpikes / 2, d = std::abs(i - half);
+      const int b0 = std::clamp(3 + d * (kBands - 8) / std::max(1, half), 0, kBands - 2); // ~60-120 Hz in the middle
+      const float target = std::pow(0.5f * (bands[static_cast<size_t>(b0)] + bands[static_cast<size_t>(b0 + 1)]), 1.6f);
+      auto &x = spike[static_cast<size_t>(i)];
+      auto &v = spikeVel[static_cast<size_t>(i)];
+      v += (target - x) * 180.0f * dt;
+      v *= std::pow(0.0025f, dt); // damping
+      x = std::clamp(x + v * dt, 0.0f, 1.3f);
+    }
+    blob += ((0.35f + 0.65f * level) - blob) * (1.0f - static_cast<float>(std::pow(0.02, frameSeconds)));
+    phase += dt * (0.4f + level);
   }
 
   bool kickDetected() const { return kickNow; }
   float pulseLevel() const { return pulse; }
+  float loudness() const { return level; }
   float band(int i) const { return bands[static_cast<size_t>(std::clamp(i, 0, kBands - 1))]; }
 
   /** Draws the current state onto a BGRA canvas of w x h. */
   void render(uint8_t *canvas, int stride, int w, int h) const {
-    if (settings.style == 0 || canvas == nullptr)
+    if (settings.style == kVisOff || canvas == nullptr)
       return;
     const uint8_t col[3] = {static_cast<uint8_t>(settings.colour & 0xff),
                             static_cast<uint8_t>((settings.colour >> 8) & 0xff),
@@ -182,7 +232,8 @@ public:
     int top = 0, areaH = 0;
     visualizerArea(settings, w, h, top, areaH);
 
-    if (settings.style == 1) { // bars
+    switch (settings.style) {
+    case kVisBars: {
       const int n = kBands;
       const float gap = std::max(2.0f, (w - 2 * margin) * 0.006f);
       const float barW = ((w - 2 * margin) - gap * (n - 1)) / n;
@@ -192,7 +243,25 @@ public:
         fillRectBlend(canvas, stride, w, h, x, top + areaH - bh,
                       std::max(1, static_cast<int>(barW)), bh, col, 0.9f);
       }
-    } else if (settings.style == 2) { // wave
+      break;
+    }
+    case kVisMirror: { // lows in the middle, bars grow up and down from a centre line
+      const int n = kBands;
+      const int half = (w - 2 * margin) / 2, mid = top + areaH / 2;
+      const float gap = std::max(2.0f, half * 0.012f);
+      const float barW = (half - gap * (n - 1)) / n;
+      for (int i = 0; i < n; ++i) {
+        const float v = bands[static_cast<size_t>(i)];
+        const int bh = std::max(2, static_cast<int>(std::lround(areaH * 0.5f * v)));
+        const int off = static_cast<int>(std::lround(i * (barW + gap)));
+        const int bw = std::max(1, static_cast<int>(barW));
+        const float a = 0.55f + 0.4f * v;
+        fillRectBlend(canvas, stride, w, h, w / 2 + off, mid - bh, bw, bh * 2, col, a);
+        fillRectBlend(canvas, stride, w, h, w / 2 - off - bw, mid - bh, bw, bh * 2, col, a);
+      }
+      break;
+    }
+    case kVisWave: {
       const int thick = std::max(2, static_cast<int>(std::lround(h * 0.004)));
       const int midY = top + areaH / 2;
       int prevY = midY;
@@ -204,13 +273,25 @@ public:
         fillRectBlend(canvas, stride, w, h, x0, y0, std::max(1, x1 - x0), y1 - y0 + 1, col, 0.95f);
         prevY = y;
       }
-    } else if (settings.style == 3 && pulse > 0.02f) { // edge flash on kicks
-      const int t = std::max(3, static_cast<int>(std::lround(std::min(w, h) * 0.025 * size * pulse)));
-      const float a = 0.85f * pulse;
-      fillRectBlend(canvas, stride, w, h, 0, 0, w, t, col, a);
-      fillRectBlend(canvas, stride, w, h, 0, h - t, w, t, col, a);
-      fillRectBlend(canvas, stride, w, h, 0, t, t, h - 2 * t, col, a);
-      fillRectBlend(canvas, stride, w, h, w - t, t, t, h - 2 * t, col, a);
+      break;
+    }
+    case kVisPulse: { // soft glowing frame edge: breathes with the level, flares on hits
+      const float glow = std::clamp(0.18f + 0.5f * level + 0.6f * hit, 0.0f, 1.0f);
+      const int maxT = std::max(4, static_cast<int>(std::lround(std::min(w, h) * 0.06 * size * (0.35f + 0.65f * glow))));
+      constexpr int layers = 8;
+      for (int k = 0; k < layers; ++k) { // outer layers stronger: a gradient into the frame
+        const int t0 = maxT * k / layers, t1 = maxT * (k + 1) / layers, t = std::max(1, t1 - t0);
+        const float a = 0.9f * glow * (1.0f - static_cast<float>(k) / layers) * 0.45f;
+        fillRectBlend(canvas, stride, w, h, t0, t0, w - 2 * t0, t, col, a);
+        fillRectBlend(canvas, stride, w, h, t0, h - t1, w - 2 * t0, t, col, a);
+        fillRectBlend(canvas, stride, w, h, t0, t1, t, h - t1 - t1, col, a);
+        fillRectBlend(canvas, stride, w, h, w - t1, t1, t, h - t1 - t1, col, a);
+      }
+      break;
+    }
+    case kVisRing: renderRing(canvas, stride, w, h, top, areaH, col); break;
+    case kVisFerro: renderFerro(canvas, stride, w, h, top, areaH, col); break;
+    default: break;
     }
   }
 
@@ -219,11 +300,125 @@ private:
   VisualizerSettings settings;
   double sampleRate = 48000.0;
   std::vector<float> window;
-  std::array<float, kBands> bands{};
+  std::array<float, kBands> bands{}, raw{};
   std::array<float, kWave> wave{};
-  float lowAverage = 0.0f, pulse = 0.0f;
-  double sinceKick = 1.0;
+  std::array<float, kSpikes> spike{}, spikeVel{};
+  float lowAverage = 0.0f, pulse = 0.0f, level = 0.0f, hit = 0.0f, fluxAverage = 0.0f;
+  float blob = 0.35f, phase = 0.0f;
+  double sinceKick = 1.0, sinceHit = 1.0;
   bool kickNow = false;
+
+  static void blendPixel(uint8_t *p, const uint8_t bgr[3], float a) {
+    const int ai = static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 256.0f);
+    for (int c = 0; c < 3; ++c)
+      p[c] = static_cast<uint8_t>(p[c] + (((bgr[c] - p[c]) * ai) >> 8));
+  }
+
+  /** Radial spectrum: bars around a circle that swells with the level. */
+  void renderRing(uint8_t *canvas, int stride, int w, int h, int top, int areaH, const uint8_t col[3]) const {
+    const float cx = w * 0.5f, cy = top + areaH * 0.5f, R = areaH * 0.5f;
+    const float r0 = R * (0.42f + 0.06f * level + 0.05f * hit);
+    constexpr int n = 64; // mirrored: lows at the top, highs at the bottom
+    const float barHalf = 3.14159265f / n * 0.55f;
+    const int x0 = std::max(0, static_cast<int>(cx - R)), x1 = std::min(w, static_cast<int>(cx + R) + 1);
+    const int y0 = std::max(0, static_cast<int>(cy - R)), y1 = std::min(h, static_cast<int>(cy + R) + 1);
+    const float ringW = std::max(2.0f, R * 0.025f);
+    for (int y = y0; y < y1; ++y) {
+      uint8_t *row = canvas + static_cast<size_t>(y) * static_cast<size_t>(stride);
+      for (int x = x0; x < x1; ++x) {
+        const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+        const float d = std::sqrt(dx * dx + dy * dy);
+        if (d > R || d < r0 - ringW * 2)
+          continue;
+        float a = 0.0f;
+        if (std::abs(d - r0 + ringW) < ringW) // inner circle line
+          a = 0.85f * (1.0f - std::abs(d - r0 + ringW) / ringW);
+        if (d >= r0) {
+          const float ang = std::atan2(dx, -dy); // 0 at the top, +-pi at the bottom
+          const float u = std::abs(ang) / 3.14159265f; // 0..1 top -> bottom (mirrored left/right)
+          const float slot = u * (n / 2);
+          const int bi = std::min(n / 2 - 1, static_cast<int>(slot));
+          const float within = (slot - bi - 0.5f) * (3.14159265f * 2.0f / n);
+          if (std::abs(within) < barHalf) {
+            const float v = bands[static_cast<size_t>(std::min(kBands - 1, bi * kBands / (n / 2)))];
+            const float len = (R - r0) * std::max(0.04f, v);
+            if (d - r0 <= len)
+              a = std::max(a, 0.92f);
+          }
+        }
+        if (a > 0.0f)
+          blendPixel(row + static_cast<size_t>(x) * 4, col, a);
+      }
+    }
+  }
+
+  /**
+   * Ferrofluid: a glossy black liquid dome that grows sharp cones with the
+   * music (lows in the middle, highs to the sides), lit by a rim of your
+   * colour and a soft specular highlight. At the middle / top position it's
+   * a floating blob with spikes all round.
+   */
+  void renderFerro(uint8_t *canvas, int stride, int w, int h, int top, int areaH, const uint8_t col[3]) const {
+    const bool dome = settings.position == 0 && settings.customY < 0.0f;
+    const float R = dome ? std::min(static_cast<float>(areaH), w * 0.46f) : areaH * 0.5f;
+    const float cx = w * 0.5f, cy = dome ? static_cast<float>(top + areaH) : top + areaH * 0.5f;
+    const float base = R * (dome ? 0.42f : 0.34f) * (0.8f + 0.35f * blob);
+    const float spikeLen = R - base;
+    constexpr int kTab = 720;
+    std::array<float, kTab> rad{};
+    const float span = dome ? 3.14159265f : 2.0f * 3.14159265f; // dome: -90..+90 deg
+    const float width = (dome ? 0.8f : 0.6f) * span / kSpikes; // cone half-width (radians)
+    for (int t = 0; t < kTab; ++t) {
+      const float ang = (static_cast<float>(t) / kTab - 0.5f) * 2.0f * 3.14159265f; // -pi..pi, 0 = up
+      // gentle wobble so the surface looks liquid even when quiet
+      float r = base * (1.0f + 0.03f * std::sin(ang * 5.0f + phase * 2.3f) + 0.02f * std::sin(ang * 9.0f - phase * 3.1f));
+      for (int i = 0; i < kSpikes; ++i) {
+        float centre = dome ? (static_cast<float>(i) + 0.5f) / kSpikes * span - span * 0.5f
+                            : (static_cast<float>(i) + 0.5f) / kSpikes * span - 3.14159265f;
+        float dd = std::abs(ang - centre);
+        dd = std::min(dd, 2.0f * 3.14159265f - dd);
+        if (dd < width) {
+          const float k = 1.0f - dd / width; // cone, with a soft rounded foot
+          // dome: tallest cones in the middle, like fluid pulled up under a magnet
+          const float off = dome ? std::abs(centre) / (span * 0.5f) : 0.0f;
+          const float reach = spikeLen * (dome ? 1.0f - 0.55f * off * off : 0.85f);
+          r = std::max(r, base + reach * spike[static_cast<size_t>(i)] * k * k * (1.6f - 0.6f * k));
+        }
+      }
+      rad[static_cast<size_t>(t)] = r;
+    }
+    const int x0 = std::max(0, static_cast<int>(cx - R) - 2), x1 = std::min(w, static_cast<int>(cx + R) + 2);
+    const int y0 = std::max(0, static_cast<int>(cy - R) - 2), y1 = std::min(h, static_cast<int>(dome ? cy : cy + R) + 2);
+    const uint8_t ink[3] = {14, 12, 12};
+    const uint8_t spec[3] = {255, 255, 255};
+    const float rimW = std::max(1.5f, R * 0.018f);
+    for (int y = y0; y < y1; ++y) {
+      uint8_t *row = canvas + static_cast<size_t>(y) * static_cast<size_t>(stride);
+      for (int x = x0; x < x1; ++x) {
+        const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+        if (dome && dy > 0.0f)
+          continue;
+        const float d = std::sqrt(dx * dx + dy * dy);
+        if (d > R + 1.0f)
+          continue;
+        const float ang = std::atan2(dx, -dy);
+        const int ti = std::clamp(static_cast<int>((ang / (2.0f * 3.14159265f) + 0.5f) * kTab), 0, kTab - 1);
+        const float edge = rad[static_cast<size_t>(ti)] - d; // > 0 inside
+        if (edge < -1.0f)
+          continue;
+        uint8_t *p = row + static_cast<size_t>(x) * 4;
+        const float cover = std::clamp(edge + 0.5f, 0.0f, 1.0f); // 1 px anti-aliasing
+        blendPixel(p, ink, 0.96f * cover);
+        if (edge < rimW * 3.0f) // coloured rim light, strongest on the edge
+          blendPixel(p, col, cover * (0.35f + 0.5f * level) * std::clamp(1.0f - edge / (rimW * 3.0f), 0.0f, 1.0f));
+        // specular highlight up and to the left on the body
+        const float hx = dx / std::max(1.0f, base) + 0.38f, hy = dy / std::max(1.0f, base) + 0.52f;
+        const float hs = hx * hx * 1.4f + hy * hy * 4.0f;
+        if (hs < 0.09f && edge > 0.0f)
+          blendPixel(p, spec, 0.55f * (1.0f - hs / 0.09f));
+      }
+    }
+  }
 
   static void fft(std::vector<std::complex<float>> &a) {
     const size_t n = a.size();

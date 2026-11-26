@@ -19,6 +19,8 @@ public:
   void drawTextEditorOutline(juce::Graphics &, int width, int height,
                              juce::TextEditor &) override;
   juce::Font getPopupMenuFont() override { return fonts::sans(14.0f); }
+  void drawRotarySlider(juce::Graphics &, int x, int y, int width, int height, float pos,
+                        float startAngle, float endAngle, juce::Slider &) override;
   void drawLinearSlider(juce::Graphics &, int x, int y, int width, int height,
                         float sliderPos, float minSliderPos, float maxSliderPos,
                         juce::Slider::SliderStyle, juce::Slider &) override;
@@ -64,14 +66,18 @@ public:
   RecordButton();
   void setRecording(bool shouldShowRecording);
   bool isShowingRecording() const noexcept { return recording; }
+  /** Live states get colour: red + blinking while recording, yellow +
+   *  pulsing while paused. A count-in shows the plain stop icon. */
+  void setLiveState(bool isRecordingLive, bool isPaused);
   /** Instant-replay mode: the button saves the buffer (rewind icon). */
   void setReplayMode(bool replay);
   void paintButton(juce::Graphics &, bool highlighted, bool down) override;
 
 private:
   void timerCallback() override;
-  bool recording = false, replayMode = false;
+  bool recording = false, replayMode = false, live = false, paused = false;
   float pulse = 0.0f;
+  void updateTimer();
 };
 
 /** Outlined box button with an optional folder icon and chevron. */

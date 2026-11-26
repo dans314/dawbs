@@ -109,4 +109,25 @@ inline const char *platformLabel(int p) noexcept {
   }
 }
 
+/**
+ * Camera-bubble zone. Text has to clear every line of an app's caption, but
+ * a face can sit beside a short caption, so in a bottom corner the bubble
+ * only has to clear the bottom bar and the first caption lines:
+ *   TikTok ~320 px, Reels ~340 px (Meta's organic 20%), Shorts ~390 px,
+ *   Story 250 px. Top and sides stay as for text (the right button rail).
+ */
+inline SafeZone bubbleZoneFor(int platform, int w, int h) noexcept {
+  if (platform == kAllApps)
+    platform = kUniversal;
+  SafeZone z = safeZoneFor(platform, w, h);
+  if (!z.active() || !isTallFormat(w, h))
+    return z;
+  const double cap = platform == kTikTok    ? 320.0 / 1920.0
+                     : platform == kReels   ? 0.18
+                     : platform == kIgStory ? 250.0 / 1920.0
+                                            : 0.20; // Shorts, any app
+  z.bottom = std::min(z.bottom, cap);
+  return z;
+}
+
 } // namespace dawcast

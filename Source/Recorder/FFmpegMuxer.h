@@ -27,6 +27,9 @@ public:
     double sampleRate = 48000.0;
     int numChannels = 2;
     bool useProRes = false; // false = H.264
+    bool useHevc = false;   ///< H.265 in MP4 (ignored with ProRes): ~35% smaller
+    double videoBitrate = 0.0; ///< bits/s, 0 = 0.1 bit/pixel/frame
+    int audioBitrate = 256000;
 
     // ── Social-format output ──────────────────────────────────
     /** How a capture with a different aspect ratio is placed on the

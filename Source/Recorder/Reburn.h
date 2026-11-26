@@ -24,12 +24,13 @@ struct Variant {
 
 /**
  * Writes every variant from `master`. `encoderName` empty = VideoToolbox
- * H.264 (falls back to any H.264 encoder, then MPEG-4). `progress` gets
+ * H.264, "hevc" = VideoToolbox HEVC (then libx265) (falls back to any H.264 encoder, then MPEG-4). `progress` gets
  * 0..1 now and then. Returns false if the master can't be read or no
  * variant could be written (failed variants are deleted).
  */
 bool burnVariants(const juce::File &master, const std::vector<Variant> &variants,
                   const juce::String &encoderName = {},
-                  const std::function<void(float)> &progress = {});
+                  const std::function<void(float)> &progress = {},
+                  double videoBitrate = 0.0 /* bits/s, 0 = 0.1 bit/pixel/frame */);
 
 } // namespace Reburn

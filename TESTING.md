@@ -1,4 +1,19 @@
-# DawBS v0.5.5 — test list
+# DawBS v0.5.7 — test list
+
+## New in v0.5.7: check first
+
+1. **Record button colours:** red and blinking while recording, yellow and pulsing while paused, white the rest of the time (including the count-in).
+2. **GAIN knob** under the meter: a big white knob. Drag up/down; double-click resets it to 0 dB. LIMIT sits next to it.
+3. **SPEED** (Record → Framing) only appears when Follow is selected.
+4. **Export → FILE:** H.264 MP4 / HEVC MP4 / ProRes MOV. **FPS:** 60 or 30. **SIZE:** Small / Medium / High / Max, with a per-minute file-size estimate under it (at 1080×1920 60 fps H.264: Small ~34, Medium ~58, High ~95, Max ~170 MB/min). HEVC is about a third smaller at the same look. 30 fps halves the size.
+   - Try one HEVC take and check that it plays in QuickTime and on your phone. If HEVC can't start, DawBS falls back to H.264 on its own.
+5. **Camera bubble in a bottom corner** now sits just above the app's bottom bar, not 35% up the screen. Captions still keep the full safe area. Dragging the bubble puts it exactly where you drop it.
+6. **VISUAL** is now a menu: Bars, Mirror, Wave, Pulse, Ring, Ferrofluid.
+   - Pulse: the frame edge glows with the level and flares on every hit, including synth stabs and snares, not just kicks.
+   - Ferrofluid: Bottom = a liquid mound with spikes; Middle/Top = a floating blob.
+7. **Bigger output preview** on the left, with shorter hint text.
+8. **Font menu** (Text page) and the other menus are light with dark text now.
+9. **Captions default to no black box** (soft shadow instead). Turn the box back on in STYLE if you want it.
 
 ## New in v0.5.6: check first
 

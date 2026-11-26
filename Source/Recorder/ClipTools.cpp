@@ -93,7 +93,9 @@ bool joinAndTrim(const std::vector<juce::File> &inputs, const juce::File &output
   for (unsigned i = 0; i < first.fmt->nb_streams; ++i) {
     AVStream *os = avformat_new_stream(out, nullptr);
     avcodec_parameters_copy(os->codecpar, first.fmt->streams[i]->codecpar);
-    os->codecpar->codec_tag = 0;
+    os->codecpar->codec_tag = os->codecpar->codec_id == AV_CODEC_ID_HEVC
+                                  ? MKTAG('h', 'v', 'c', '1') // QuickTime / iPhone
+                                  : 0;
     os->time_base = first.fmt->streams[i]->time_base;
   }
   bool ok = (out->oformat->flags & AVFMT_NOFILE) ||
@@ -224,7 +226,9 @@ bool keepSegments(const juce::File &input, const juce::File &output,
   for (unsigned i = 0; i < in.fmt->nb_streams; ++i) {
     AVStream *os = avformat_new_stream(out, nullptr);
     avcodec_parameters_copy(os->codecpar, in.fmt->streams[i]->codecpar);
-    os->codecpar->codec_tag = 0;
+    os->codecpar->codec_tag = os->codecpar->codec_id == AV_CODEC_ID_HEVC
+                                  ? MKTAG('h', 'v', 'c', '1') // QuickTime / iPhone
+                                  : 0;
     os->time_base = in.fmt->streams[i]->time_base;
   }
   bool ok = (out->oformat->flags & AVFMT_NOFILE) ||

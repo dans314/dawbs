@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ExportOptions.h"
 
 using namespace dawcast::ui;
 
@@ -45,9 +46,14 @@ template <size_t N> int indexOf(const double (&opts)[N], double v) {
       return (int)i;
   return 0;
 }
-juce::String bitrateText(int w, int h) {
-  const double mbps = juce::jlimit(4.0, 80.0, (double)w * h * 60 * 0.10 / 1.0e6);
-  return juce::String(juce::roundToInt(mbps)) + " MBPS";
+juce::String bitrateText(const dawcast::QuickEdits &q, int w, int h) {
+  const double mbps = dawcast::videoBitrate(q.codec, q.sizeMode, w, h, q.fps) / 1.0e6;
+  return (mbps < 10.0 ? juce::String(mbps, 1) : juce::String(juce::roundToInt(mbps))) + " MBPS";
+}
+juce::String sizeText(const dawcast::QuickEdits &q, int w, int h) {
+  const double mb = dawcast::megabytesPerMinute(q.codec, q.sizeMode, w, h, q.fps);
+  return "about " + (mb >= 1000.0 ? juce::String(mb / 1000.0, 1) + " GB" : juce::String(juce::roundToInt(mb)) + " MB") +
+         " per minute";
 }
 void setupField(juce::TextEditor &ed, const juce::String &placeholder, const juce::String &text) {
   ed.setMultiLine(false);
@@ -250,6 +256,9 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
     // slide sideways: zoom in so Follow can move up and down too.
     if (i == 1 && processorRef.getCropZoom() > 0.75)
       processorRef.setCrop(processorRef.getCropCentreX(), processorRef.getCropCentreY(), 0.6);
+    followSpeedControl.setVisible(page == kRecordPage && i == 1);
+    layoutContent();
+    content.repaint();
     refreshPreview();
   };
   for (auto *s : {&cropXSlider, &cropYSlider}) {
@@ -322,9 +331,13 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   gainSlider.setValue(processorRef.getInputGainDb(), juce::dontSendNotification);
   gainSlider.setTooltip("Recording level (your DAW's output isn't changed). Turn it down if the "
                         "meter shows red. Double-click for 0 dB.");
-  gainSlider.setColour(juce::Slider::trackColourId, juce::Colours::white);
+  gainSlider.setColour(juce::Slider::rotarySliderFillColourId, juce::Colours::white);
+  gainSlider.setColour(juce::Slider::rotarySliderOutlineColourId, colours::bandDeep);
   gainSlider.setColour(juce::Slider::thumbColourId, juce::Colours::white);
-  gainSlider.setColour(juce::Slider::backgroundColourId, colours::bandDeep);
+  gainSlider.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f,
+                                 juce::MathConstants<float>::pi * 2.75f, true);
+  gainSlider.setMouseDragSensitivity(160);
+  gainSlider.setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
   gainSlider.onValueChange = [this] {
     processorRef.setInputGainDb((float)gainSlider.getValue());
     content.repaint(bandArea);
@@ -370,11 +383,12 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
       chooseOverlayFile(i == 3);
   };
 
-  visStyleControl.setSelectedIndex(quick.visStyle);
-  visStyleControl.setTooltip("Audio-reactive layer burned into the video, in sync with your track.");
-  visStyleControl.onChange = [this](int i) {
-    editQuick([i](dawcast::QuickEdits &q) { q.visStyle = i; });
-  };
+  visStyleControl.setButtonText(visStyleName(quick.visStyle));
+  visStyleControl.setTooltip("Audio-reactive layer burned into the video, in sync with your track. "
+                             "Mirror: bars from the centre. Pulse: the frame edge glows with the level "
+                             "and flares on hits. Ring: circular spectrum. Ferro: liquid ferrofluid "
+                             "that spikes with the music.");
+  visStyleControl.onClick = [this] { showVisStyleMenu(); };
   visPositionControl.setSelectedIndex(quick.visPosition);
   visPositionControl.onChange = [this](int i) {
     editQuick([i](dawcast::QuickEdits &q) {
@@ -465,10 +479,30 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   nameEditor.onTextChange = [this] {
     editQuick([this](dawcast::QuickEdits &q) { q.fileName = nameEditor.getText(); });
   };
-  codecControl.setSelectedIndex(processorRef.getUseProRes() ? 1 : 0);
-  codecControl.setTooltip("MP4 (H.264) is what the apps want. ProRes is for editing afterwards.");
+  codecControl.setSelectedIndex(processorRef.getUseProRes() ? 2 : juce::jlimit(0, 1, quick.codec));
+  codecControl.setTooltip("H.264 MP4 plays everywhere. HEVC MP4 looks the same at about a third "
+                          "smaller (all the apps take it). ProRes MOV is huge, for editing afterwards.");
   codecControl.onChange = [this](int i) {
-    processorRef.setUseProRes(i == 1);
+    processorRef.setUseProRes(i == 2);
+    editQuick([i](dawcast::QuickEdits &q) { q.codec = i; });
+    sizeModeControl.setEnabled(i != 2);
+    layoutContent();
+    content.repaint();
+  };
+  fpsControl.setSelectedIndex(quick.fps == 30 ? 1 : 0);
+  fpsControl.setTooltip("30 fps files are about half the size. 60 is smoother for fast scrolling.");
+  fpsControl.onChange = [this](int i) {
+    editQuick([i](dawcast::QuickEdits &q) { q.fps = i == 1 ? 30 : 60; });
+    layoutContent();
+    content.repaint();
+  };
+  sizeModeControl.setSelectedIndex(juce::jlimit(0, 3, quick.sizeMode));
+  sizeModeControl.setEnabled(!processorRef.getUseProRes());
+  sizeModeControl.setTooltip("Small saves space (fine for phones), High keeps DAW text sharp, Max is "
+                             "for re-editing. The apps re-compress uploads anyway.");
+  sizeModeControl.onChange = [this](int i) {
+    editQuick([i](dawcast::QuickEdits &q) { q.sizeMode = i; });
+    layoutContent();
     content.repaint();
   };
   folderButton.setLeadingIcon(true);
@@ -508,7 +542,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
            &visStyleControl, &visPositionControl, &visSwatches, &watermarkEditor, &logoButton,
            &watermarkCornerControl, &overlayEditor, &fontSelector, &styleButton, &placeControl,
            &titleEditor, &titleSecondsControl, &fadeControl, &appsControl, &nameEditor,
-           &codecControl, &folderButton, &wavTag, &replayControl, &trimControl, &freeTag,
+           &codecControl, &fpsControl, &sizeModeControl, &folderButton, &wavTag, &replayControl, &trimControl, &freeTag,
            &freeWEditor, &freeHEditor, &drawLink, &cameraFileTag})
     content.addChildComponent(c);
   syncFormatButtons();
@@ -561,8 +595,10 @@ void DawCastEditor::setPage(int p) {
   cameraFileTag.setVisible(exp);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
-           &sourceDetail, &countdownControl, &followDawTag, &keysControl, &followSpeedControl})
+           &sourceDetail, &countdownControl, &followDawTag, &keysControl})
     c->setVisible(rec);
+  // SPEED only matters while Follow is on.
+  followSpeedControl.setVisible(rec && processorRef.getFollowMouse() && processorRef.getFramingFill());
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &overlaySourceControl, &overlayShapeControl, &overlayCornerControl,
            &overlaySizeControl, &overlayDetail, &visStyleControl, &visPositionControl,
@@ -573,7 +609,7 @@ void DawCastEditor::setPage(int p) {
            &titleSecondsControl, &fadeControl})
     c->setVisible(txt);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
-           &appsControl, &nameEditor, &codecControl, &folderButton, &wavTag, &replayControl,
+           &appsControl, &nameEditor, &codecControl, &fpsControl, &sizeModeControl, &folderButton, &wavTag, &replayControl,
            &trimControl})
     c->setVisible(exp);
   layoutContent();
@@ -585,6 +621,35 @@ void DawCastEditor::editQuick(const std::function<void(dawcast::QuickEdits &)> &
   change(q);
   processorRef.setQuickEdits(q);
   refreshPreview();
+}
+
+juce::String DawCastEditor::visStyleName(int st) {
+  switch (st) {
+  case dawcast::kVisBars: return "Bars  (spectrum)";
+  case dawcast::kVisMirror: return "Mirror  (bars from the centre)";
+  case dawcast::kVisWave: return "Wave  (oscilloscope)";
+  case dawcast::kVisPulse: return "Pulse  (edge glow on hits)";
+  case dawcast::kVisRing: return "Ring  (circular spectrum)";
+  case dawcast::kVisFerro: return "Ferrofluid  (liquid spikes)";
+  default: return "Off";
+  }
+}
+
+void DawCastEditor::showVisStyleMenu() {
+  juce::PopupMenu menu;
+  const int cur = processorRef.getQuickEdits().visStyle;
+  for (int st : {dawcast::kVisOff, dawcast::kVisBars, dawcast::kVisMirror, dawcast::kVisWave,
+                 dawcast::kVisPulse, dawcast::kVisRing, dawcast::kVisFerro})
+    menu.addItem(st + 1, visStyleName(st), true, st == cur);
+  menu.setLookAndFeel(&getLookAndFeel());
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&visStyleControl),
+                     [safe = juce::Component::SafePointer<DawCastEditor>(this)](int id) {
+                       if (safe == nullptr || id <= 0)
+                         return;
+                       const int st = id - 1;
+                       safe->editQuick([st](dawcast::QuickEdits &q) { q.visStyle = st; });
+                       safe->visStyleControl.setButtonText(visStyleName(st));
+                     });
 }
 
 juce::String DawCastEditor::platformName(int p) {
@@ -610,6 +675,7 @@ void DawCastEditor::showPlatformMenu() {
   menu.addSectionHeader("FEED + YOUTUBE");
   for (int p : {dawcast::kIgPost, dawcast::kYouTube})
     menu.addItem(p + 1, platformName(p), true, p == cur);
+  menu.setLookAndFeel(&getLookAndFeel()); // light menu, not JUCE's dark default
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&appsControl),
                      [safe = juce::Component::SafePointer<DawCastEditor>(this)](int id) {
                        if (safe != nullptr && id > 0)
@@ -686,6 +752,7 @@ void DawCastEditor::showSizeMenu() {
   const int current = juce::roundToInt(100.0 * getWidth() / kW);
   for (int pct = 50; pct <= 200; pct += 25)
     menu.addItem(pct, juce::String(pct) + "%", true, std::abs(pct - current) <= 2);
+  menu.setLookAndFeel(&getLookAndFeel()); // light menu, not JUCE's dark default
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sizeLink),
                      [safe = juce::Component::SafePointer<DawCastEditor>(this)](int pct) {
                        if (safe == nullptr || pct <= 0)
@@ -885,6 +952,7 @@ void DawCastEditor::showSourceMenu(PendingMenu which) {
   const bool forOverlay = which == PendingMenu::OverlayCamera;
   auto *target = forOverlay ? static_cast<juce::Component *>(&overlaySourceControl)
                             : static_cast<juce::Component *>(&captureControl);
+  menu.setLookAndFeel(&getLookAndFeel()); // light menu, not JUCE's dark default
   menu.showMenuAsync(
       juce::PopupMenu::Options().withTargetComponent(target),
       [safe = juce::Component::SafePointer<DawCastEditor>(this), which, windows, cameras,
@@ -1076,6 +1144,16 @@ void DawCastEditor::refreshPreview() {
   }
   if (popout != nullptr)
     applyPreviewState(popout->body.live, popout->body.out);
+  { // the output preview's width follows the format's shape
+    int w = 0, h = 0;
+    processorRef.getOutputSize(w, h);
+    if (w != laidOutW || h != laidOutH) {
+      laidOutW = w;
+      laidOutH = h;
+      layoutContent();
+      content.repaint();
+    }
+  }
   content.repaint(footerArea);
   content.repaint(outputInfoArea);
 }
@@ -1088,6 +1166,7 @@ void DawCastEditor::showFolderMenu() {
     menu.addItem(i, names[i - 1], true, current == pathForPreset(i).getFullPathName());
   menu.addSeparator();
   menu.addItem(4, "Choose folder...");
+  menu.setLookAndFeel(&getLookAndFeel()); // light menu, not JUCE's dark default
   menu.showMenuAsync(
       juce::PopupMenu::Options().withTargetComponent(&folderButton),
       [safeThis = juce::Component::SafePointer<DawCastEditor>(this)](int id) {
@@ -1228,6 +1307,7 @@ void DawCastEditor::slowUpdate() {
 
   recordButton.setReplayMode(replay);
   recordButton.setRecording((rec && !replay) || counting);
+  recordButton.setLiveState(rec && !stopping && !pausedNow && !counting, rec && pausedNow && !stopping);
   recordButton.setEnabled((rec && !stopping) || (ready && !rec));
   pauseLink.setVisible(rec && !replay && !stopping);
   pauseLink.setButtonText(pausedNow ? juce::String::fromUTF8("\xe2\x96\xb6 RESUME")
@@ -1284,7 +1364,7 @@ void DawCastEditor::slowUpdate() {
   for (juce::Component *c : std::initializer_list<juce::Component *>{&freeTag, &freeWEditor, &freeHEditor, &drawLink, &cameraFileTag})
     c->setEnabled(!lock);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
-           &qualityControl, &framingControl, &captureControl, &codecControl, &folderButton,
+           &qualityControl, &framingControl, &captureControl, &codecControl, &fpsControl, &sizeModeControl, &folderButton,
            &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
            &logoButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
            &titleEditor, &titleSecondsControl, &fadeControl, &countdownControl, &nameEditor,
@@ -1304,7 +1384,7 @@ void DawCastEditor::slowUpdate() {
   overlaySizeControl.setEnabled(!lock && overlayOn);
   const int o = overlaySourceControl.getSelectedIndex();
   overlayDetail.setEnabled(!lock && (o >= 2 || (o == 1 && !cameraMain)));
-  visPositionControl.setEnabled(!lock && q.visStyle != 0 && q.visStyle != 3);
+  visPositionControl.setEnabled(!lock && dawcast::visHasArea(q.visStyle));
   visSwatches.setEnabled(!lock && q.visStyle != 0);
   overlayEditor.setReadOnly(lock);
   overlayEditor.setAlpha(lock ? 0.5f : 1.0f);
@@ -1346,12 +1426,10 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
   g.setFont(fonts::label(22.0f));
   g.drawText("LIVE PREVIEW", previewHeaderArea, juce::Justification::centredLeft);
   g.setColour(colours::inkSoft);
-  g.setFont(fonts::italic(12.0f));
-  g.drawText(!processorRef.getFramingFill()
-                 ? juce::String("Fit: the whole source is recorded, with bars.")
-             : processorRef.getFollowMouse()
-                 ? juce::String("Follow: the box glides after your mouse (on the recorded screen). Scroll to zoom.")
-                 : juce::String("Drag the box (or the X / Y sliders). Corner or scroll to zoom."),
+  g.setFont(fonts::italic(11.0f));
+  g.drawText(!processorRef.getFramingFill() ? juce::String("Fit: whole source, with bars.")
+             : processorRef.getFollowMouse() ? juce::String("Follow: glides after your mouse. Scroll = zoom.")
+                                             : juce::String("Drag the box. Scroll = zoom."),
              previewHintArea, juce::Justification::centredLeft, true);
 
   g.setColour(colours::accent);
@@ -1362,27 +1440,28 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
     processorRef.getOutputSize(w, h);
     auto r = outputInfoArea;
     g.setColour(colours::ink);
-    g.setFont(fonts::label(34.0f));
-    g.drawText(juce::String(w) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(h), r.removeFromTop(40),
+    g.setFont(fonts::label(24.0f));
+    g.drawText(juce::String(w) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(h), r.removeFromTop(30),
                juce::Justification::centredLeft);
     g.setColour(colours::inkSoft);
-    g.setFont(fonts::label(15.0f));
+    g.setFont(fonts::label(12.5f));
     const auto q = processorRef.getQuickEdits();
     const bool perApp = q.platform == dawcast::kAllApps && dawcast::isTallFormat(w, h);
-    g.drawText(juce::String::fromUTF8("60 FPS \xc2\xb7 ") +
+    g.drawFittedText(juce::String(q.fps) + juce::String::fromUTF8(" FPS \xc2\xb7 ") +
                    (processorRef.getUseProRes() && !perApp
                         ? juce::String("PRORES 422 HQ")
-                        : juce::String::fromUTF8("H.264 \xc2\xb7 ") + bitrateText(w, h)),
-               r.removeFromTop(20), juce::Justification::centredLeft);
+                        : juce::String(q.codec == dawcast::kCodecHEVC ? "HEVC" : "H.264") +
+                              juce::String::fromUTF8(" \xc2\xb7 ") + bitrateText(q, w, h)),
+               r.removeFromTop(34), juce::Justification::topLeft, 2);
     {
       static const char *names[] = {"FOR ANY VERTICAL APP", "FOR TIKTOK", "FOR INSTAGRAM REELS",
                                     "FOR YOUTUBE SHORTS", "TIKTOK + REELS + SHORTS FILES",
                                     "FOR AN INSTAGRAM POST", "FOR AN INSTAGRAM STORY",
                                     "FOR YOUTUBE"};
       g.setColour(colours::accent);
-      g.setFont(fonts::label(13.0f));
-      g.drawText(names[juce::jlimit(0, dawcast::kNumPlatforms - 1, q.platform)],
-                 r.removeFromTop(18), juce::Justification::centredLeft);
+      g.setFont(fonts::label(12.0f));
+      g.drawFittedText(names[juce::jlimit(0, dawcast::kNumPlatforms - 1, q.platform)],
+                       r.removeFromTop(30), juce::Justification::topLeft, 2);
     }
   }
   if (statusText.isNotEmpty()) {
@@ -1416,10 +1495,13 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
     const float db = processorRef.getInputGainDb();
     const bool clip = processorRef.isClipping();
     g.setColour(clip ? juce::Colour(0xffff6b5a) : juce::Colours::white.withAlpha(0.85f));
-    g.setFont(fonts::label(12.0f));
+    g.setFont(fonts::label(13.0f));
     g.drawText(clip ? juce::String("TOO HOT - LOWER GAIN")
-                    : "GAIN " + juce::String(db > 0 ? "+" : "") + juce::String(db, 1) + " dB",
+                    : juce::String(db > 0 ? "+" : "") + juce::String(db, 1) + " dB",
                gainLabelArea, juce::Justification::centred);
+    g.setColour(juce::Colours::white);
+    g.setFont(fonts::label(15.0f));
+    g.drawText("GAIN", gainTitleArea, juce::Justification::centred);
   }
 
   // ── Right panel row labels, small labels and explanations
@@ -1498,17 +1580,21 @@ void DawCastEditor::layoutContent() {
     r.removeFromTop(10);
     previewHeaderArea = r.removeFromTop(32);
     popoutLink.setBounds(previewHeaderArea.withTrimmedLeft(previewHeaderArea.getWidth() - 170));
-    livePreview.setBounds(r.removeFromTop(250));
-    r.removeFromTop(6);
-    previewHintArea = r.removeFromTop(16);
-    r.removeFromTop(20);
-    outputHeaderArea = r.removeFromTop(28);
-    r.removeFromTop(6);
-    auto bottom = r.withTrimmedBottom(14);
-    outputPreview.setBounds(bottom.removeFromLeft(136));
-    bottom.removeFromLeft(18);
-    outputInfoArea = bottom.removeFromTop(82);
-    bottom.removeFromTop(6);
+    livePreview.setBounds(r.removeFromTop(206));
+    r.removeFromTop(4);
+    previewHintArea = r.removeFromTop(14);
+    r.removeFromTop(8);
+    outputHeaderArea = r.removeFromTop(26);
+    auto bottom = r.withTrimmedBottom(10);
+    // The output preview gets most of the room: it's the frame you'll post.
+    int ow = 1080, oh = 1920;
+    processorRef.getOutputSize(ow, oh);
+    const int maxW = bottom.getWidth() - 150; // leave a slim info column
+    const int pw = juce::jlimit(150, maxW, juce::roundToInt(bottom.getHeight() * (double)ow / juce::jmax(1, oh)));
+    outputPreview.setBounds(bottom.removeFromLeft(pw));
+    bottom.removeFromLeft(14);
+    outputInfoArea = bottom.removeFromTop(96);
+    bottom.removeFromTop(4);
     showTakeLink.setBounds(bottom.removeFromBottom(22).withWidth(150));
     statusArea = bottom;
   }
@@ -1526,10 +1612,13 @@ void DawCastEditor::layoutContent() {
     recHintArea = r.removeFromTop(30);
     pauseLink.setBounds(r.removeFromTop(26).withSizeKeepingCentre(104, 24));
     r.removeFromTop(24);
-    auto gainRow = r.removeFromBottom(24);
-    limitTag.setBounds(gainRow.removeFromRight(46).withSizeKeepingCentre(46, 20));
-    gainSlider.setBounds(gainRow);
-    gainLabelArea = r.removeFromBottom(16);
+    gainLabelArea = r.removeFromBottom(18);
+    auto gainRow = r.removeFromBottom(54);
+    gainSlider.setBounds(gainRow.removeFromLeft(58));
+    gainRow.removeFromLeft(4);
+    gainTitleArea = gainRow.removeFromTop(gainRow.getHeight() / 2);
+    limitTag.setBounds(gainRow.withSizeKeepingCentre(juce::jmin(52, gainRow.getWidth()), 22));
+    r.removeFromBottom(4);
     r.removeFromBottom(4);
     meterLabelArea = r.removeFromBottom(20);
     r.removeFromBottom(6);
@@ -1583,12 +1672,14 @@ void DawCastEditor::layoutContent() {
       drawLink.setBounds(fl);
     }
     qualityControl.setBounds(centreRow(row("QUALITY", 46), 28));
-    {
+    if (processorRef.getFollowMouse() && processorRef.getFramingFill()) {
       auto rr = lines(row("FRAMING", 74));
       framingControl.setBounds(rr.removeFromTop(28));
       rr.removeFromTop(6);
       smallLabels.add({"SPEED", rr.removeFromLeft(56).withHeight(24)});
       followSpeedControl.setBounds(rr.removeFromTop(24));
+    } else {
+      framingControl.setBounds(centreRow(row("FRAMING", 46), 28));
     }
     {
       auto rr = lines(row("CROP", 72));
@@ -1678,19 +1769,27 @@ void DawCastEditor::layoutContent() {
       rr.removeFromTop(3);
       rowHints.add({"Empty = session name + BPM. Rename in Finder anytime.", rr});
     }
+    folderButton.setBounds(centreRow(row("SAVE TO", 44), 30));
+    codecControl.setBounds(centreRow(row("FILE", 44), 28));
+    fpsControl.setBounds(centreRow(row("FPS", 44), 28));
     {
-      auto rr = centreRow(row("SAVE", 46), 30);
-      codecControl.setBounds(rr.removeFromLeft(132));
-      rr.removeFromLeft(8);
-      folderButton.setBounds(rr);
+      int w = 1080, h = 1920;
+      processorRef.getOutputSize(w, h);
+      const auto q = processorRef.getQuickEdits();
+      withHint(row("SIZE", 62), sizeModeControl,
+               processorRef.getUseProRes() ? juce::String("ProRes: ") + sizeText(q, w, h)
+                                           : sizeText(q, w, h).replaceSection(0, 1, "A"));
     }
-    wavTag.setBounds(centreRow(row("AUDIO", 42), 28));
-    cameraFileTag.setBounds(centreRow(row("CAMERA", 42), 28));
-    withHint(row("REPLAY", 74), replayControl,
-             "Records in the background without saving. Tap the big button whenever "
-             "something good happens to save just the last 30 / 60 s.");
-    withHint(row("TRIM", 74), trimControl,
-             "After a take, also saves a copy with the silent stretches cut out, keeping "
-             "2 / 5 / 10 s before each spot where sound comes back.");
+    {
+      auto rr = centreRow(row("EXTRAS", 44), 28);
+      const int half = (rr.getWidth() - 8) / 2;
+      wavTag.setBounds(rr.removeFromLeft(half));
+      rr.removeFromLeft(8);
+      cameraFileTag.setBounds(rr);
+    }
+    withHint(row("REPLAY", 62), replayControl,
+             "Keeps the last 30 / 60 s. Tap record to save it.");
+    withHint(row("TRIM", 62), trimControl,
+             "Also saves a copy with silence cut, kept N s before sound.");
   }
 }

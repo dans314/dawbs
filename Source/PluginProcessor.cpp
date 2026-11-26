@@ -225,6 +225,7 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("pipSize", pipSize);
   xml->setAttribute("pipCircle", pipCircle ? 1 : 0);
   xml->setAttribute("textStyle", juce::JSON::toString(textStyle.toVar(), true));
+  xml->setAttribute("styleVersion", 2);
   xml->setAttribute("framingFill", framingFill ? 1 : 0);
   xml->setAttribute("overlayText", overlayText);
   xml->setAttribute("cropCentreX", cropCentreX);
@@ -277,6 +278,11 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     if (xml->hasAttribute("textStyle")) {
       textStyle = dawcast::TextStyle::fromVar(
           juce::JSON::parse(xml->getStringAttribute("textStyle")));
+      if (xml->getIntAttribute("styleVersion", 1) < 2)
+      {
+        textStyle.box = false; // v0.5.7: text defaults to no box, shadow instead
+        textStyle.shadow = juce::jmax(textStyle.shadow, 0.6f);
+      }
     } else { // earlier builds: position / size / font settings
       const juce::String pos = xml->getStringAttribute("overlayPosition", "top");
       int w = 1080, h = 1920;

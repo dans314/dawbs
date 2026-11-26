@@ -48,6 +48,42 @@ PanelLookAndFeel::PanelLookAndFeel() {
   setColour(juce::Slider::backgroundColourId, colours::line);
 }
 
+void PanelLookAndFeel::drawRotarySlider(juce::Graphics &g, int x, int y, int width, int height,
+                                        float pos, float a0, float a1, juce::Slider &sl) {
+  // Big readable knob: dark well, thick white value arc from the 0 dB point,
+  // white cap with a pointer line.
+  const auto bounds = juce::Rectangle<float>((float)x, (float)y, (float)width, (float)height).reduced(3.0f);
+  const float d = juce::jmin(bounds.getWidth(), bounds.getHeight());
+  const auto c = bounds.getCentre();
+  const float r = d * 0.5f, track = juce::jmax(4.0f, d * 0.11f);
+  const float angle = a0 + pos * (a1 - a0);
+  const double range = sl.getMaximum() - sl.getMinimum();
+  const float zeroPos = range > 0 ? (float)((0.0 - sl.getMinimum()) / range) : 0.0f;
+  const float zeroAngle = a0 + juce::jlimit(0.0f, 1.0f, zeroPos) * (a1 - a0);
+
+  juce::Path bg;
+  bg.addCentredArc(c.x, c.y, r - track * 0.5f, r - track * 0.5f, 0, a0, a1, true);
+  g.setColour(sl.findColour(juce::Slider::rotarySliderOutlineColourId));
+  g.strokePath(bg, juce::PathStrokeType(track, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+  if (std::abs(angle - zeroAngle) > 0.01f) {
+    juce::Path val;
+    val.addCentredArc(c.x, c.y, r - track * 0.5f, r - track * 0.5f, 0, juce::jmin(zeroAngle, angle),
+                      juce::jmax(zeroAngle, angle), true);
+    g.setColour(sl.findColour(juce::Slider::rotarySliderFillColourId));
+    g.strokePath(val, juce::PathStrokeType(track, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+  }
+  // 0 dB tick
+  g.setColour(juce::Colours::white.withAlpha(0.7f));
+  g.fillEllipse(juce::Rectangle<float>(3.0f, 3.0f).withCentre(c.getPointOnCircumference(r + 2.0f, zeroAngle)));
+  const float capR = r - track - 3.0f;
+  g.setColour(juce::Colours::black.withAlpha(0.25f));
+  g.fillEllipse(juce::Rectangle<float>(capR * 2, capR * 2).withCentre(c.translated(0, 1.5f)));
+  g.setColour(sl.findColour(juce::Slider::thumbColourId));
+  g.fillEllipse(juce::Rectangle<float>(capR * 2, capR * 2).withCentre(c));
+  g.setColour(sl.findColour(juce::Slider::rotarySliderOutlineColourId));
+  g.drawLine(juce::Line<float>(c.getPointOnCircumference(capR * 0.25f, angle), c.getPointOnCircumference(capR * 0.85f, angle)), 3.0f);
+}
+
 void PanelLookAndFeel::fillTextEditorBackground(juce::Graphics &g, int width,
                                                 int height, juce::TextEditor &) {
   g.setColour(colours::paperBright);
@@ -200,13 +236,27 @@ void RecordButton::setRecording(bool r) {
   if (r == recording)
     return;
   recording = r;
-  if (recording)
+  updateTimer();
+  repaint();
+}
+
+void RecordButton::setLiveState(bool isLive, bool isPaused) {
+  if (isLive == live && isPaused == paused)
+    return;
+  live = isLive;
+  paused = isPaused;
+  pulse = 0.0f;
+  updateTimer();
+  repaint();
+}
+
+void RecordButton::updateTimer() {
+  if (recording || live || paused)
     startTimerHz(30);
   else {
     stopTimer();
     pulse = 0.0f;
   }
-  repaint();
 }
 
 void RecordButton::setReplayMode(bool r) {
@@ -217,7 +267,7 @@ void RecordButton::setReplayMode(bool r) {
 }
 
 void RecordButton::timerCallback() {
-  pulse += 0.07f;
+  pulse += paused ? 0.1f : live ? 0.209f : 0.07f; // blink ~1 Hz, breathe ~2 s
   if (pulse > juce::MathConstants<float>::twoPi)
     pulse -= juce::MathConstants<float>::twoPi;
   repaint();
@@ -230,12 +280,44 @@ void RecordButton::paintButton(juce::Graphics &g, bool highlighted, bool down) {
                      .reduced(3.0f);
   if (!isEnabled())
     g.beginTransparencyLayer(0.4f);
+  const float shrink = down ? 2.0f : 0.0f;
+  const float wave = 0.5f + 0.5f * std::sin(pulse); // 0..1
 
-  const float ringAlpha = recording ? 0.45f + 0.55f * (0.5f + 0.5f * std::sin(pulse)) : 1.0f;
+  if (!replayMode && (live || paused)) {
+    // Recording: solid red, blinking about once a second.
+    // Paused: amber-yellow, slow soft pulse (breathing).
+    const auto red = juce::Colour(0xffe5322d), yellow = juce::Colour(0xffffc21a);
+    const bool blinkOn = std::fmod(pulse, juce::MathConstants<float>::twoPi) < juce::MathConstants<float>::pi;
+    const auto fillCol = paused ? yellow.withAlpha(0.55f + 0.45f * wave)
+                                : red.withAlpha(blinkOn ? 1.0f : 0.35f);
+    if (paused || blinkOn) { // glow
+      g.setColour((paused ? yellow : red).withAlpha(paused ? 0.25f * wave : 0.3f));
+      g.fillEllipse(b.expanded(1.5f));
+    }
+    g.setColour(fillCol);
+    g.fillEllipse(b.reduced(2.0f + shrink));
+    g.setColour(juce::Colours::white);
+    g.drawEllipse(b, 3.0f);
+    const auto ink = paused ? juce::Colour(0xff3a2a00) : juce::Colours::white;
+    g.setColour(ink);
+    if (paused) { // pause bars
+      const auto ic = juce::Rectangle<float>(size * 0.28f, size * 0.3f).withCentre(b.getCentre());
+      const float bw = ic.getWidth() * 0.34f;
+      g.fillRoundedRectangle(ic.withWidth(bw), 2.0f);
+      g.fillRoundedRectangle(ic.withTrimmedLeft(ic.getWidth() - bw), 2.0f);
+    } else {
+      const auto sq = juce::Rectangle<float>(size * 0.3f, size * 0.3f).withCentre(b.getCentre());
+      g.fillRoundedRectangle(sq, size * 0.04f);
+    }
+    if (!isEnabled())
+      g.endTransparencyLayer();
+    return;
+  }
+
+  const float ringAlpha = recording ? 0.45f + 0.55f * wave : 1.0f;
   g.setColour(juce::Colours::white.withAlpha(ringAlpha));
   g.drawEllipse(b, 3.5f);
 
-  const float shrink = down ? 2.0f : 0.0f;
   if (replayMode) {
     // Rewind / "save the last N seconds" icon.
     const auto dot = b.reduced(size * 0.12f + shrink);
@@ -248,6 +330,10 @@ void RecordButton::paintButton(juce::Graphics &g, bool highlighted, bool down) {
     p.addTriangle(ic.getRight(), ic.getY(), ic.getRight(), ic.getBottom(), ic.getX() + hw, ic.getCentreY());
     g.setColour(colours::band);
     g.fillPath(p);
+    if (live) { // replay buffer running: small red dot
+      g.setColour(juce::Colour(0xffe5322d).withAlpha(0.5f + 0.5f * wave));
+      g.fillEllipse(juce::Rectangle<float>(size * 0.14f, size * 0.14f).withCentre({b.getRight() - size * 0.12f, b.getY() + size * 0.12f}));
+    }
   } else if (recording) {
     const auto sq = juce::Rectangle<float>(size * 0.3f, size * 0.3f)
                         .withCentre(b.getCentre())
@@ -323,8 +409,7 @@ struct FontMenuItem : public juce::PopupMenu::CustomComponent {
     h = 30;
   }
   void paint(juce::Graphics &g) override {
-    if (isItemHighlighted())
-      g.fillAll(colours::wash);
+    g.fillAll(isItemHighlighted() ? colours::wash : colours::paperBright);
     g.setColour(colours::ink);
     g.setFont(fonts::caption(family, 19.0f));
     g.drawText(family, getLocalBounds().reduced(12, 0), juce::Justification::centredLeft);
@@ -362,6 +447,7 @@ void FontSelector::showMenu() {
     item.customComponent = new FontMenuItem(list[i]);
     menu.addItem(item);
   }
+  menu.setLookAndFeel(&getLookAndFeel()); // light menu, not JUCE's dark default
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
                      [safe = juce::Component::SafePointer<FontSelector>(this)](int id) {
                        if (safe == nullptr || id <= 0)
@@ -541,8 +627,7 @@ void FramePreview::paint(juce::Graphics &g) {
   g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
   lastFrame = frame;
   visBox = {};
-  if (visualizer != nullptr && visualizer->getSettings().style != 0 &&
-      visualizer->getSettings().style != 3) {
+  if (visualizer != nullptr && dawcast::visHasArea(visualizer->getSettings().style)) {
     int top = 0, areaH = 0;
     dawcast::visualizerArea(visualizer->getSettings(), outW, outH, top, areaH);
     visBox = {0.0f, (float)top, (float)outW, (float)areaH};
@@ -557,11 +642,11 @@ void FramePreview::paint(juce::Graphics &g) {
   if (pip.enabled) {
     auto p = pip;
     p.layout = 0;
-    if (zone.active()) {
-      p.safeTop = zone.top;
-      p.safeBottom = zone.bottom;
-      p.safeLeft = zone.left;
-      p.safeRight = zone.right;
+    if (const auto bz = dawcast::bubbleZoneFor(platform, outW, outH); zone.active() && bz.active()) {
+      p.safeTop = bz.top;
+      p.safeBottom = bz.bottom;
+      p.safeLeft = bz.left;
+      p.safeRight = bz.right;
     }
     const auto r = dawcast::pipRect(outW, outH, p);
     pipBox = {(float)r.x, (float)r.y, (float)r.w, (float)r.h};

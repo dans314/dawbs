@@ -19,13 +19,13 @@ struct TextStyle {
   juce::uint32 colour = 0xffffffff;
   float tracking = 0.0f;      ///< extra letter spacing (-0.05 .. 0.4)
   float lineSpacing = 1.1f;   ///< line height multiple (0.8 .. 1.8)
-  bool box = true;
+  bool box = false;          ///< black box behind the text (off by default: shadowed text)
   juce::uint32 boxColour = 0xff000000;
   float boxOpacity = 0.55f;   ///< 0..1
   float boxRound = 0.35f;     ///< corner radius as a fraction of font height
   float outline = 0.0f;       ///< stroke width as a fraction of font height (0 .. 0.2)
   juce::uint32 outlineColour = 0xff000000;
-  float shadow = 0.0f;        ///< drop shadow strength 0..1
+  float shadow = 0.6f;        ///< drop shadow strength 0..1 (keeps box-less text readable)
 
   /** Vertical position presets. On 9:16 the position is measured inside
    *  the app's safe area (0 = its top edge, 1 = its bottom edge). */

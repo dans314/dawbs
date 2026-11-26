@@ -166,11 +166,14 @@ bool FFmpegMuxer::open(const Settings &settings) {
   {
     // H.264: VideoToolbox HW encoder（fallback: libx264）
     // ProRes: VideoToolbox HW encoder（fallback: prores_ks SW）
-    const char *hwName =
-        settings.useProRes ? "prores_videotoolbox" : "h264_videotoolbox";
-    const char *swName = settings.useProRes ? "prores_ks" : "libx264";
-    const AVCodecID swId =
-        settings.useProRes ? AV_CODEC_ID_PRORES : AV_CODEC_ID_H264;
+    const bool hevc = settings.useHevc && !settings.useProRes;
+    const char *hwName = settings.useProRes ? "prores_videotoolbox"
+                         : hevc             ? "hevc_videotoolbox"
+                                            : "h264_videotoolbox";
+    const char *swName = settings.useProRes ? "prores_ks" : hevc ? "libx265" : "libx264";
+    const AVCodecID swId = settings.useProRes ? AV_CODEC_ID_PRORES
+                           : hevc             ? AV_CODEC_ID_HEVC
+                                              : AV_CODEC_ID_H264;
 
     const AVCodec *codec = settings.testVideoEncoder.isNotEmpty()
                                ? avcodec_find_encoder_by_name(
@@ -215,9 +218,11 @@ bool FFmpegMuxer::open(const Settings &settings) {
       // FFmpeg's default bitrate is ~200 kbps, far too low for screen
       // content. ~0.1 bit per pixel per frame: 1080x1920@60 ≈ 12 Mbps,
       // 4K@60 ≈ 50 Mbps (social apps re-encode anyway; this keeps text sharp).
-      const double bps = (double)settings.width * settings.height *
-                         settings.fps * 0.10;
-      vc->bit_rate = (int64_t)juce::jlimit(4.0e6, 80.0e6, bps);
+      const double bps = settings.videoBitrate > 0.0
+                             ? settings.videoBitrate
+                             : juce::jlimit(4.0e6, 80.0e6, (double)settings.width *
+                                                               settings.height * settings.fps * 0.10);
+      vc->bit_rate = (int64_t)bps;
       vc->rc_max_rate = vc->bit_rate * 3 / 2;
       vc->rc_buffer_size = (int)vc->bit_rate;
       vc->gop_size = settings.fps * 2;
@@ -235,6 +240,8 @@ bool FFmpegMuxer::open(const Settings &settings) {
       return false;
     }
     impl->videoStream->time_base = vc->time_base;
+    if (vc->codec_id == AV_CODEC_ID_HEVC) // 'hvc1' so QuickTime, iPhone + the apps play it
+      impl->videoStream->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
 
     // ビデオフレームバッファ確保
     impl->videoFrame = av_frame_alloc();
@@ -293,13 +300,13 @@ bool FFmpegMuxer::open(const Settings &settings) {
       else
         ac->sample_fmt = AV_SAMPLE_FMT_FLTP;
       ac->sample_rate = static_cast<int>(settings.sampleRate);
-      ac->bit_rate = 256000;
+      ac->bit_rate = settings.audioBitrate > 0 ? settings.audioBitrate : 256000;
       ac->time_base = {1, ac->sample_rate};
       av_channel_layout_default(&ac->ch_layout, settings.numChannels);
       if (fmt->oformat->flags & AVFMT_GLOBALHEADER)
         ac->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
       if (avcodec_open2(ac, acodec, nullptr) == 0) {
-        juce::Logger::writeToLog("FFmpegMuxer: audio encoder " + juce::String(name) + " 256k");
+        juce::Logger::writeToLog("FFmpegMuxer: audio encoder " + juce::String(name) + " " + juce::String(ac->bit_rate / 1000) + "k");
         break;
       }
       avcodec_free_context(&ac); // try the next encoder

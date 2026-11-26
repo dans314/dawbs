@@ -118,6 +118,8 @@ private:
 
   // ── One file per app: clean master + per-app text layers ──
   bool perAppExport = false;
+  bool exportHevc = false;
+  int exportSizeMode = 2;
   juce::File masterFile;
   std::vector<Reburn::Variant> pendingVariants;
   void finishPerApp(double tookSeconds);

@@ -1,4 +1,5 @@
 #include "RecorderApp.h"
+#include "../ExportOptions.h"
 #include "../SharedAudio.h"
 #include "AudioReceiver.h"
 #include "CameraRecorder.h"
@@ -600,7 +601,12 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       requestedW > 0 ? dawcast::evenDown(requestedW) : 1920;
   const int kOutputHeight =
       requestedH > 0 ? dawcast::evenDown(requestedH) : 1080;
-  constexpr int kOutputFps = 60;
+  const int kOutputFps = static_cast<int>(json["fps"]) == 30 ? 30 : 60;
+  const int codecSel = useProRes ? (int)dawcast::kCodecProRes
+                       : json.hasProperty("codec") ? juce::jlimit(0, 1, static_cast<int>(json["codec"]))
+                                                   : (int)dawcast::kCodecH264;
+  exportSizeMode = json.hasProperty("sizeMode") ? juce::jlimit(0, 3, static_cast<int>(json["sizeMode"]))
+                                                : dawcast::kSizeHigh;
 
   // ── 保存先ディレクトリ（プラグインから指定された場合は上書き） ────────
   if (const juce::String outputPath = json["outputPath"].toString(); outputPath.isNotEmpty())
@@ -624,7 +630,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   const bool tallOut = dawcast::isTallFormat(kOutputWidth, kOutputHeight);
   perAppExport = platform == dawcast::kAllApps && tallOut &&
                  static_cast<double>(json["replaySeconds"]) <= 0.0;
-  const bool proResOut = useProRes && !perAppExport;
+  const bool proResOut = codecSel == dawcast::kCodecProRes && !perAppExport;
+  exportHevc = codecSel == dawcast::kCodecHEVC;
   currentOutputFile = outputManager->uniqueFile(fileBase, proResOut ? "mov" : "mp4");
   masterFile = juce::File();
   pendingVariants.clear();
@@ -642,6 +649,12 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.height = kOutputHeight;
     muxSettings.fps = kOutputFps;
     muxSettings.useProRes = proResOut;
+    muxSettings.useHevc = exportHevc;
+    // A per-app master is re-encoded afterwards: keep it at least High.
+    const int masterSize = perAppExport ? juce::jmax(exportSizeMode, (int)dawcast::kSizeHigh) : exportSizeMode;
+    muxSettings.videoBitrate = dawcast::videoBitrate(exportHevc ? dawcast::kCodecHEVC : dawcast::kCodecH264,
+                                                     masterSize, kOutputWidth, kOutputHeight, kOutputFps);
+    muxSettings.audioBitrate = dawcast::audioBitrate(exportSizeMode);
     muxSettings.framing = json["framing"].toString() == "fill"
                               ? dawcast::Framing::Fill
                               : dawcast::Framing::Fit;
@@ -652,6 +665,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.followMouse = static_cast<bool>(json["followMouse"]);
     dawcast::followParams(json.hasProperty("followSpeed") ? static_cast<int>(json["followSpeed"]) : 1, muxSettings.followEase,
                           muxSettings.followDeadZone);
+    muxSettings.followEase = dawcast::easeForFps(muxSettings.followEase, kOutputFps);
     followMouse = muxSettings.followMouse && !fromCamera;
     muxSettings.crop.zoom =
         json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
@@ -696,11 +710,11 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       muxSettings.pip.posX = static_cast<double>(json["pipPosX"]);
       muxSettings.pip.posY = static_cast<double>(json["pipPosY"]);
     }
-    if (zone.active()) {
-      muxSettings.pip.safeTop = zone.top;
-      muxSettings.pip.safeBottom = zone.bottom;
-      muxSettings.pip.safeLeft = zone.left;
-      muxSettings.pip.safeRight = zone.right;
+    if (const auto bz = dawcast::bubbleZoneFor(platform, kOutputWidth, kOutputHeight); bz.active()) {
+      muxSettings.pip.safeTop = bz.top;
+      muxSettings.pip.safeBottom = bz.bottom;
+      muxSettings.pip.safeLeft = bz.left;
+      muxSettings.pip.safeRight = bz.right;
     }
     recordingPip = muxSettings.pip.enabled;
     recordingFromCamera = fromCamera;
@@ -841,6 +855,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       muxSettings.outputFile = first;
       muxSettings.segmented = true;
       muxSettings.useProRes = false; // MPEG-TS segments carry H.264 only
+      muxSettings.useHevc = false;
     }
 
     currentWidth = kOutputWidth;
@@ -849,7 +864,16 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     currentSampleRate = muxSettings.sampleRate;
 
     juce::ScopedLock sl(muxerLock);
-    if (!ffmpegMuxer->open(muxSettings)) {
+    bool opened = ffmpegMuxer->open(muxSettings);
+    if (!opened && muxSettings.useHevc) { // no HEVC encoder on this Mac: H.264 instead
+      juce::Logger::writeToLog("DawBS: HEVC encoder unavailable, using H.264");
+      muxSettings.useHevc = false;
+      exportHevc = false;
+      muxSettings.videoBitrate = dawcast::videoBitrate(dawcast::kCodecH264, exportSizeMode, kOutputWidth,
+                                                       kOutputHeight, kOutputFps);
+      opened = ffmpegMuxer->open(muxSettings);
+    }
+    if (!opened) {
       ipcServer->sendStatus(
           R"({"status":"error","reason":"muxer open failed"})");
       return;
@@ -1189,9 +1213,12 @@ void RecorderApp::finishPerApp(double tookSeconds) {
   const auto base = fileBase;
   if (ipcServer)
     ipcServer->sendStatus(R"({"status":"processing","what":"Making the TikTok, Reels and Shorts versions..."})");
-  juce::Thread::launch([this, master, variants, wav, tookSeconds, energy, base] {
+  const bool hevcOut = exportHevc;
+  const double variantBps = dawcast::videoBitrate(hevcOut ? dawcast::kCodecHEVC : dawcast::kCodecH264,
+                                                  exportSizeMode, currentWidth, currentHeight, currentFps);
+  juce::Thread::launch([this, master, variants, wav, tookSeconds, energy, base, hevcOut, variantBps] {
     int lastPct = -1;
-    const bool ok = Reburn::burnVariants(master, variants, {}, [&](float p) {
+    const bool ok = Reburn::burnVariants(master, variants, hevcOut ? "hevc" : "", [&](float p) {
       const int pct = (int)(p * 100.0f);
       if (pct / 10 != lastPct / 10) {
         lastPct = pct;
@@ -1201,7 +1228,7 @@ void RecorderApp::finishPerApp(double tookSeconds) {
                                   juce::String(pct) + "%\"}");
         });
       }
-    });
+    }, variantBps);
     juce::MessageManager::callAsync([this, ok, master, variants, wav, tookSeconds, energy, base] {
       if (!ok) { // keep the clean master rather than lose the take
         const auto kept = outputManager->uniqueFile(base, "mp4");

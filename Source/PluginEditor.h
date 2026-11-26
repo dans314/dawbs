@@ -94,6 +94,7 @@ private:
   // Page tabs
   dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Text", "Export"}};
   int page = kRecordPage;
+  int laidOutW = 0, laidOutH = 0; ///< output size the left column was laid out for
 
   // ── RECORD page
   juce::OwnedArray<dawcast::ui::FormatTile> formatTiles;
@@ -113,7 +114,7 @@ private:
   dawcast::ui::ToggleTag followDawTag{"START + STOP WITH THE DAW"};
   dawcast::ui::SegmentedControl keysControl{{"Off", "Ctrl+Opt", "Cmd+Opt", "F13/F14"}};
   dawcast::ui::SegmentedControl followSpeedControl{{"Slow", "Medium", "Fast"}};
-  juce::Slider gainSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+  juce::Slider gainSlider{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox};
   dawcast::ui::ToggleTag limitTag{"LIMIT"};
   void updatePipThumbnail();
 
@@ -123,7 +124,9 @@ private:
   dawcast::ui::SegmentedControl overlayCornerControl{{"TL", "TR", "BL", "BR"}};
   dawcast::ui::SegmentedControl overlaySizeControl{{"S", "M", "L"}};
   dawcast::ui::TextLink overlayDetail{""};
-  dawcast::ui::SegmentedControl visStyleControl{{"Off", "Bars", "Wave", "Pulse"}};
+  dawcast::ui::OutlineButton visStyleControl{"", true}; ///< visualizer style menu
+  void showVisStyleMenu();
+  static juce::String visStyleName(int style);
   dawcast::ui::SegmentedControl visPositionControl{{"Bottom", "Middle", "Top"}};
   dawcast::ui::SwatchRow visSwatches;
   juce::TextEditor watermarkEditor;
@@ -145,10 +148,12 @@ private:
   void choosePlatform(int platform);
   static juce::String platformName(int platform);
   juce::TextEditor nameEditor;
-  dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
+  dawcast::ui::SegmentedControl codecControl{{"H.264 MP4", "HEVC MP4", "ProRes MOV"}};
+  dawcast::ui::SegmentedControl fpsControl{{"60 fps", "30 fps"}};
+  dawcast::ui::SegmentedControl sizeModeControl{{"Small", "Medium", "High", "Max"}};
   dawcast::ui::OutlineButton folderButton{"", true};
-  dawcast::ui::ToggleTag wavTag{"ALSO SAVE THE AUDIO AS A WAV"};
-  dawcast::ui::ToggleTag cameraFileTag{"SAVE CAMERA AS ITS OWN FILE"};
+  dawcast::ui::ToggleTag wavTag{"AUDIO WAV"};
+  dawcast::ui::ToggleTag cameraFileTag{"CAMERA FILE"};
   dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};
   dawcast::ui::SegmentedControl trimControl{{"Off", "2s", "5s", "10s"}};
 
@@ -162,7 +167,7 @@ private:
   // Layout / painted state (content coordinates)
   juce::Rectangle<int> leftPanel, bandArea, rightPanel, footerArea, tabsArea,
       previewHeaderArea, previewHintArea, outputHeaderArea, outputInfoArea,
-      statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea, gainLabelArea;
+      statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea, gainLabelArea, gainTitleArea;
   juce::Array<std::pair<juce::String, juce::Rectangle<int>>> rowLabels, rowHints, smallLabels;
   juce::Array<int> rowRules;
   juce::String timeText{"00:00:00"}, hintText, statusText;

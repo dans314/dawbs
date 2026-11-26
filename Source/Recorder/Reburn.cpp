@@ -36,6 +36,12 @@ struct Output {
 };
 
 const AVCodec *findEncoder(const juce::String &name) {
+  if (name == "hevc") {
+    for (const char *n : {"hevc_videotoolbox", "libx265"})
+      if (const AVCodec *c = avcodec_find_encoder_by_name(n))
+        return c;
+    return findEncoder({});
+  }
   if (name.isNotEmpty())
     return avcodec_find_encoder_by_name(name.toRawUTF8());
   for (const char *n : {"h264_videotoolbox", "libx264"})
@@ -72,7 +78,7 @@ bool writeEncoded(Output &o, AVFrame *f) {
 
 bool burnVariants(const juce::File &master, const std::vector<Variant> &variants,
                   const juce::String &encoderName,
-                  const std::function<void(float)> &progress) {
+                  const std::function<void(float)> &progress, double videoBitrate) {
   if (variants.empty())
     return false;
 
@@ -143,8 +149,9 @@ bool burnVariants(const juce::File &master, const std::vector<Variant> &variants
     o->enc->framerate = fr;
     o->enc->gop_size = std::max(1, (int)std::lround(fps * 2.0));
     o->enc->max_b_frames = 0;
-    const double bps = (double)W * H * fps * 0.10;
-    o->enc->bit_rate = (int64_t)std::clamp(bps, 4.0e6, 80.0e6);
+    const double bps = videoBitrate > 0.0 ? videoBitrate
+                                          : std::clamp((double)W * H * fps * 0.10, 4.0e6, 80.0e6);
+    o->enc->bit_rate = (int64_t)bps;
     o->enc->rc_max_rate = o->enc->bit_rate * 3 / 2;
     o->enc->rc_buffer_size = (int)o->enc->bit_rate;
     if (o->fmt->oformat->flags & AVFMT_GLOBALHEADER)
@@ -156,6 +163,8 @@ bool burnVariants(const juce::File &master, const std::vector<Variant> &variants
     o->videoStream = avformat_new_stream(o->fmt, nullptr);
     avcodec_parameters_from_context(o->videoStream->codecpar, o->enc);
     o->videoStream->time_base = o->enc->time_base;
+    if (encoder->id == AV_CODEC_ID_HEVC)
+      o->videoStream->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
     if (ain) {
       o->audioStream = avformat_new_stream(o->fmt, nullptr);
       avcodec_parameters_copy(o->audioStream->codecpar, ain->codecpar);
