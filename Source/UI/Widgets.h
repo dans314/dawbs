@@ -118,8 +118,9 @@ public:
   void setCaption(const juce::String &text, const dawcast::TextStyle &style);
   void setPip(const dawcast::PipSettings &pip, const juce::Image &cameraFrame);
   void setVisualizer(const dawcast::AudioVisualizer *vis) { visualizer = vis; repaint(); }
-  void setPunchZoom(double z) { if (z != punch) { punch = z; repaint(); } }
-  void setBadges(const juce::StringArray &b) { if (b != badges) { badges = b; repaint(); } }
+  /** App template: safe area for text / bubble + the app's UI drawn as guides. */
+  void setPlatform(int p) { if (p != platform) { platform = p; repaint(); } }
+  void setShowGuides(bool g) { if (g != guides) { guides = g; repaint(); } }
   void setWatermark(const juce::String &text, const juce::Image &logo, int corner, float opacity) {
     wmText = text; wmLogo = logo; wmCorner = corner; wmOpacity = opacity; repaint();
   }
@@ -137,8 +138,9 @@ private:
   dawcast::CropBox crop;
   dawcast::PipSettings pip;
   const dawcast::AudioVisualizer *visualizer = nullptr;
-  double punch = 1.0;
-  juce::StringArray badges;
+  int platform = dawcast::kUniversal;
+  bool guides = true;
+  void drawAppGuides(juce::Graphics &, juce::Rectangle<float> frame) const;
   juce::String wmText, titleText;
   int wmCorner = 3;
   float wmOpacity = 0.8f;

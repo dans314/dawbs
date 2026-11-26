@@ -1,0 +1,43 @@
+// HostInfo.mm — the DAW's current project name, read from inside the DAW
+// process (the plugin lives there, so no permission is needed). Must be
+// called on the message thread.
+#import <AppKit/AppKit.h>
+#include "HostInfo.h"
+#include "SessionName.h"
+
+juce::String getHostSessionName() {
+  @autoreleasepool {
+    // 1) A document-based DAW (Logic, GarageBand…) exposes its document.
+    NSDocument *doc = [[NSDocumentController sharedDocumentController] currentDocument];
+    if (doc != nil && doc.fileURL != nil) {
+      const auto n = dawcast::sessionNameFromPath(juce::String::fromUTF8(doc.fileURL.path.UTF8String));
+      if (n.isNotEmpty())
+        return n;
+    }
+    // 2) The biggest visible window that isn't ours: its file or its title.
+    NSWindow *best = nil;
+    CGFloat bestArea = 0;
+    for (NSWindow *w in [NSApp windows]) {
+      if (!w.isVisible || w.title.length == 0)
+        continue;
+      const juce::String t = juce::String::fromUTF8(w.title.UTF8String);
+      if (t.containsIgnoreCase("dawbs") || t.containsIgnoreCase("dawcast"))
+        continue;
+      const CGFloat area = w.frame.size.width * w.frame.size.height;
+      if (area > bestArea) {
+        bestArea = area;
+        best = w;
+      }
+    }
+    if (best != nil) {
+      if (best.representedFilename.length > 0) {
+        const auto n = dawcast::sessionNameFromPath(
+            juce::String::fromUTF8(best.representedFilename.UTF8String));
+        if (n.isNotEmpty())
+          return n;
+      }
+      return dawcast::sessionNameFromTitle(juce::String::fromUTF8(best.title.UTF8String));
+    }
+  }
+  return {};
+}

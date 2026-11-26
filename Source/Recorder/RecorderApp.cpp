@@ -11,6 +11,8 @@
 #include "RecordingBorderWindow.h"
 #include "RegionSelectorWindow.h"
 #include "ScreenRecorder.h"
+#include "VideoFileSource.h"
+#include "Reburn.h"
 #include "../PreviewProtocol.h"
 #include "../Caption.h"
 
@@ -24,7 +26,7 @@
 struct RecorderApp::AudioPumpThread : public juce::Thread {
   AudioPumpThread(AudioReceiver &ar, FFmpegMuxer &fm, EffectsEngine &fx,
                   juce::CriticalSection &lock, double recStartSecs, double sr)
-      : juce::Thread("DawCast Audio Pump"), receiver(ar), muxer(fm), effects(fx),
+      : juce::Thread("DawBS Audio Pump"), receiver(ar), muxer(fm), effects(fx),
         muxerLock(lock), recordingStartSecs(recStartSecs), sampleRate(sr) {}
 
   void run() override {
@@ -144,7 +146,7 @@ struct RecorderApp::Watchdog : public juce::Timer {
     // or the plugin went away: nothing will ever talk to us, so quit.
     if ((!everConnected && secondsWithoutClient > 20) ||
         (everConnected && secondsWithoutClient > 3)) {
-      juce::Logger::writeToLog("DawCastRecorder: no plugin connected, quitting");
+      juce::Logger::writeToLog("DawBSRecorder: no plugin connected, quitting");
       stopTimer();
       app.systemRequestedQuit();
     }
@@ -172,10 +174,10 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   {
     const auto logFile =
         juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-            .getChildFile("Library/Logs/DawCast/recorder.log");
+            .getChildFile("Library/Logs/DawBS/recorder.log");
     logFile.getParentDirectory().createDirectory();
     fileLogger = std::make_unique<juce::FileLogger>(
-        logFile, "DawCastRecorder started (port " + juce::String(ipcPort) + ")",
+        logFile, "DawBSRecorder started (port " + juce::String(ipcPort) + ")",
         512 * 1024);
     juce::Logger::setCurrentLogger(fileLogger.get());
   }
@@ -185,6 +187,7 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   previewRecorder = std::make_unique<ScreenRecorder>();
   cameraRecorder = std::make_unique<CameraRecorder>();
   overlayRecorder = std::make_unique<ScreenRecorder>();
+  videoSource = std::make_unique<VideoFileSource>();
   effects = std::make_unique<EffectsEngine>();
   audioReceiver = std::make_unique<AudioReceiver>();
   ffmpegMuxer = std::make_unique<FFmpegMuxer>();
@@ -340,11 +343,11 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   });
 
   if (!ipcServer->start(ipcPort))
-    juce::Logger::writeToLog("DawCastRecorder: could not listen on port " +
+    juce::Logger::writeToLog("DawBSRecorder: could not listen on port " +
                              juce::String(ipcPort));
   watchdog = std::make_unique<Watchdog>(*this);
 
-  DBG("DawCastRecorder: IPCServer listening on port " + juce::String(ipcPort));
+  DBG("DawBSRecorder: IPCServer listening on port " + juce::String(ipcPort));
 }
 
 void RecorderApp::shutdown() {
@@ -355,6 +358,8 @@ void RecorderApp::shutdown() {
     cameraRecorder->stop();
   if (overlayRecorder)
     overlayRecorder->stopRecording();
+  if (videoSource)
+    videoSource->stop();
   if (recordingActive.load())
     stopCapture();
 
@@ -371,7 +376,7 @@ void RecorderApp::restartForPermission(int delayMs) {
   if (permissionRestartPending || recordingActive.load())
     return;
   permissionRestartPending = true;
-  juce::Logger::writeToLog("DawCastRecorder: no Screen Recording permission, restarting in " +
+  juce::Logger::writeToLog("DawBSRecorder: no Screen Recording permission, restarting in " +
                            juce::String(delayMs) + " ms to re-check");
   juce::Timer::callAfterDelay(delayMs, [this] {
     if (!recordingActive.load())
@@ -394,6 +399,10 @@ void RecorderApp::handleCommand(const juce::String &jsonStr) {
     startCapture(parsed);
   else if (cmd == "stop" && recordingActive.load())
     requestStop();
+  else if (cmd == "pause" && recordingActive.load())
+    pauseCapture();
+  else if (cmd == "resume" && recordingActive.load())
+    resumeCapture();
   else if (cmd == "replay_save" && recordingActive.load() && replaySeconds > 0.0)
     saveReplay();
   else if (cmd == "preview_start")
@@ -478,7 +487,20 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     outputManager->setOutputDirectory(juce::File(outputPath));
 
   // ── 出力ファイルパスを確定 ─────────────────────────────────────
-  currentOutputFile = outputManager->generateOutputFile(useProRes);
+  fileBase = OutputManager::sanitise(json["fileBase"].toString());
+  if (fileBase.isEmpty())
+    fileBase = "Session - DAWBS";
+  const int platform = dawcast::platformFromString(json["platform"].toString().toStdString());
+  const bool tallOut = dawcast::isTallFormat(kOutputWidth, kOutputHeight);
+  perAppExport = platform == dawcast::kAllApps && tallOut &&
+                 static_cast<double>(json["replaySeconds"]) <= 0.0;
+  const bool proResOut = useProRes && !perAppExport;
+  currentOutputFile = outputManager->uniqueFile(fileBase, proResOut ? "mov" : "mp4");
+  masterFile = juce::File();
+  pendingVariants.clear();
+  if (perAppExport) // clean master, finished per app after the take
+    masterFile = currentOutputFile = outputManager->uniqueFile("." + fileBase + " master", "mp4");
+  paused = false;
 
   // ── FFmpegMuxer を開く ─────────────────────────────────────────
   {
@@ -489,7 +511,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.width = kOutputWidth;
     muxSettings.height = kOutputHeight;
     muxSettings.fps = kOutputFps;
-    muxSettings.useProRes = useProRes;
+    muxSettings.useProRes = proResOut;
     muxSettings.framing = json["framing"].toString() == "fill"
                               ? dawcast::Framing::Fill
                               : dawcast::Framing::Fit;
@@ -501,10 +523,30 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     followMouse = muxSettings.followMouse && !fromCamera;
     muxSettings.crop.zoom =
         json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
+    const dawcast::SafeZone zone = dawcast::safeZoneFor(
+        platform == dawcast::kAllApps ? dawcast::kUniversal : platform, kOutputWidth, kOutputHeight);
     const juce::String overlaySrc = json["overlaySource"].toString();
-    const int overlayKind = overlaySrc == "camera" ? (fromCamera ? 0 : 1)
-                            : (overlaySrc == "window" || overlaySrc == "display") ? 2
-                                                                                  : 0;
+    const juce::File overlayFile(json["overlayFile"].toString());
+    int overlayKind = overlaySrc == "camera" ? (fromCamera ? 0 : 1)
+                      : (overlaySrc == "window" || overlaySrc == "display") ? 2
+                      : overlaySrc == "image" ? 3
+                      : overlaySrc == "video" ? 4
+                                              : 0;
+    overlayStillImage = {};
+    recordingVideoFile = juce::File();
+    if (overlayKind == 3) {
+      overlayStillImage = overlayFile.existsAsFile()
+                              ? juce::ImageFileFormat::loadFrom(overlayFile).convertedToFormat(
+                                    juce::Image::ARGB)
+                              : juce::Image();
+      if (!overlayStillImage.isValid())
+        overlayKind = 0;
+    } else if (overlayKind == 4) {
+      if (overlayFile.existsAsFile())
+        recordingVideoFile = overlayFile;
+      else
+        overlayKind = 0;
+    }
     recordingOverlayKind = overlayKind;
     recordingOverlayMode = overlaySrc;
     recordingOverlayWindow =
@@ -518,6 +560,12 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
         json.hasProperty("pipSize") ? static_cast<double>(json["pipSize"]) : 0.3;
     muxSettings.pip.circle =
         json.hasProperty("pipCircle") ? static_cast<bool>(json["pipCircle"]) : true;
+    if (zone.active()) {
+      muxSettings.pip.safeTop = zone.top;
+      muxSettings.pip.safeBottom = zone.bottom;
+      muxSettings.pip.safeLeft = zone.left;
+      muxSettings.pip.safeRight = zone.right;
+    }
     recordingPip = muxSettings.pip.enabled;
     recordingFromCamera = fromCamera;
     recordingCameraId = json["cameraId"].toString().toStdString();
@@ -544,55 +592,102 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                                 ? (float)static_cast<double>(json["watermarkOpacity"])
                                 : 0.8f;
       const int W = kOutputWidth, H = kOutputHeight;
-      muxSettings.overlay = renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
-        dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity);
-        dawcast::drawCaption(g, r, W, H, caption, style);
-      });
-
-      // Title card for the first seconds.
       const juce::String title = json["titleText"].toString();
       const double titleSecs = static_cast<double>(json["titleSeconds"]);
-      if (title.trim().isNotEmpty() && titleSecs > 0.0) {
-        muxSettings.titleOverlay = renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
-          dawcast::drawTitleCard(g, r, W, H, title, style);
+      const bool hasTitle = title.trim().isNotEmpty() && titleSecs > 0.0;
+      auto staticLayer = [&](const dawcast::SafeZone &z) {
+        return renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
+          dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity, z);
+          dawcast::drawCaption(g, r, W, H, caption, style, z);
         });
-        muxSettings.titleSeconds = titleSecs;
+      };
+      auto titleLayer = [&](const dawcast::SafeZone &z) {
+        return hasTitle ? renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
+          dawcast::drawTitleCard(g, r, W, H, title, style, z);
+        })
+                        : nullptr;
+      };
+      const double fade = static_cast<double>(json["fadeSeconds"]);
+      if (perAppExport) {
+        // Master stays clean; each app gets its own text layer afterwards.
+        for (int app : {dawcast::kTikTok, dawcast::kReels, dawcast::kShorts}) {
+          const auto z = dawcast::safeZoneFor(app, W, H);
+          Reburn::Variant v;
+          v.output = outputManager->uniqueFile(fileBase + " - " + dawcast::platformLabel(app), "mp4");
+          v.overlay = staticLayer(z);
+          v.titleOverlay = titleLayer(z);
+          v.titleSeconds = hasTitle ? titleSecs : 0.0;
+          v.fadeInSeconds = v.fadeOutSeconds = fade;
+          pendingVariants.push_back(v);
+        }
+      } else {
+        muxSettings.overlay = staticLayer(zone);
+        if (hasTitle) {
+          muxSettings.titleOverlay = titleLayer(zone);
+          muxSettings.titleSeconds = titleSecs;
+        }
       }
     }
     muxSettings.fadeInSeconds = static_cast<double>(json["fadeSeconds"]);
     fadeSeconds = muxSettings.fadeInSeconds;
     bestPartSeconds = static_cast<double>(json["bestPartSeconds"]);
 
-    // Audio-synced layers: visualizer, zoom punches, live badges.
+    // Audio-synced visualizer.
     {
       EffectsEngine::Config fx;
       fx.visualizer.style = static_cast<int>(json["visStyle"]);
       fx.visualizer.position = static_cast<int>(json["visPosition"]);
       if (json.hasProperty("visColour"))
         fx.visualizer.colour = (uint32_t)json["visColour"].toString().getHexValue64();
-      fx.punch.mode = static_cast<int>(json["punchMode"]);
-      fx.bpmBadge = static_cast<bool>(json["bpmBadge"]);
-      fx.customBadge = json["customBadge"].toString();
       fx.sampleRate = muxSettings.sampleRate;
-      effects->configure(fx, audioReceiver.get());
+      effects->configure(fx);
       if (effects->needsFrames())
         muxSettings.frameEffects = [this](uint8_t *c, int st, int w, int h, double t) {
           effects->draw(c, st, w, h, t);
         };
-      if (effects->needsPunch())
-        muxSettings.punchZoomAt = [this](double t) { return effects->zoomAt(t); };
     }
+    muxSettings.pip.layout = 0; // bubble
 
-    // Overlay layout: bubble or split.
-    muxSettings.pip.layout = json["overlayLayout"].toString() == "split" ? 1 : 0;
-    if (muxSettings.pip.layout == 1)
-      muxSettings.pip.fit = false;
+    // WAV of exactly what goes into the video (and the replay audio ring).
+    exportWav = static_cast<bool>(json["exportWav"]);
+    {
+      const juce::ScopedLock wl(wavLock);
+      wavWriter.reset();
+      currentWavFile = juce::File();
+      replayAudio.setSize(0, 0);
+      replayAudioPos = 0;
+      replayAudioFilled = 0;
+    }
+    if (exportWav) {
+      const double replayLen = static_cast<double>(json["replaySeconds"]);
+      if (replayLen > 0.0) {
+        const juce::ScopedLock wl(wavLock);
+        replayAudio.setSize(DawCastShm::kNumChannels,
+                            (int)(muxSettings.sampleRate * (replayLen + 15.0)));
+        replayAudio.clear();
+      } else {
+        currentWavFile = outputManager->uniqueFile(fileBase, "wav");
+        juce::WavAudioFormat wav;
+        auto stream = std::make_unique<juce::FileOutputStream>(currentWavFile);
+        if (stream->openedOk()) {
+          if (auto *w = wav.createWriterFor(stream.get(), muxSettings.sampleRate,
+                                            (unsigned)DawCastShm::kNumChannels, 24, {}, 0)) {
+            stream.release(); // owned by the writer now
+            const juce::ScopedLock wl(wavLock);
+            wavWriter.reset(w);
+          }
+        }
+        if (!wavWriter)
+          currentWavFile = juce::File();
+      }
+      muxSettings.audioTap = [this](const juce::AudioBuffer<float> &b) { tapAudio(b); };
+    }
 
     // Instant replay: record into rolling MPEG-TS segments instead of a take.
     replaySeconds = static_cast<double>(json["replaySeconds"]);
     if (replaySeconds > 0.0) {
       replayDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                      .getChildFile("DawCastReplay_" + juce::String(juce::Time::currentTimeMillis()));
+                      .getChildFile("DawBSReplay_" + juce::String(juce::Time::currentTimeMillis()));
       replayDir.createDirectory();
       replaySegments.clear();
       replaySegmentIndex = 0;
@@ -613,6 +708,11 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       ipcServer->sendStatus(
           R"({"status":"error","reason":"muxer open failed"})");
       return;
+    }
+    if (overlayKind == 3 && overlayStillImage.isValid()) {
+      const juce::Image::BitmapData bd(overlayStillImage, juce::Image::BitmapData::readOnly);
+      ffmpegMuxer->updatePipFrame(bd.data, bd.lineStride, overlayStillImage.getWidth(),
+                                  overlayStillImage.getHeight());
     }
   }
 
@@ -661,11 +761,12 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   }
   updateCamera();        // camera as main source and/or overlay
   updateOverlayStream(); // window / screen overlay
+  updateVideoSource();   // video file overlay
   // region モード時のみ録画中の枠インジケータを表示する
   if (modeStr == "region" && regionW > 0 && regionH > 0 && recordingBorder)
     recordingBorder->show(regionX, regionY, regionW, regionH);
   ipcServer->sendStatus(R"({"status":"recording"})");
-  DBG("DawCastRecorder: recording started → " +
+  DBG("DawBSRecorder: recording started → " +
       currentOutputFile.getFullPathName());
 }
 
@@ -720,13 +821,14 @@ void RecorderApp::saveReplay() {
   if (done.empty())
     return;
   replaySaving = true;
-  const auto out = outputManager->generateOutputFile(false).getSiblingFile(
-      "DawCast_Replay_" + juce::Time::getCurrentTime().formatted("%Y-%m-%d_%H%M%S") + ".mp4");
+  const auto out = outputManager->uniqueFile(fileBase + " - REPLAY", "mp4");
   const double secs = replaySeconds;
   juce::Thread::launch([this, done, out, secs] {
     const double total = ClipTools::totalDuration(done);
     const bool ok = ClipTools::joinAndTrim(done, out, juce::jmax(0.0, total - secs), secs);
     juce::MessageManager::callAsync([this, ok, out] {
+      if (ok && exportWav) // same length as the clip, from the lossless ring
+        writeReplayWav(out.withFileExtension("wav"), ClipTools::totalDuration({out}));
       replaySaving = false;
       juce::DynamicObject::Ptr obj(new juce::DynamicObject());
       obj->setProperty("status", ok ? "replay_saved" : "error");
@@ -770,11 +872,18 @@ void RecorderApp::stopCapture() {
     if (ffmpegMuxer)
       ffmpegMuxer->close();
   }
+  {
+    const juce::ScopedLock wl(wavLock);
+    wavWriter.reset(); // finishes the WAV header
+  }
+  paused = false;
   recordingFromCamera = false;
   recordingPip = false;
   recordingOverlayKind = 0;
+  recordingVideoFile = juce::File();
   updateCamera();
   updateOverlayStream();
+  updateVideoSource();
 
   // Replay buffer: nothing to keep, just clean up the segments.
   if (replaySeconds > 0.0) {
@@ -792,47 +901,212 @@ void RecorderApp::stopCapture() {
   const double tookSeconds = ffmpegMuxer ? ffmpegMuxer->getLastDurationSeconds() : 0.0;
   if (tookSeconds < 0.1) {
     currentOutputFile.deleteFile();
-    juce::Logger::writeToLog("DawCastRecorder: empty take discarded");
+    currentWavFile.deleteFile();
+    juce::Logger::writeToLog("DawBSRecorder: empty take discarded");
     if (ipcServer)
       ipcServer->sendStatus(R"({"status":"error","reason":"no_video_frames"})");
     return;
   }
-  juce::Logger::writeToLog("DawCastRecorder: take saved (" +
+  juce::Logger::writeToLog("DawBSRecorder: take saved (" +
                            juce::String(tookSeconds, 1) + " s) " +
                            currentOutputFile.getFullPathName());
 
-  // 完了通知: {"status":"done","path":"..."} をプラグインへ返す
-  if (ipcServer) {
-    juce::DynamicObject::Ptr obj(new juce::DynamicObject());
-    obj->setProperty("status", juce::var(juce::String("done")));
-    obj->setProperty("path", juce::var(currentOutputFile.getFullPathName()));
-    ipcServer->sendStatus(juce::JSON::toString(juce::var(obj.get())));
+  if (perAppExport) {
+    finishPerApp(tookSeconds);
+    return;
   }
+  juce::StringArray extra;
+  if (currentWavFile.existsAsFile())
+    extra.add(currentWavFile.getFileName());
+  reportDone(currentOutputFile, extra);
+  makeBestPart(currentOutputFile, tookSeconds, ffmpegMuxer->getLastEnergyLog(),
+               currentWavFile.existsAsFile() ? currentWavFile : juce::File());
+}
 
-  // Best part: cut the loudest N seconds into its own clip (no re-encode).
-  if (bestPartSeconds > 0.0 && tookSeconds > bestPartSeconds + 2.0) {
-    const auto energy = ffmpegMuxer->getLastEnergyLog();
-    const double start = ClipTools::loudestWindow(energy, 0.5, bestPartSeconds);
-    const auto take = currentOutputFile;
-    const auto out = take.getSiblingFile(take.getFileNameWithoutExtension() + "_best" +
-                                         juce::String((int)bestPartSeconds) +
-                                         take.getFileExtension());
-    const double len = bestPartSeconds;
-    juce::Thread::launch([this, take, out, start, len] {
-      const bool ok = ClipTools::joinAndTrim({take}, out, start, len);
-      juce::MessageManager::callAsync([this, ok, out] {
-        if (!ok || !ipcServer)
-          return;
-        juce::DynamicObject::Ptr o(new juce::DynamicObject());
-        o->setProperty("status", "best_saved");
-        o->setProperty("path", out.getFullPathName());
-        ipcServer->sendStatus(juce::JSON::toString(juce::var(o.get()), true));
-      });
+void RecorderApp::reportDone(const juce::File &take, const juce::StringArray &extra) {
+  if (!ipcServer)
+    return;
+  juce::DynamicObject::Ptr obj(new juce::DynamicObject());
+  obj->setProperty("status", "done");
+  obj->setProperty("path", take.getFullPathName());
+  juce::Array<juce::var> names;
+  for (const auto &e : extra)
+    names.add(e);
+  obj->setProperty("extra", names);
+  ipcServer->sendStatus(juce::JSON::toString(juce::var(obj.get()), true));
+}
+
+// Best part: cut the loudest N seconds into its own clip (no re-encode),
+// plus the matching stretch of the WAV.
+void RecorderApp::makeBestPart(const juce::File &take, double tookSeconds,
+                               const std::vector<float> &energy, const juce::File &wavSource) {
+  if (bestPartSeconds <= 0.0 || tookSeconds <= bestPartSeconds + 2.0)
+    return;
+  const double start = ClipTools::loudestWindow(energy, 0.5, bestPartSeconds);
+  const double len = bestPartSeconds;
+  const auto out = outputManager->uniqueFile(take.getFileNameWithoutExtension() + " - BEST " +
+                                                 juce::String((int)len) + "s",
+                                             take.getFileExtension().substring(1));
+  juce::Thread::launch([this, take, out, start, len, wavSource] {
+    const bool ok = ClipTools::joinAndTrim({take}, out, start, len);
+    if (ok && wavSource.existsAsFile()) {
+      // The clip starts on the keyframe at or before `start`: match its length.
+      const double clipLen = ClipTools::totalDuration({out});
+      const double end = start + len;
+      writeWavSection(wavSource, out.withFileExtension("wav"),
+                      juce::jmax(0.0, end - clipLen), clipLen);
+    }
+    juce::MessageManager::callAsync([this, ok, out] {
+      if (!ok || !ipcServer)
+        return;
+      juce::DynamicObject::Ptr o(new juce::DynamicObject());
+      o->setProperty("status", "best_saved");
+      o->setProperty("path", out.getFullPathName());
+      ipcServer->sendStatus(juce::JSON::toString(juce::var(o.get()), true));
     });
-  }
+  });
+}
 
-  DBG("DawCastRecorder: recording stopped → " +
-      currentOutputFile.getFullPathName());
+// One file per app: burn each app's text layer onto the clean master.
+void RecorderApp::finishPerApp(double tookSeconds) {
+  const auto master = masterFile;
+  const auto variants = pendingVariants;
+  const auto wav = currentWavFile;
+  const auto energy = ffmpegMuxer->getLastEnergyLog();
+  const auto base = fileBase;
+  if (ipcServer)
+    ipcServer->sendStatus(R"({"status":"processing","what":"Making the TikTok, Reels and Shorts versions..."})");
+  juce::Thread::launch([this, master, variants, wav, tookSeconds, energy, base] {
+    int lastPct = -1;
+    const bool ok = Reburn::burnVariants(master, variants, {}, [&](float p) {
+      const int pct = (int)(p * 100.0f);
+      if (pct / 10 != lastPct / 10) {
+        lastPct = pct;
+        juce::MessageManager::callAsync([this, pct] {
+          if (ipcServer)
+            ipcServer->sendStatus("{\"status\":\"processing\",\"what\":\"Making the app versions... " +
+                                  juce::String(pct) + "%\"}");
+        });
+      }
+    });
+    juce::MessageManager::callAsync([this, ok, master, variants, wav, tookSeconds, energy, base] {
+      if (!ok) { // keep the clean master rather than lose the take
+        const auto kept = outputManager->uniqueFile(base, "mp4");
+        master.moveFileTo(kept);
+        if (ipcServer)
+          ipcServer->sendStatus(R"({"status":"error","reason":"per_app_failed"})");
+        reportDone(kept, {});
+        return;
+      }
+      master.deleteFile();
+      juce::StringArray extra;
+      for (size_t i = 1; i < variants.size(); ++i)
+        if (variants[i].output.existsAsFile())
+          extra.add(variants[i].output.getFileName());
+      if (wav.existsAsFile())
+        extra.add(wav.getFileName());
+      reportDone(variants.front().output, extra);
+      for (size_t i = 0; i < variants.size(); ++i)
+        if (variants[i].output.existsAsFile())
+          makeBestPart(variants[i].output, tookSeconds, energy,
+                       i == 0 && wav.existsAsFile() ? wav : juce::File());
+    });
+  });
+}
+
+// ─── Pause / resume ──────────────────────────────────────────────
+
+void RecorderApp::pauseCapture() {
+  if (paused || replaySeconds > 0.0 || fadingOut)
+    return;
+  paused = true;
+  {
+    juce::ScopedLock sl(muxerLock);
+    ffmpegMuxer->pause(hostNowSeconds());
+  }
+  ipcServer->sendStatus(R"({"status":"paused"})");
+}
+
+void RecorderApp::resumeCapture() {
+  if (!paused)
+    return;
+  paused = false;
+  {
+    juce::ScopedLock sl(muxerLock);
+    ffmpegMuxer->resume(hostNowSeconds());
+  }
+  ipcServer->sendStatus(R"({"status":"resumed"})");
+}
+
+// ─── WAV export ──────────────────────────────────────────────────
+
+void RecorderApp::tapAudio(const juce::AudioBuffer<float> &b) {
+  const juce::ScopedLock wl(wavLock);
+  if (wavWriter)
+    wavWriter->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+  if (replayAudio.getNumSamples() > 0) {
+    const int len = replayAudio.getNumSamples();
+    const int chans = juce::jmin(replayAudio.getNumChannels(), b.getNumChannels());
+    for (int i = 0; i < b.getNumSamples(); ++i) {
+      for (int ch = 0; ch < chans; ++ch)
+        replayAudio.setSample(ch, replayAudioPos, b.getSample(ch, i));
+      replayAudioPos = (replayAudioPos + 1) % len;
+    }
+    replayAudioFilled = juce::jmin<juce::int64>(len, replayAudioFilled + b.getNumSamples());
+  }
+}
+
+bool RecorderApp::writeReplayWav(const juce::File &dest, double seconds) {
+  juce::AudioBuffer<float> clip;
+  {
+    const juce::ScopedLock wl(wavLock);
+    const int len = replayAudio.getNumSamples();
+    if (len == 0 || replayAudioFilled == 0 || seconds <= 0.0)
+      return false;
+    const int n = (int)juce::jmin<juce::int64>(replayAudioFilled,
+                                               (juce::int64)(seconds * currentSampleRate));
+    clip.setSize(replayAudio.getNumChannels(), n);
+    for (int i = 0; i < n; ++i)
+      for (int ch = 0; ch < clip.getNumChannels(); ++ch)
+        clip.setSample(ch, i, replayAudio.getSample(ch, (replayAudioPos - n + i + len) % len));
+  }
+  dest.deleteFile();
+  juce::WavAudioFormat wav;
+  auto stream = std::make_unique<juce::FileOutputStream>(dest);
+  if (!stream->openedOk())
+    return false;
+  std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(
+      stream.get(), currentSampleRate, (unsigned)clip.getNumChannels(), 24, {}, 0));
+  if (!w)
+    return false;
+  stream.release();
+  return w->writeFromAudioSampleBuffer(clip, 0, clip.getNumSamples());
+}
+
+bool RecorderApp::writeWavSection(const juce::File &source, const juce::File &dest,
+                                  double start, double length) {
+  juce::WavAudioFormat wav;
+  std::unique_ptr<juce::AudioFormatReader> r(
+      wav.createReaderFor(new juce::FileInputStream(source), true));
+  if (!r)
+    return false;
+  const auto from = (juce::int64)(start * r->sampleRate);
+  const auto n = (int)juce::jmin<juce::int64>((juce::int64)(length * r->sampleRate),
+                                              r->lengthInSamples - from);
+  if (n <= 0)
+    return false;
+  juce::AudioBuffer<float> buf((int)r->numChannels, n);
+  r->read(&buf, 0, n, from, true, true);
+  dest.deleteFile();
+  auto stream = std::make_unique<juce::FileOutputStream>(dest);
+  if (!stream->openedOk())
+    return false;
+  std::unique_ptr<juce::AudioFormatWriter> w(
+      wav.createWriterFor(stream.get(), r->sampleRate, r->numChannels, 24, {}, 0));
+  if (!w)
+    return false;
+  stream.release();
+  return w->writeFromAudioSampleBuffer(buf, 0, n);
 }
 
 // ─── Live preview ─────────────────────────────────────────────────
@@ -847,7 +1121,9 @@ void RecorderApp::startPreview(const juce::var &json) {
     const juce::String ov = json["overlaySource"].toString();
     previewOverlayKind = ov == "camera" ? (mode == "camera" ? 0 : 1)
                          : (ov == "window" || ov == "display") ? 2
-                                                               : 0;
+                         : ov == "video" ? 4
+                                         : 0;
+    previewVideoFile = ov == "video" ? juce::File(json["overlayFile"].toString()) : juce::File();
     previewOverlayMode = ov;
     previewOverlayWindow =
         static_cast<uint32_t>(static_cast<juce::int64>(json["overlayWindowId"]));
@@ -861,7 +1137,8 @@ void RecorderApp::startPreview(const juce::var &json) {
     previewFromCamera = true;
     updateCamera();
     updateOverlayStream();
-    juce::Logger::writeToLog("DawCastRecorder: camera preview");
+    updateVideoSource();
+    juce::Logger::writeToLog("DawBSRecorder: camera preview");
     return;
   }
   previewFromCamera = false;
@@ -889,11 +1166,12 @@ void RecorderApp::startPreview(const juce::var &json) {
       previewRecorder->startRecording(captureMode, DawCastPreview::kFps,
                                       DawCastPreview::kMaxWidth, /*height=*/0,
                                       appTarget, {});
-      juce::Logger::writeToLog("DawCastRecorder: preview started (" + mode + ")");
+      juce::Logger::writeToLog("DawBSRecorder: preview started (" + mode + ")");
     }
   }
   updateCamera();        // camera overlay thumbnail on/off
   updateOverlayStream(); // window / screen overlay thumbnail
+  updateVideoSource();   // video file overlay thumbnail
 }
 
 void RecorderApp::stopPreview() {
@@ -905,8 +1183,36 @@ void RecorderApp::stopPreview() {
   previewFromCamera = false;
   previewPip = false;
   previewOverlayKind = 0;
+  previewVideoFile = juce::File();
   updateCamera();
   updateOverlayStream();
+  updateVideoSource();
+}
+
+void RecorderApp::updateVideoSource() {
+  if (!videoSource)
+    return;
+  const bool rec = recordingActive.load() && recordingOverlayKind.load() == 4 &&
+                   recordingVideoFile.existsAsFile();
+  const bool prev = previewOverlayKind.load() == 4 && previewVideoFile.existsAsFile();
+  if (!rec && !prev) {
+    videoSource->stop();
+    return;
+  }
+  const juce::File file = rec ? recordingVideoFile : previewVideoFile;
+  videoSource->start(file, 960, [this](const uint8_t *bgra, int stride, int w, int h) {
+    if (recordingActive.load() && recordingOverlayKind.load() == 4) {
+      juce::ScopedLock sl(muxerLock);
+      ffmpegMuxer->updatePipFrame(bgra, stride, w, h);
+    }
+    if (previewOverlayKind.load() == 4) {
+      const double now = juce::Time::getMillisecondCounterHiRes();
+      if (now - lastPipPreviewMs.load() >= 1000.0 / DawCastPreview::kFps) {
+        lastPipPreviewMs = now;
+        sendPreviewFrame(bgra, stride, w, h, true);
+      }
+    }
+  });
 }
 
 void RecorderApp::updateOverlayStream() {
@@ -934,7 +1240,7 @@ void RecorderApp::updateOverlayStream() {
   }
   // 30 fps, ~1280 px wide is plenty for an overlay box.
   overlayRecorder->startRecording(captureMode, 30, 1280, 0, target, {});
-  juce::Logger::writeToLog("DawCastRecorder: overlay stream " + key);
+  juce::Logger::writeToLog("DawBSRecorder: overlay stream " + key);
 }
 
 void RecorderApp::updateCamera() {

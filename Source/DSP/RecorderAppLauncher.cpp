@@ -55,7 +55,7 @@ bool RecorderAppLauncher::launch() {
   const juce::StringArray args{"/usr/bin/open", "-n", "-g",
                                app.getFullPathName(), "--args", "--port",
                                juce::String(port)};
-  juce::Logger::writeToLog("DawCastPlugin: launching recorder " +
+  juce::Logger::writeToLog("DawBS: launching recorder " +
                            app.getFullPathName() + " on port " +
                            juce::String(port));
   running = recorderProcess.start(args);
@@ -82,9 +82,9 @@ bool RecorderAppLauncher::isRunning() const noexcept { return running; }
 
 juce::File RecorderAppLauncher::findRecorderApp() const {
   // ── 優先: CFBundle API でプラグインバンドルを特定 ────────────
-  // DAW にロードされた VST3/AU バンドル（com.auditive.dawcast）を探す。
+  // DAW にロードされた VST3/AU バンドル（com.auditive.dawbs）を探す。
   if (CFBundleRef bundle =
-          CFBundleGetBundleWithIdentifier(CFSTR("com.auditive.dawcast"))) {
+          CFBundleGetBundleWithIdentifier(CFSTR("com.auditive.dawbs"))) {
     if (CFURLRef url = CFBundleCopyBundleURL(bundle)) {
       std::array<UInt8, PATH_MAX> path{};
       const bool ok = CFURLGetFileSystemRepresentation(
@@ -96,7 +96,7 @@ juce::File RecorderAppLauncher::findRecorderApp() const {
                               path.data()))) // NOSONAR - UInt8→char* read-only
                                              // reinterpret is safe
             .getChildFile("Contents/Resources/"
-                          "DawCastRecorder.app");
+                          "DawBSRecorder.app");
     }
   }
 
@@ -107,5 +107,5 @@ juce::File RecorderAppLauncher::findRecorderApp() const {
   return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
       .getParentDirectory()
       .getParentDirectory()
-      .getChildFile("Resources/DawCastRecorder.app");
+      .getChildFile("Resources/DawBSRecorder.app");
 }

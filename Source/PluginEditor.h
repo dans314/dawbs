@@ -5,20 +5,23 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 /**
- * DawCastEditor — Goodhertz-style panel layout in haint blue.
+ * DawBS editor — Goodhertz-style panel layout in haint blue.
  *
  *  ┌──────── LEFT ────────┬ BAND ┬──────── RIGHT (paged) ──┐
- *  │ LIVE PREVIEW + box   │ DAW  │ RECORD: format, quality, │
- *  │                      │ CAST │   framing, source, DAW,  │
- *  │──────────────────────│ time │   replay, best part, save│
+ *  │ LIVE PREVIEW + box ⤢ │ DAW  │ RECORD: format, quality, │
+ *  │                      │  BS  │   framing, crop, source, │
+ *  │──────────────────────│ time │   countdown, auto        │
  *  │ OUTPUT preview +     │  ●   │ LAYERS: overlay, visual, │
- *  │ size, status, link   │ L R  │   punch, badges, mark    │
- *  │                      │meter │ TEXT: caption, font,     │
- *  │                      │      │   place, title, fades    │
- *  │                      │      │ [RECORD][LAYERS][TEXT]   │
+ *  │ size, status, link   │ ❚❚   │   watermark              │
+ *  │                      │ L R  │ TEXT: caption…  EXPORT:  │
+ *  │                      │meter │   apps, name, save, wav, │
+ *  │                      │      │   replay, best part      │
+ *  │                      │      │ [REC][LAYERS][TEXT][EXP] │
  *  ├──────────────────────┴──────┴──────────────────────────┤
- *  │ footer: version · sample rate · output · status        │
+ *  │ footer: version · sample rate · bpm · status           │
  *  └─────────────────────────────────────────────────────────┘
+ * Everything lives in a fixed 960 x 640 "content" component that is scaled
+ * to the window, so the whole UI resizes from the corner.
  */
 class DawCastEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
@@ -28,25 +31,40 @@ public:
   void paint(juce::Graphics &) override;
   void resized() override;
 
-private:
-  enum Page { kRecordPage = 0, kLayersPage = 1, kTextPage = 2 };
+  static constexpr int kBaseW = 960, kBaseH = 640;
 
+private:
+  enum Page { kRecordPage = 0, kLayersPage = 1, kTextPage = 2, kExportPage = 3 };
+
+  /** Unscaled panel; the editor scales it to fit the window. */
+  struct Content : juce::Component {
+    explicit Content(DawCastEditor &e) : owner(e) {}
+    void paint(juce::Graphics &g) override { owner.paintContent(g); }
+    DawCastEditor &owner;
+  };
+  struct PreviewWindow;
+
+  void paintContent(juce::Graphics &);
+  void layoutContent();
   void timerCallback() override;
   void slowUpdate();
   void onRecordButton();
   void refreshPreview();
+  void applyPreviewState(dawcast::ui::LivePreview &live, dawcast::ui::FramePreview &out);
   void showFolderMenu();
   void updateFolderButton();
   void updateSourceDetail();
   void applyCaptureIndex(int index);
   void applyOverlayIndex(int index);
+  void chooseOverlayFile(bool video);
   void openStylePanel();
   void chooseLogo();
   void setPage(int page);
   void editQuick(const std::function<void(dawcast::QuickEdits &)> &change);
-  juce::StringArray currentBadges() const;
+  void setCropFromUi(const dawcast::CropBox &b);
+  void togglePopout();
 
-  enum class PendingMenu { None, Window, Camera, OverlayWindow, OverlayCamera };
+  enum class PendingMenu { None, Window, Camera, OverlayCamera };
   void requestMenu(PendingMenu which);
   void showSourceMenu(PendingMenu which);
 
@@ -55,35 +73,37 @@ private:
 
   DawCastProcessor &processorRef;
   dawcast::ui::PanelLookAndFeel lookAndFeel; // must outlive the children
+  Content content{*this};
+  juce::TooltipWindow tooltipWindow{&content, 500};
 
   // Left panel
   dawcast::ui::LivePreview livePreview;
   dawcast::ui::FramePreview outputPreview;
   dawcast::ui::TextLink showTakeLink{"SHOW IN FINDER"};
+  dawcast::ui::TextLink popoutLink{juce::String::fromUTF8("\xe2\xa4\xa2 BIGGER PREVIEW")};
 
   // Centre band
   dawcast::ui::RecordButton recordButton;
+  dawcast::ui::TextLink pauseLink{juce::String::fromUTF8("\xe2\x9d\x9a\xe2\x9d\x9a PAUSE"), true};
   dawcast::ui::LevelMeter levelMeter;
 
   // Page tabs
-  dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Text"}};
+  dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Text", "Export"}};
   int page = kRecordPage;
 
   // ── RECORD page
   juce::OwnedArray<dawcast::ui::FormatTile> formatTiles;
   dawcast::ui::SegmentedControl qualityControl{{"720p", "1080p", "2K", "4K"}};
   dawcast::ui::SegmentedControl framingControl{{"Focus", "Follow", "Fit"}};
-  dawcast::ui::SegmentedControl captureControl{{"Screen", "DAW", "Window", "Camera"}};
+  juce::Slider cropXSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+  juce::Slider cropYSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+  dawcast::ui::SegmentedControl captureControl{{"DAW", "Screen", "Window", "Camera"}};
   dawcast::ui::TextLink sourceDetail{""};
+  dawcast::ui::SegmentedControl countdownControl{{"Instant", "3s", "5s", "10s"}};
   dawcast::ui::ToggleTag followDawTag{"START + STOP WITH THE DAW"};
-  dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};
-  dawcast::ui::SegmentedControl bestPartControl{{"Off", "15s", "30s", "60s"}};
-  dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
-  dawcast::ui::OutlineButton folderButton{"", true};
 
   // ── LAYERS page
-  dawcast::ui::SegmentedControl overlaySourceControl{{"Off", "Camera", "Window", "Screen"}};
-  dawcast::ui::SegmentedControl overlayLayoutControl{{"Bubble", "Split"}};
+  dawcast::ui::SegmentedControl overlaySourceControl{{"Off", "Camera", "Image", "Video"}};
   dawcast::ui::SegmentedControl overlayShapeControl{{"Circle", "Box"}};
   dawcast::ui::SegmentedControl overlayCornerControl{{"TL", "TR", "BL", "BR"}};
   dawcast::ui::SegmentedControl overlaySizeControl{{"S", "M", "L"}};
@@ -91,9 +111,6 @@ private:
   dawcast::ui::SegmentedControl visStyleControl{{"Off", "Bars", "Wave", "Pulse"}};
   dawcast::ui::SegmentedControl visPositionControl{{"Bottom", "Middle", "Top"}};
   dawcast::ui::SwatchRow visSwatches;
-  dawcast::ui::SegmentedControl punchControl{{"Off", "Kicks", "Beats", "Bars"}};
-  dawcast::ui::ToggleTag bpmTag{"BPM"};
-  juce::TextEditor badgeEditor;
   juce::TextEditor watermarkEditor;
   dawcast::ui::OutlineButton logoButton{"LOGO", false};
   dawcast::ui::SegmentedControl watermarkCornerControl{{"TL", "TR", "BL", "BR"}};
@@ -107,18 +124,28 @@ private:
   dawcast::ui::SegmentedControl titleSecondsControl{{"Off", "1s", "2s", "3s"}};
   dawcast::ui::SegmentedControl fadeControl{{"Off", "0.5s", "1s", "2s"}};
 
+  // ── EXPORT page
+  dawcast::ui::SegmentedControl appsControl{{"Any app", "TikTok", "Reels", "Shorts", "All 3"}};
+  juce::TextEditor nameEditor;
+  dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
+  dawcast::ui::OutlineButton folderButton{"", true};
+  dawcast::ui::ToggleTag wavTag{"ALSO SAVE THE AUDIO AS A WAV"};
+  dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};
+  dawcast::ui::SegmentedControl bestPartControl{{"Off", "15s", "30s", "60s"}};
+
   std::unique_ptr<juce::FileChooser> fileChooser;
+  std::unique_ptr<PreviewWindow> popout;
   dawcast::AudioVisualizer previewVis;
   std::vector<float> previewSamples;
   juce::Image logoImage;
-  juce::String logoPath;
-  int lastKickTick = -1000;
+  juce::String logoPath, autoNameShown;
+  juce::int64 countdownEndMs = 0; ///< > 0 while counting down to a take
 
-  // Layout / painted state
+  // Layout / painted state (content coordinates)
   juce::Rectangle<int> leftPanel, bandArea, rightPanel, footerArea, tabsArea,
       previewHeaderArea, previewHintArea, outputHeaderArea, outputInfoArea,
       statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea;
-  juce::Array<std::pair<juce::String, juce::Rectangle<int>>> rowLabels;
+  juce::Array<std::pair<juce::String, juce::Rectangle<int>>> rowLabels, rowHints, smallLabels;
   juce::Array<int> rowRules;
   juce::String timeText{"00:00:00"}, hintText, statusText;
   bool statusIsError = false;

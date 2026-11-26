@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "PreviewProtocol.h"
+#include "HostInfo.h"
+#include "SessionName.h"
 #include <CoreFoundation/CoreFoundation.h>
 
 namespace {
@@ -17,23 +19,23 @@ DawCastProcessor::DawCastProcessor()
               .withInput("Input", juce::AudioChannelSet::stereo(), true)
               .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
   outputPath = juce::File::getSpecialLocation(juce::File::userMoviesDirectory)
-                   .getChildFile("DawCast")
+                   .getChildFile("DawBS")
                    .getFullPathName();
 
-  // Log to ~/Library/Logs/DawCast/plugin.log (shared by all instances).
+  // Log to ~/Library/Logs/DawBS/plugin.log (shared by all instances).
   if (pluginInstanceCount.fetch_add(1) == 0 &&
       juce::Logger::getCurrentLogger() == nullptr) {
     const auto logFile =
         juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-            .getChildFile("Library/Logs/DawCast/plugin.log");
+            .getChildFile("Library/Logs/DawBS/plugin.log");
     logFile.getParentDirectory().createDirectory();
     pluginLogger().reset(new juce::FileLogger(
-        logFile, "DawCast plugin loaded in " + getHostBundleID(), 512 * 1024));
+        logFile, "DawBS plugin loaded in " + getHostBundleID(), 512 * 1024));
     juce::Logger::setCurrentLogger(pluginLogger().get());
   }
 
   ipcClient.setStatusCallback([this, aliveFlag = alive](const juce::String &json) {
-    juce::Logger::writeToLog("DawCastPlugin: status from recorder: " + json);
+    juce::Logger::writeToLog("DawBS: status from recorder: " + json);
     if (aliveFlag->load())
       handleStatus(json);
   });
@@ -162,7 +164,7 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
     previewWrite.store(w, std::memory_order_release);
   }
 
-  // DAW transport → recorder (beat-synced punches, BPM badge) + auto record.
+  // DAW transport → recorder + footer BPM + file names + auto record.
   if (auto *ph = getPlayHead()) {
     if (const auto pos = ph->getPosition()) {
       const double bpm = pos->getBpm().orFallback(0.0);
@@ -201,8 +203,8 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("cameraId", cameraId);
   xml->setAttribute("cameraLabel", cameraLabel);
   xml->setAttribute("overlaySource", overlaySource);
-  xml->setAttribute("overlayWindowId", juce::String(overlayWindowId));
-  xml->setAttribute("overlayWindowLabel", overlayWindowLabel);
+  xml->setAttribute("overlayFile", overlayFile);
+  xml->setAttribute("editorWidth", editorWidth);
   xml->setAttribute("quickEdits", juce::JSON::toString(quickEdits.toVar(), true));
   xml->setAttribute("pipCorner", pipCorner);
   xml->setAttribute("pipSize", pipSize);
@@ -239,8 +241,10 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     cameraLabel = xml->getStringAttribute("cameraLabel", cameraLabel);
     overlaySource = xml->getStringAttribute(
         "overlaySource", xml->getIntAttribute("pipEnabled", 0) != 0 ? "camera" : "off");
-    overlayWindowId = xml->getStringAttribute("overlayWindowId", "0").getLargeIntValue();
-    overlayWindowLabel = xml->getStringAttribute("overlayWindowLabel");
+    if (overlaySource == "window" || overlaySource == "display")
+      overlaySource = "off"; // window / screen overlays were removed
+    setOverlayFile(xml->getStringAttribute("overlayFile"));
+    editorWidth = xml->getIntAttribute("editorWidth", 0);
     if (xml->hasAttribute("quickEdits"))
       quickEdits = dawcast::QuickEdits::fromVar(juce::JSON::parse(xml->getStringAttribute("quickEdits")));
     quickEdits.replaySeconds = 0.0; // replay is never re-armed on load
@@ -276,7 +280,7 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
 
   // 未接続なら再接続を試みる
   if (!ipcClient.isConnected() && !ipcClient.connect(launcher.currentPort())) {
-    juce::Logger::writeToLog("DawCastPlugin: cannot connect to recorder");
+    juce::Logger::writeToLog("DawBS: cannot connect to recorder");
     setStatusMessage("Can't reach the recorder yet. Wait for Ready, then try again.", true);
     relaunchScheduled.store(true);
     return;
@@ -294,10 +298,15 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.extras = quickEdits.toVar();
   if (auto *ex = p.extras.getDynamicObject()) {
     ex->setProperty("overlaySource", getPipEnabled() ? overlaySource : juce::String("off"));
-    ex->setProperty("overlayWindowId", overlayWindowId);
-    const bool camera = overlaySource == "camera";
-    ex->setProperty("pipAspect", camera ? 0.75 : 0.625);
-    ex->setProperty("pipFit", !camera && !pipCircle);
+    ex->setProperty("overlayFile", overlayFile);
+    double aspect = 0.75; // camera 4:3
+    if (overlaySource == "image" && overlayImage.isValid())
+      aspect = (double)overlayImage.getHeight() / juce::jmax(1, overlayImage.getWidth());
+    else if (overlaySource == "video")
+      aspect = 0.5625;
+    ex->setProperty("pipAspect", juce::jlimit(0.3, 1.8, aspect));
+    ex->setProperty("pipFit", overlaySource != "camera" && !pipCircle);
+    ex->setProperty("fileBase", currentFileBase());
   }
   p.pipCorner = pipCorner;
   p.pipSize = pipSizeFraction(pipSize);
@@ -309,6 +318,8 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.cropCentreY = cropCentreY;
   p.cropZoom = cropZoom;
   setStatusMessage({}, false);
+  paused.store(false);
+  pausedTotalMs.store(0);
 
   ipcClient.sendStart(p);
   // タイマーは Recorder からの "recording" 応答で開始する。
@@ -359,9 +370,56 @@ juce::String DawCastProcessor::getHostBundleID() noexcept {
   return {};
 }
 
+juce::String DawCastProcessor::autoFileBase() const {
+  return dawcast::defaultFileBase(getHostSessionName(), hostBpm.load());
+}
+
+juce::String DawCastProcessor::currentFileBase() const {
+  const juce::String custom = quickEdits.fileName.trim();
+  return custom.isNotEmpty() ? custom : autoFileBase();
+}
+
+void DawCastProcessor::setOverlayFile(const juce::String &path) {
+  overlayFile = path;
+  const juce::File f(path);
+  overlayImage = {};
+  if (f.existsAsFile() && f.hasFileExtension("png;jpg;jpeg;gif;heic;tif;tiff;bmp"))
+    overlayImage = juce::ImageFileFormat::loadFrom(f);
+}
+
+void DawCastProcessor::pauseRecording() {
+  if (!recordingActive.load() || replayActive.load() || stopping.load() || paused.load())
+    return;
+  paused.store(true);
+  pausedAtMs.store(juce::Time::currentTimeMillis());
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "pause");
+  ipcClient.sendCommand(juce::var(obj));
+}
+
+void DawCastProcessor::resumeRecording() {
+  if (!paused.load())
+    return;
+  paused.store(false);
+  pausedTotalMs.fetch_add(juce::Time::currentTimeMillis() - pausedAtMs.load());
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "resume");
+  ipcClient.sendCommand(juce::var(obj));
+}
+
+juce::int64 DawCastProcessor::getElapsedMs() const noexcept {
+  const juce::int64 start = recordingStartMs.load();
+  if (start <= 0)
+    return 0;
+  const juce::int64 now = paused.load() ? pausedAtMs.load() : juce::Time::currentTimeMillis();
+  return juce::jmax<juce::int64>(0, now - start - pausedTotalMs.load());
+}
+
 void DawCastProcessor::stopRecording() {
   if (!recordingActive.load() || stopping.load())
     return;
+  if (paused.load())
+    resumeRecording(); // the fade-out (if any) needs running time
   // Keep feeding audio until the recorder says it's done: a fade-out keeps
   // recording for a moment after the button press.
   stopping.store(true);
@@ -382,7 +440,7 @@ void DawCastProcessor::startRecordingFromSettings() {
   if (recordingActive.load())
     return;
   if (captureMode == "window" && windowId == 0) {
-    setStatusMessage("Pick a window first (Source > Window).", true);
+    setStatusMessage("Pick a window first (Record > Source > Window).", true);
     return;
   }
   IPCClient::StartParams params;
@@ -453,12 +511,12 @@ void DawCastProcessor::timerCallback() {
       const juce::SpinLock::ScopedLockType sl(uiLock);
       previewSentFor = {};
     }
-    juce::Logger::writeToLog("DawCastPlugin: (re)launching recorder");
+    juce::Logger::writeToLog("DawBS: (re)launching recorder");
     launcher.relaunch();
     return; // give it a second to start listening
   }
   if (ipcClient.connect(launcher.currentPort(), 250))
-    juce::Logger::writeToLog("DawCastPlugin: connected to recorder on port " +
+    juce::Logger::writeToLog("DawBS: connected to recorder on port " +
                              juce::String(launcher.currentPort()));
 }
 
@@ -488,6 +546,16 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     stopping.store(false);
     recordingStartMs.store(0);
     ringBuffer.clearRecordingStart();
+  } else if (status == "paused" || status == "resumed") {
+    // state already set by pause/resumeRecording
+  } else if (status == "processing") {
+    // Take finished; the per-app versions are being made.
+    recordingActive.store(false);
+    stopping.store(false);
+    paused.store(false);
+    ringBuffer.clearRecordingStart();
+    recordingStartMs.store(0);
+    setStatusMessage(v["what"].toString(), false);
   } else if (status == "best_saved") {
     bool err = false;
     const juce::String prev = getStatusMessage(err);
@@ -523,8 +591,12 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     stopping.store(false);
     ringBuffer.clearRecordingStart();
     recordingStartMs.store(0);
+    paused.store(false);
     const juce::File take(v["path"].toString());
-    const juce::String msg = "Saved " + take.getFileName();
+    juce::String msg = "Saved " + take.getFileName();
+    if (auto *extra = v["extra"].getArray())
+      for (const auto &e : *extra)
+        msg << "\n" << e.toString();
     {
       const juce::SpinLock::ScopedLockType sl(uiLock);
       lastTake = take;
@@ -575,7 +647,7 @@ void DawCastProcessor::syncPreview() {
   const juce::String want =
       previewWanted.load()
           ? mode + "|" + juce::String(windowId) + "|" + cameraId + "|" +
-                (pip ? overlaySource + juce::String(overlayWindowId) : juce::String())
+                (pip ? overlaySource + overlayFile : juce::String())
           : juce::String();
   juce::String sent;
   {
@@ -600,7 +672,7 @@ void DawCastProcessor::syncPreview() {
   obj->setProperty("cameraId", cameraId);
   obj->setProperty("pipEnabled", pip);
   obj->setProperty("overlaySource", pip ? overlaySource : juce::String("off"));
-  obj->setProperty("overlayWindowId", overlayWindowId);
+  obj->setProperty("overlayFile", overlayFile);
   ipcClient.sendCommand(juce::var(obj));
 }
 
@@ -628,21 +700,23 @@ juce::String DawCastProcessor::describeError(const juce::String &reason) {
   if (reason == "screen_recording_permission_denied" ||
       reason == "no_video_frames" || reason.startsWith("capture_") ||
       reason == "screen_capture_unavailable")
-    return "Screen Recording is off for DawCastRecorder. Turn it on in System "
+    return "Screen Recording is off for DawBSRecorder. Turn it on in System "
            "Settings > Privacy & Security > Screen & System Audio Recording. "
-           "DawCast restarts its recorder to pick up the change; press record "
+           "DawBS restarts its recorder to pick up the change; press record "
            "again in a few seconds.";
   if (reason == "window_not_found")
     return "That window is gone (closed or moved off-screen). Pick the window again.";
   if (reason == "camera_permission_denied")
-    return "Camera access is off for DawCastRecorder. Turn it on in System "
+    return "Camera access is off for DawBSRecorder. Turn it on in System "
            "Settings > Privacy & Security > Camera, then try again.";
   if (reason == "camera_not_found" || reason == "camera_open_failed")
     return "Couldn't open the camera. Check it's connected and not in use by another app.";
+  if (reason == "per_app_failed")
+    return "Couldn't make the per-app versions; the clean recording was kept instead.";
   if (reason == "muxer open failed")
     return "Couldn't create the video file. Check the output folder exists and is writable.";
   if (reason == "shared memory open failed")
-    return "The recorder couldn't receive audio from the plugin. Remove and re-add DawCast.";
+    return "The recorder couldn't receive audio from the plugin. Remove and re-add DawBS.";
   return reason.isNotEmpty() ? "Recorder error: " + reason : "Recorder error";
 }
 

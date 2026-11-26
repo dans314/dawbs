@@ -5,6 +5,7 @@
 // plugin's previews call the very same function at a smaller scale, so what
 // you see in the plugin is what gets burned into the clip.
 
+#include "SafeZones.h"
 #include <juce_graphics/juce_graphics.h>
 
 namespace dawcast {
@@ -26,11 +27,12 @@ struct TextStyle {
   juce::uint32 outlineColour = 0xff000000;
   float shadow = 0.0f;        ///< drop shadow strength 0..1
 
-  /** Vertical position presets that stay clear of TikTok / Reels UI. */
+  /** Vertical position presets. On 9:16 the position is measured inside
+   *  the app's safe area (0 = its top edge, 1 = its bottom edge). */
   static float presetY(int preset, bool tall) {
-    if (preset == 0) return tall ? 0.16f : 0.10f; // top
-    if (preset == 2) return tall ? 0.68f : 0.88f; // bottom
-    return 0.5f;                                  // centre
+    if (preset == 0) return tall ? 0.0f : 0.10f; // top
+    if (preset == 2) return tall ? 1.0f : 0.88f; // bottom
+    return 0.5f;                                 // centre
   }
 
   juce::var toVar() const {
@@ -95,48 +97,65 @@ struct TextStyle {
 /**
  * Draws `text` styled by `st` onto an output canvas of outW x outH pixels
  * that is displayed at `area` (so previews can draw it scaled down).
+ * With an active safe zone the text wraps inside it, is placed inside it
+ * (posY runs from its top edge to its bottom edge) and shrinks if needed,
+ * so nothing ends up under the app's buttons or captions.
  */
 inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
                         int outW, int outH, const juce::String &rawText,
-                        const TextStyle &st) {
+                        const TextStyle &st, const SafeZone &zone = {}) {
   const juce::String text = st.caps ? rawText.trim().toUpperCase() : rawText.trim();
   if (text.isEmpty() || outW <= 0 || outH <= 0 || area.isEmpty())
     return;
 
   const float W = (float)outW, H = (float)outH;
-  const float fontPx = juce::jmin(W, H) * st.size;
+  const bool safe = zone.active();
+  const float leftM = safe ? W * (float)zone.left : W * 0.07f;
+  const float rightM = safe ? W * (float)zone.right : W * 0.07f;
+  const float topM = safe ? H * (float)zone.top : 0.0f;
+  const float bottomM = safe ? H * (float)zone.bottom : 0.0f;
+  const float safeH = H - topM - bottomM;
   const int styleFlags = (st.bold ? juce::Font::bold : 0) |
                          (st.italic ? juce::Font::italic : 0);
-  juce::Font font = st.font.isNotEmpty()
-                        ? juce::Font(juce::FontOptions(st.font, fontPx, styleFlags))
-                        : juce::Font(juce::FontOptions(fontPx, styleFlags));
-  font = font.withExtraKerningFactor(st.tracking);
-
-  const float pad = fontPx * 0.45f;
-  const float margin = W * 0.07f;
-  const float maxTextW = W - 2.0f * margin - 2.0f * pad;
   const auto just = st.align == 0   ? juce::Justification::left
                     : st.align == 2 ? juce::Justification::right
                                     : juce::Justification::horizontallyCentred;
 
+  // Lay out; shrink until the block fits the safe area (or the canvas).
+  float fontPx = juce::jmin(W, H) * st.size;
+  float pad = 0.0f, maxTextW = 0.0f;
   juce::GlyphArrangement ga;
-  ga.addJustifiedText(font, text, 0.0f, 0.0f, maxTextW, just,
-                      fontPx * (st.lineSpacing - 1.0f));
-  auto textBounds = ga.getBoundingBox(0, -1, true);
+  juce::Rectangle<float> textBounds;
+  for (int attempt = 0; attempt < 12; ++attempt) {
+    juce::Font font = st.font.isNotEmpty()
+                          ? juce::Font(juce::FontOptions(st.font, fontPx, styleFlags))
+                          : juce::Font(juce::FontOptions(fontPx, styleFlags));
+    font = font.withExtraKerningFactor(st.tracking);
+    pad = fontPx * 0.45f;
+    maxTextW = juce::jmax(10.0f, W - leftM - rightM - 2.0f * pad);
+    ga.clear();
+    ga.addJustifiedText(font, text, 0.0f, 0.0f, maxTextW, just,
+                        fontPx * (st.lineSpacing - 1.0f));
+    textBounds = ga.getBoundingBox(0, -1, true);
+    const bool fitsW = textBounds.getWidth() <= maxTextW + 1.0f;
+    const bool fitsH = textBounds.getHeight() + 2.0f * pad <= (safe ? safeH : H);
+    if (fitsW && fitsH)
+      break;
+    fontPx *= 0.88f;
+  }
   if (textBounds.isEmpty())
     return;
 
-  // Place the text block: x by alignment, y centred on posY, kept on canvas.
+  // Place the text block: x by alignment, y by posY, kept inside the area.
   const float boxW = textBounds.getWidth() + 2.0f * pad;
   const float boxH = textBounds.getHeight() + 2.0f * pad;
-  float boxX = st.align == 0   ? margin
-               : st.align == 2 ? W - margin - boxW
-                               : (W - boxW) * 0.5f;
-  float boxY = juce::jlimit(0.0f, juce::jmax(0.0f, H - boxH), st.posY * H - boxH * 0.5f);
+  float boxX = st.align == 0   ? leftM
+               : st.align == 2 ? W - rightM - boxW
+                               : leftM + (W - leftM - rightM - boxW) * 0.5f;
+  float boxY = safe ? topM + juce::jlimit(0.0f, 1.0f, st.posY) * juce::jmax(0.0f, safeH - boxH)
+                    : juce::jlimit(0.0f, juce::jmax(0.0f, H - boxH), st.posY * H - boxH * 0.5f);
   const float dx = boxX + pad - textBounds.getX();
   const float dy = boxY + pad - textBounds.getY();
-  // Justification inside the arrangement is relative to maxTextW; shift so
-  // the text's own bounds start at the box padding.
   ga.moveRangeOfGlyphs(0, -1, dx, dy);
 
   juce::Graphics::ScopedSaveState ss(g);
@@ -168,40 +187,12 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
   g.fillPath(glyphs);
 }
 
-// ─── Badges, watermark, title card ──────────────────────────────
-
-/** Small pill badges in the top-left: e.g. "128 BPM", "F# MIN". */
-inline void drawBadges(juce::Graphics &g, juce::Rectangle<float> area, int outW, int outH,
-                       const juce::StringArray &badges, juce::Colour fill = juce::Colour(0xff3b8893)) {
-  if (badges.isEmpty() || outW <= 0 || outH <= 0)
-    return;
-  juce::Graphics::ScopedSaveState ss(g);
-  g.addTransform(juce::AffineTransform::scale(area.getWidth() / outW, area.getHeight() / outH)
-                     .translated(area.getX(), area.getY()));
-  const float W = (float)outW, H = (float)outH;
-  const bool tall = H > W * 1.5f;
-  const float h = juce::jmin(W, H) * 0.045f;
-  const juce::Font font(juce::FontOptions(h * 0.62f, juce::Font::bold));
-  float x = W * 0.05f;
-  const float y = tall ? H * 0.06f : H * 0.05f;
-  for (const auto &b : badges) {
-    if (b.trim().isEmpty())
-      continue;
-    const float w = juce::GlyphArrangement::getStringWidth(font, b) + h * 0.9f;
-    const juce::Rectangle<float> r(x, y, w, h);
-    g.setColour(fill.withAlpha(0.92f));
-    g.fillRoundedRectangle(r, h * 0.22f);
-    g.setColour(juce::Colours::white);
-    g.setFont(font);
-    g.drawText(b, r, juce::Justification::centred);
-    x += w + h * 0.3f;
-  }
-}
+// ─── Watermark, title card ──────────────────────────────
 
 /** @handle text and/or a logo in a corner (0 TL, 1 TR, 2 BL, 3 BR). */
 inline void drawWatermark(juce::Graphics &g, juce::Rectangle<float> area, int outW, int outH,
                           const juce::String &text, const juce::Image &logo, int corner,
-                          float opacity) {
+                          float opacity, const SafeZone &zone = {}) {
   if ((text.trim().isEmpty() && !logo.isValid()) || outW <= 0 || outH <= 0)
     return;
   juce::Graphics::ScopedSaveState ss(g);
@@ -218,10 +209,12 @@ inline void drawWatermark(juce::Graphics &g, juce::Rectangle<float> area, int ou
   const float totalW = logoW + gap + textW;
   const float rowH = juce::jmax(logoH, font.getHeight());
   const bool right = corner == 1 || corner == 3, low = corner == 2 || corner == 3;
-  const float x = right ? W - unit * 0.05f - totalW : unit * 0.05f;
-  // Tall formats: keep clear of the platform's top bar and caption area.
-  const float y = low ? H * (tall ? 0.76f : 0.94f) - rowH : H * (tall ? 0.06f : 0.05f) +
-                                                             (corner == 0 ? rowH * 1.4f : 0.0f);
+  float x = right ? W - unit * 0.05f - totalW : unit * 0.05f;
+  float y = low ? H * (tall ? 0.76f : 0.94f) - rowH : H * (tall ? 0.06f : 0.05f);
+  if (zone.active()) { // inside the app's safe area
+    x = right ? W * (1.0f - (float)zone.right) - totalW : W * (float)zone.left;
+    y = low ? H * (1.0f - (float)zone.bottom) - rowH : H * (float)zone.top;
+  }
   g.setOpacity(juce::jlimit(0.1f, 1.0f, opacity));
   if (logo.isValid())
     g.drawImage(logo, {x, y + (rowH - logoH) * 0.5f, logoW, logoH},
@@ -239,7 +232,8 @@ inline void drawWatermark(juce::Graphics &g, juce::Rectangle<float> area, int ou
 
 /** Opening title card: deep haint panel with big centred text. */
 inline void drawTitleCard(juce::Graphics &g, juce::Rectangle<float> area, int outW, int outH,
-                          const juce::String &title, const TextStyle &captionStyle) {
+                          const juce::String &title, const TextStyle &captionStyle,
+                          const SafeZone &zone = {}) {
   if (title.trim().isEmpty())
     return;
   g.setColour(juce::Colour(0xff143b41).withAlpha(0.94f));
@@ -250,7 +244,7 @@ inline void drawTitleCard(juce::Graphics &g, juce::Rectangle<float> area, int ou
   st.align = 1;
   st.box = false;
   st.colour = 0xffffffff;
-  drawCaption(g, area, outW, outH, title, st);
+  drawCaption(g, area, outW, outH, title, st, zone);
 }
 
 } // namespace dawcast

@@ -40,6 +40,9 @@ struct FFmpegMuxer::Impl {
   std::vector<uint8_t> fadeCanvas;
   bool forceKeyframe = false;
   double fadeOutStart = 0.0, fadeOutSeconds = 0.6;
+  // Pause intervals in host seconds; end < 0 while still paused.
+  mutable juce::SpinLock pauseLock;
+  std::vector<std::pair<double, double>> pauses;
   // Loudness per 0.5 s of the take (for "best part" clips)
   std::vector<float> energy, lastEnergy;
   double energyAccum = 0.0;
@@ -377,6 +380,10 @@ bool FFmpegMuxer::open(const Settings &settings) {
   impl->videoFrameIdx = 0;
   impl->firstTs = -1.0;
   impl->audioPts = 0;
+  {
+    const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
+    impl->pauses.clear();
+  }
   return true;
 }
 
@@ -424,6 +431,10 @@ void FFmpegMuxer::close() {
   impl->scalers.clear();
   impl->fadeCanvas.clear();
   impl->fadeOutStart = 0.0;
+  {
+    const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
+    impl->pauses.clear();
+  }
   if (!impl->energy.empty())
     impl->lastEnergy = std::move(impl->energy);
   impl->energy.clear();
@@ -557,9 +568,14 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   const int outW = impl->settings.width;
   const int outH = impl->settings.height;
   const auto &st = impl->settings;
+  bool paused = false;
+  const double pausedSecs = pausedBefore(timestampSeconds, paused);
+  if (paused)
+    return; // captured while paused: not part of the take
   if (impl->firstTs < 0.0)
     impl->firstTs = timestampSeconds;
-  const double t = timestampSeconds - impl->firstTs; // seconds into the take
+  // seconds into the take (paused stretches removed)
+  const double t = timestampSeconds - impl->firstTs - pausedSecs;
 
   // Main area: the whole canvas, or its part of a split layout.
   dawcast::Rect mainArea{0, 0, outW, outH}, overlayArea;
@@ -581,12 +597,6 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
     return;
   plan.dst.x += mainArea.x;
   plan.dst.y += mainArea.y;
-
-  // Zoom punch (beats / kicks): crop tighter around the same centre.
-  if (st.punchZoomAt) {
-    const double zoom = st.punchZoomAt(timestampSeconds);
-    plan.srcCrop = dawcast::zoomCrop(plan.srcCrop, srcWidth, srcHeight, zoom);
-  }
 
   if (sourceChanged || !(plan.dst == impl->plan.dst)) {
     // Bars / split background: clear to black once when the layout changes.
@@ -695,6 +705,39 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   drainEncoder(impl->videoCtx, impl->videoStream, impl->fmtCtx, impl->videoFrame);
 }
 
+void FFmpegMuxer::pause(double hostSeconds) {
+  const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
+  if (impl->pauses.empty() || impl->pauses.back().second >= 0.0)
+    impl->pauses.push_back({hostSeconds, -1.0});
+}
+
+void FFmpegMuxer::resume(double hostSeconds) {
+  const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
+  if (!impl->pauses.empty() && impl->pauses.back().second < 0.0)
+    impl->pauses.back().second = std::max(hostSeconds, impl->pauses.back().first);
+}
+
+bool FFmpegMuxer::isPaused() const noexcept {
+  const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
+  return !impl->pauses.empty() && impl->pauses.back().second < 0.0;
+}
+
+double FFmpegMuxer::pausedBefore(double t, bool &insidePause) const {
+  insidePause = false;
+  double total = 0.0;
+  const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
+  for (const auto &p : impl->pauses) {
+    if (t < p.first)
+      break;
+    if (p.second < 0.0 || t < p.second) {
+      insidePause = true;
+      return total;
+    }
+    total += p.second - p.first;
+  }
+  return total;
+}
+
 void FFmpegMuxer::beginFadeOut(double hostSeconds, double durationSeconds) {
   impl->fadeOutStart = hostSeconds;
   impl->fadeOutSeconds = juce::jmax(0.05, durationSeconds);
@@ -760,16 +803,48 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
   if (!impl->opened || !impl->audioCtx || !impl->audioFifo)
     return;
 
-  const int numSamples = buffer.getNumSamples();
-  const int numChannels =
-      std::min(buffer.getNumChannels(), impl->settings.numChannels);
   const double sr = impl->settings.sampleRate > 0 ? impl->settings.sampleRate : 48000.0;
+
+  // Drop samples captured while paused (sample-accurate).
+  juce::AudioBuffer<float> kept;
+  const juce::AudioBuffer<float> *in = &buffer;
+  {
+    bool anyPause = false;
+    {
+      const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
+      anyPause = !impl->pauses.empty();
+    }
+    if (anyPause) {
+      const int n = buffer.getNumSamples();
+      std::vector<int> keepIdx;
+      keepIdx.reserve((size_t)n);
+      for (int i = 0; i < n; ++i) {
+        bool inside = false;
+        pausedBefore(timestampSeconds + i / sr, inside);
+        if (!inside)
+          keepIdx.push_back(i);
+      }
+      if ((int)keepIdx.size() != n) {
+        if (keepIdx.empty())
+          return;
+        kept.setSize(buffer.getNumChannels(), (int)keepIdx.size());
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+          for (size_t k = 0; k < keepIdx.size(); ++k)
+            kept.setSample(ch, (int)k, buffer.getSample(ch, keepIdx[k]));
+        in = &kept;
+      }
+    }
+  }
+  const juce::AudioBuffer<float> &buf = *in;
+  const int numSamples = buf.getNumSamples();
+  const int numChannels =
+      std::min(buf.getNumChannels(), impl->settings.numChannels);
 
   // Loudness log (0.5 s buckets) for best-part clips.
   for (int i = 0; i < numSamples; ++i) {
     double v = 0.0;
     for (int ch = 0; ch < numChannels; ++ch)
-      v += (double)buffer.getSample(ch, i) * buffer.getSample(ch, i);
+      v += (double)buf.getSample(ch, i) * buf.getSample(ch, i);
     impl->energyAccum += v / juce::jmax(1, numChannels);
     if (++impl->energyCount >= (int)(sr * 0.5)) {
       impl->energy.push_back((float)std::sqrt(impl->energyAccum / impl->energyCount));
@@ -784,9 +859,9 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
   const bool fadingOut = impl->fadeOutStart > 0.0 &&
                          timestampSeconds + numSamples / sr > impl->fadeOutStart;
   juce::AudioBuffer<float> faded;
-  const juce::AudioBuffer<float> *src = &buffer;
+  const juce::AudioBuffer<float> *src = &buf;
   if (fadingIn || fadingOut) {
-    faded.makeCopyOf(buffer);
+    faded.makeCopyOf(buf);
     for (int i = 0; i < numSamples; ++i) {
       const double tt = timestampSeconds + i / sr;
       double g = 1.0;
@@ -799,6 +874,9 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
     }
     src = &faded;
   }
+
+  if (impl->settings.audioTap)
+    impl->settings.audioTap(*src);
 
   // float planar 入力ポインタ配列を作成
   std::array<const uint8_t *, 8> inPtrs = {}; // NOSONAR - uint8_t* required by swr_convert (FFmpeg C API)

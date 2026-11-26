@@ -236,6 +236,9 @@ struct PipSettings {
   bool fit = false;      ///< show the whole source (letterboxed) instead of cropping
   int layout = 0;        ///< 0 bubble, 1 split (main + overlay side by side / stacked)
   double splitShare = 0.6; ///< split: main source's share of the canvas
+  /** App safe area (fractions; < 0 = built-in margins). The bubble stays
+   *  inside it so the app's buttons and captions don't cover it. */
+  double safeTop = -1.0, safeBottom = -1.0, safeLeft = -1.0, safeRight = -1.0;
 };
 
 /** Split layout: main source in one part, overlay in the other.
@@ -270,8 +273,14 @@ inline Rect pipRect(int outW, int outH, const PipSettings &s) {
   const int bottom = tall ? static_cast<int>(std::lround(outH * 0.24)) : side;
   const bool right = (s.corner == 1 || s.corner == 3);
   const bool low = (s.corner == 2 || s.corner == 3);
-  const int x = right ? outW - side - w : side;
-  const int y = low ? outH - bottom - h : top;
+  int x = right ? outW - side - w : side;
+  int y = low ? outH - bottom - h : top;
+  if (s.safeTop >= 0.0) { // inside the app's safe area
+    x = right ? outW - static_cast<int>(std::lround(outW * s.safeRight)) - w
+              : static_cast<int>(std::lround(outW * s.safeLeft));
+    y = low ? outH - static_cast<int>(std::lround(outH * s.safeBottom)) - h
+            : static_cast<int>(std::lround(outH * s.safeTop));
+  }
   return {std::max(0, x), std::max(0, y), std::min(w, outW), std::min(h, outH)};
 }
 

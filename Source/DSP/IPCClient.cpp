@@ -20,11 +20,11 @@ public:
   std::function<void()> onDisconnect;
 
   void connectionMade() override {
-    juce::Logger::writeToLog("IPCClient: connected to DawCastRecorder");
+    juce::Logger::writeToLog("IPCClient: connected to DawBSRecorder");
   }
 
   void connectionLost() override {
-    juce::Logger::writeToLog("IPCClient: connection to DawCastRecorder lost");
+    juce::Logger::writeToLog("IPCClient: connection to DawBSRecorder lost");
     if (onDisconnect)
       onDisconnect();
   }

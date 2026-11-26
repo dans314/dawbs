@@ -55,7 +55,7 @@ public:
   void setReplayArmed(bool armed);
   void saveReplay();
 
-  // ── Quick edits (visualizer, punches, badges, watermark, title, fades…) ──
+  // ── Quick edits + export (visualizer, watermark, title, fades, apps, name…) ──
   dawcast::QuickEdits getQuickEdits() const { return quickEdits; }
   void setQuickEdits(const dawcast::QuickEdits &q) { quickEdits = q; }
 
@@ -68,6 +68,17 @@ public:
   void copyPreviewAudio(float *dest, int n) const noexcept;
 
   bool isRecording() const noexcept { return recordingActive.load(); }
+
+  // ── Pause / resume ────────────────────────────────────────
+  void pauseRecording();
+  void resumeRecording();
+  bool isPaused() const noexcept { return paused.load(); }
+  /** Recorded time so far, paused stretches left out (ms). */
+  juce::int64 getElapsedMs() const noexcept;
+
+  /** "<session> <bpm>BPM - DAWBS", or the user's own name. */
+  juce::String currentFileBase() const;
+  juce::String autoFileBase() const;
   bool isRecorderReady() const noexcept { return recorderReady.load(); }
 
   /** 録画開始時刻（juce::Time::currentTimeMillis()）。0 = 未録画。 */
@@ -130,18 +141,20 @@ public:
                   int &serial) const;
 
   // ── Camera bubble (picture-in-picture) ────────────────────
-  /** Overlay feed on top of the main source: "off" | "camera" | "window" | "display" */
+  /** Overlay bubble on top of the main source: "off" | "camera" | "image" | "video" */
   juce::String getOverlaySource() const { return overlaySource; }
   void setOverlaySource(const juce::String &s) { overlaySource = s; }
-  juce::int64 getOverlayWindowId() const noexcept { return overlayWindowId; }
-  juce::String getOverlayWindowLabel() const { return overlayWindowLabel; }
-  void setOverlayWindow(juce::int64 id, const juce::String &label) {
-    overlayWindowId = id;
-    overlayWindowLabel = label;
-  }
+  /** Image / video file for the bubble. */
+  juce::String getOverlayFile() const { return overlayFile; }
+  void setOverlayFile(const juce::String &path);
+  juce::Image getOverlayImage() const { return overlayImage; }
   /** True when an overlay is actually composited (camera can't overlay itself). */
   bool getPipEnabled() const noexcept {
-    return overlaySource != "off" && !(overlaySource == "camera" && captureMode == "camera");
+    if (overlaySource == "camera")
+      return captureMode != "camera";
+    if (overlaySource == "image" || overlaySource == "video")
+      return juce::File(overlayFile).existsAsFile();
+    return false;
   }
   int getPipCorner() const noexcept { return pipCorner; }
   void setPipCorner(int c) noexcept { pipCorner = juce::jlimit(0, 3, c); }
@@ -177,6 +190,10 @@ public:
     cropZoom = juce::jlimit(0.1, 1.0, zoom);
   }
 
+  /** Editor width the user last scaled the window to. */
+  int getEditorWidth() const noexcept { return editorWidth; }
+  void setEditorWidth(int w) noexcept { editorWidth = w; }
+
   // ── Live preview of the capture source ────────────────────
   /** Editor calls this when it opens/closes or the capture mode changes. */
   void setPreviewWanted(bool wanted);
@@ -210,7 +227,7 @@ private:
   std::atomic<bool> recorderReady{false};
   std::atomic<juce::int64> recordingStartMs{0};
   juce::String outputPath;
-  juce::String captureMode{"display"};
+  juce::String captureMode{"application"}; // the DAW's own windows by default
   bool useProRes{false};
   int formatPreset{kVertical};
   int quality{1080};
@@ -218,8 +235,11 @@ private:
   juce::int64 windowId{0};
   juce::String windowLabel, cameraId, cameraLabel;
   juce::String overlaySource{"off"};
-  juce::int64 overlayWindowId{0};
-  juce::String overlayWindowLabel;
+  juce::String overlayFile;
+  juce::Image overlayImage;
+  int editorWidth{0};
+  std::atomic<bool> paused{false};
+  std::atomic<juce::int64> pausedAtMs{0}, pausedTotalMs{0};
   dawcast::QuickEdits quickEdits;
   std::atomic<bool> stopping{false}, replayActive{false}, autoStarted{false};
   std::atomic<double> hostBpm{0.0}, hostBeat{0.0};

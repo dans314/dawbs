@@ -42,11 +42,9 @@ public:
     /** Overlay feed (camera / window / screen): bubble or split layout. */
     dawcast::PipSettings pip;
 
-    /** Per-frame hook for audio-reactive layers (visualizer, live badges):
+    /** Per-frame hook for audio-reactive layers (visualizer):
      *  draws into the BGRA canvas for the frame at host time `t`. */
     std::function<void(uint8_t *canvas, int stride, int w, int h, double t)> frameEffects;
-    /** Zoom-punch factor (>= 1) for the frame at host time `t`. */
-    std::function<double(double t)> punchZoomAt;
 
     /** Full-canvas title card shown for the first `titleSeconds`. */
     std::shared_ptr<const dawcast::Overlay> titleOverlay;
@@ -56,6 +54,9 @@ public:
     /** Replay buffer: output is split with rotateOutput(); every segment
      *  keeps the take's absolute timestamps. */
     bool segmented = false;
+    /** Called with the exact audio written to the file (after fades, with
+     *  paused stretches removed): WAV export + replay audio buffer. */
+    std::function<void(const juce::AudioBuffer<float> &)> audioTap;
     /** Tests only: force a specific FFmpeg video encoder by name. */
     juce::String testVideoEncoder;
   };
@@ -80,6 +81,14 @@ public:
   /** Replay buffer: finish the current file and continue into `nextFile`
    *  without restarting the encoders (next video frame is a keyframe). */
   bool rotateOutput(const juce::File &nextFile);
+
+  /** Pause / resume at host time: everything captured in between is left
+   *  out and later timestamps close the gap, so the file plays straight. */
+  void pause(double hostSeconds);
+  void resume(double hostSeconds);
+  bool isPaused() const noexcept;
+  /** Seconds of pause before host time `t` (and whether t is inside one). */
+  double pausedBefore(double t, bool &insidePause) const;
 
   /** Fade video + audio to black/silence from host time `hostSeconds`. */
   void beginFadeOut(double hostSeconds, double durationSeconds);

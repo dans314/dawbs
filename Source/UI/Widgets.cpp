@@ -463,10 +463,46 @@ void FramePreview::drawDawMock(juce::Graphics &g, juce::Rectangle<float> a) cons
                                     a.getHeight()));
 }
 
+void FramePreview::drawAppGuides(juce::Graphics &g, juce::Rectangle<float> frame) const {
+  // What the app covers: shaded edges + a sketch of its buttons and caption.
+  const auto z = dawcast::safeZoneFor(platform == dawcast::kAllApps ? dawcast::kUniversal : platform,
+                                      outW, outH);
+  if (!z.active())
+    return;
+  const float W = frame.getWidth(), H = frame.getHeight();
+  const auto safe = juce::Rectangle<float>(frame.getX() + W * (float)z.left, frame.getY() + H * (float)z.top,
+                                           W * (float)(1.0 - z.left - z.right),
+                                           H * (float)(1.0 - z.top - z.bottom));
+  juce::RectangleList<float> covered(frame);
+  covered.subtract(safe);
+  g.setColour(juce::Colours::black.withAlpha(0.28f));
+  g.fillRectList(covered);
+  // right-hand button stack and the bottom caption lines
+  g.setColour(juce::Colours::white.withAlpha(0.35f));
+  const float u = W;
+  for (int i = 0; i < 4; ++i)
+    g.fillEllipse(frame.getRight() - u * 0.115f,
+                  frame.getY() + H * (0.50f + 0.075f * (float)i), u * 0.075f, u * 0.075f);
+  g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.55f,
+                         u * 0.36f, H * 0.016f, 1.0f);
+  g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.42f,
+                         u * 0.55f, H * 0.013f, 1.0f);
+  // safe area outline
+  const float dash[] = {4.0f, 3.0f};
+  juce::Path p;
+  p.addRectangle(safe);
+  juce::Path dashed;
+  juce::PathStrokeType(1.0f).createDashedStroke(dashed, p, dash, 2);
+  g.setColour(colours::haint.withAlpha(0.9f));
+  g.fillPath(dashed);
+}
+
 void FramePreview::paint(juce::Graphics &g) {
   const auto box = getLocalBounds().toFloat().reduced(1.0f);
   const auto frame = fitAspect(box, (float)outW, (float)outH);
   const float radius = juce::jmin(8.0f, frame.getWidth() * 0.06f);
+  const auto zone = dawcast::safeZoneFor(
+      platform == dawcast::kAllApps ? dawcast::kUniversal : platform, outW, outH);
 
   g.saveState();
   juce::Path clipPath;
@@ -482,32 +518,16 @@ void FramePreview::paint(juce::Graphics &g) {
     juce::Graphics cg(comp);
     cg.fillAll(juce::Colour(0xff030607));
     const juce::Rectangle<float> full(0.0f, 0.0f, (float)fw, (float)fh);
-    dawcast::Rect mainR{0, 0, outW, outH}, ovR;
-    if (pip.enabled && pip.layout == 1)
-      dawcast::splitRects(outW, outH, pip.splitShare, mainR, ovR);
-    const float s = (float)fw / (float)outW;
-    const juce::Rectangle<float> mainArea((float)mainR.x * s, (float)mainR.y * s,
-                                          (float)mainR.w * s, (float)mainR.h * s);
-    {
-      juce::Graphics::ScopedSaveState ss(cg);
-      cg.reduceClipRegion(mainArea.toNearestInt());
-      if (source.isValid()) {
-        if (fill) {
-          auto r = dawcast::cropRectFor(source.getWidth(), source.getHeight(), mainR.w, mainR.h, crop);
-          if (punch > 1.0001) { // zoom punch preview
-            const double nw = r.w / punch, nh = r.h / punch;
-            r = {r.x + (r.w - nw) * 0.5, r.y + (r.h - nh) * 0.5, nw, nh};
-          }
-          cg.drawImage(source, juce::roundToInt(mainArea.getX()), juce::roundToInt(mainArea.getY()),
-                       juce::roundToInt(mainArea.getWidth()), juce::roundToInt(mainArea.getHeight()),
-                       juce::roundToInt(r.x), juce::roundToInt(r.y), juce::roundToInt(r.w),
-                       juce::roundToInt(r.h));
-        } else {
-          cg.drawImage(source, fitAspect(mainArea, (float)source.getWidth(), (float)source.getHeight()));
-        }
+    if (source.isValid()) {
+      if (fill) {
+        const auto r = dawcast::cropRectFor(source.getWidth(), source.getHeight(), outW, outH, crop);
+        cg.drawImage(source, 0, 0, fw, fh, juce::roundToInt(r.x), juce::roundToInt(r.y),
+                     juce::roundToInt(r.w), juce::roundToInt(r.h));
       } else {
-        drawDawMock(cg, fill ? coverAspect(mainArea, 16.0f, 10.0f) : fitAspect(mainArea, 16.0f, 10.0f));
+        cg.drawImage(source, fitAspect(full, (float)source.getWidth(), (float)source.getHeight()));
       }
+    } else {
+      drawDawMock(cg, fill ? coverAspect(full, 16.0f, 10.0f) : fitAspect(full, 16.0f, 10.0f));
     }
     if (visualizer != nullptr) {
       juce::Image::BitmapData bd(comp, juce::Image::BitmapData::readWrite);
@@ -518,29 +538,24 @@ void FramePreview::paint(juce::Graphics &g) {
   g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
 
   const float sx = frame.getWidth() / (float)outW;
-  const bool tall = outH > outW * 3 / 2;
-  if (tall && !(pip.enabled && pip.layout == 1)) { // platform UI zones on 9:16
-    const float u = frame.getWidth();
-    g.setColour(juce::Colours::white.withAlpha(0.3f));
-    for (int i = 0; i < 4; ++i)
-      g.fillEllipse(frame.getRight() - u * 0.13f,
-                    frame.getY() + frame.getHeight() * (0.56f + 0.075f * (float)i),
-                    u * 0.07f, u * 0.07f);
-    g.fillRoundedRectangle(frame.getX() + u * 0.07f, frame.getY() + frame.getHeight() * 0.86f,
-                           u * 0.38f, frame.getHeight() * 0.018f, 1.0f);
-    g.fillRoundedRectangle(frame.getX() + u * 0.07f, frame.getY() + frame.getHeight() * 0.9f,
-                           u * 0.55f, frame.getHeight() * 0.014f, 1.0f);
-  }
+  if (guides)
+    drawAppGuides(g, frame);
 
-  // Overlay feed — same geometry the muxer uses (bubble or split).
+  // Overlay bubble — same geometry the muxer uses.
   if (pip.enabled) {
-    const auto r = dawcast::pipRect(outW, outH, pip);
+    auto p = pip;
+    p.layout = 0;
+    if (zone.active()) {
+      p.safeTop = zone.top;
+      p.safeBottom = zone.bottom;
+      p.safeLeft = zone.left;
+      p.safeRight = zone.right;
+    }
+    const auto r = dawcast::pipRect(outW, outH, p);
     const juce::Rectangle<float> pr(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
                                     (float)r.w * sx, (float)r.h * sx);
     juce::Path shape;
-    if (pip.layout == 1)
-      shape.addRectangle(pr);
-    else if (pip.circle)
+    if (p.circle)
       shape.addEllipse(pr);
     else
       shape.addRoundedRectangle(pr, juce::jmin(pr.getWidth(), pr.getHeight()) * 0.14f);
@@ -551,7 +566,7 @@ void FramePreview::paint(juce::Graphics &g) {
       g.fillRect(pr);
       if (pipFrame.isValid()) {
         const float iw = (float)pipFrame.getWidth(), ih = (float)pipFrame.getHeight();
-        g.drawImage(pipFrame, (pip.fit && pip.layout == 0) ? fitAspect(pr, iw, ih) : coverAspect(pr, iw, ih));
+        g.drawImage(pipFrame, p.fit ? fitAspect(pr, iw, ih) : coverAspect(pr, iw, ih));
       } else {
         g.setColour(colours::bandDeep);
         g.fillRect(pr);
@@ -561,24 +576,16 @@ void FramePreview::paint(juce::Graphics &g) {
       }
     }
     g.setColour(colours::haint);
-    if (pip.layout == 1) {
-      if (outH >= outW)
-        g.fillRect(pr.getX(), pr.getY() - 1.0f, pr.getWidth(), 2.0f);
-      else
-        g.fillRect(pr.getX() - 1.0f, pr.getY(), 2.0f, pr.getHeight());
-    } else {
-      g.strokePath(shape, juce::PathStrokeType(juce::jmax(1.0f, (float)outW * 0.004f * sx)));
-    }
+    g.strokePath(shape, juce::PathStrokeType(juce::jmax(1.0f, (float)outW * 0.004f * sx)));
   }
 
-  dawcast::drawBadges(g, frame, outW, outH, badges);
-  dawcast::drawWatermark(g, frame, outW, outH, wmText, wmLogo, wmCorner, wmOpacity);
+  dawcast::drawWatermark(g, frame, outW, outH, wmText, wmLogo, wmCorner, wmOpacity, zone);
 
   // Caption — the recorder's own renderer, scaled.
   if (caption.isNotEmpty())
-    dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle);
+    dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle, zone);
   if (showTitle)
-    dawcast::drawTitleCard(g, frame, outW, outH, titleText, captionStyle);
+    dawcast::drawTitleCard(g, frame, outW, outH, titleText, captionStyle, zone);
 
   g.restoreState();
   g.setColour(colours::ink.withAlpha(0.35f));

@@ -1,7 +1,9 @@
 #pragma once
 #include <atomic>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <memory>
+#include "Reburn.h"
 
 class IPCServer;
 class ScreenRecorder;
@@ -12,6 +14,7 @@ class FFmpegMuxer;
 class OutputManager;
 class RegionSelectorWindow;
 class RecordingBorderWindow;
+class VideoFileSource;
 
 /**
  * RecorderApp
@@ -26,7 +29,7 @@ public:
   RecorderApp();
   ~RecorderApp() override;
 
-  const juce::String getApplicationName() override { return "DawCastRecorder"; }    // NOSONAR - must match JUCE base class signature
+  const juce::String getApplicationName() override { return "DawBSRecorder"; }    // NOSONAR - must match JUCE base class signature
   const juce::String getApplicationVersion() override { return "0.1.0"; }           // NOSONAR - must match JUCE base class signature
   // Each plugin instance launches its own recorder (on its own port); a
   // leftover recorder must never swallow a new launch.
@@ -71,6 +74,36 @@ private:
   bool permissionRestartPending = false;
   void restartForPermission(int delayMs);
 
+  // ── Pause / resume ────────────────────────────────────────
+  void pauseCapture();
+  void resumeCapture();
+  bool paused = false;
+
+  // ── File names ────────────────────────────────────────────
+  juce::String fileBase; ///< e.g. "Night Drive 140BPM - DAWBS"
+
+  // ── WAV export (exact audio of the take) + replay audio ring ──
+  bool exportWav = false;
+  juce::CriticalSection wavLock;
+  std::unique_ptr<juce::AudioFormatWriter> wavWriter;
+  juce::File currentWavFile;
+  juce::AudioBuffer<float> replayAudio; ///< last replaySeconds + margin
+  int replayAudioPos = 0;
+  juce::int64 replayAudioFilled = 0;
+  void tapAudio(const juce::AudioBuffer<float> &written);
+  bool writeWavSection(const juce::File &source, const juce::File &dest, double start,
+                       double length);
+  bool writeReplayWav(const juce::File &dest, double seconds);
+
+  // ── One file per app: clean master + per-app text layers ──
+  bool perAppExport = false;
+  juce::File masterFile;
+  std::vector<Reburn::Variant> pendingVariants;
+  void finishPerApp(double tookSeconds);
+  void reportDone(const juce::File &take, const juce::StringArray &extra);
+  void makeBestPart(const juce::File &take, double tookSeconds,
+                    const std::vector<float> &energy, const juce::File &wavSource);
+
   // ── Quick edits ───────────────────────────────────────────
   std::unique_ptr<EffectsEngine> effects;
   double fadeSeconds = 0.0, bestPartSeconds = 0.0;
@@ -99,7 +132,12 @@ private:
   std::unique_ptr<CameraRecorder> cameraRecorder;
   /** Second screen stream for a window / screen overlay (picture-in-picture). */
   std::unique_ptr<ScreenRecorder> overlayRecorder;
-  // Overlay kinds: 0 none, 1 camera, 2 window/screen
+  /** Looping video file as the overlay bubble. */
+  std::unique_ptr<VideoFileSource> videoSource;
+  juce::File previewVideoFile, recordingVideoFile;
+  void updateVideoSource();
+  juce::Image overlayStillImage; ///< "image" overlay for the recording
+  // Overlay kinds: 0 none, 1 camera, 2 window/screen, 3 image, 4 video file
   std::atomic<int> previewOverlayKind{0}, recordingOverlayKind{0};
   juce::String previewOverlayMode, recordingOverlayMode, overlayStreamKey;
   uint32_t previewOverlayWindow = 0, recordingOverlayWindow = 0;

@@ -410,7 +410,7 @@ void ScreenRecorder::listWindows(
                                          w.frame.size.width < 160 ||
                                          w.frame.size.height < 120 ||
                                          app.length == 0 ||
-                                         [app isEqualToString:@"DawCastRecorder"])
+                                         ([app isEqualToString:@"DawBSRecorder"] || [app isEqualToString:@"DawCastRecorder"]))
                                        continue;
                                      WindowInfo info;
                                      info.windowID = w.windowID;

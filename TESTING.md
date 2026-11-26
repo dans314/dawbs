@@ -1,37 +1,50 @@
-# DawCast v0.4 — test list
+# DawBS v0.5 — test list
 
-Rebuild first: double-click **Build DawCast.command** on the Mementos drive, then rescan plugins in your DAW.
-If something breaks, double-click **Collect DawCast Logs.command** and send me the file it makes.
+**Rebuild first:** quit your DAW, then double-click **Build DawBS.command** in `Mementos/DawBS`.
 
-## RECORD page
-1. **Format and quality**: pick 9:16 at 1080p, record 10 s, and check the file is 1080×1920. Try 4K as well.
-2. **Framing**:
-   - Focus: drag the box and make sure the output matches it.
-   - Follow: start recording and move the mouse around the screen. The crop should glide after it, and stay still while the mouse moves only a little.
-   - Fit: the whole screen should be recorded with bars.
-3. **Source**: test Screen, DAW, Window (the window picker should appear), and Camera (the camera picker should appear).
-4. **Auto (start + stop with the DAW)**: turn it on, press play in your DAW, and recording should start. Press stop in the DAW and it should finish.
-5. **Replay 30 s**:
-   - The button should change to a rewind icon and the footer should say BUFFERING.
-   - Play for about a minute, then tap the button. A clip of the last ~30 s should appear in the output folder.
-   - Set Replay back to Off and the buffering should stop.
-6. **Best part 15 s**: record about 1 minute with a quiet part and a loud part. You should get a second file, "… best 15s.mp4", taken from the loud section.
+- The script removes the old DawCast plug-ins, so your DAW only shows **DawBS** after you rescan.
+- Old sessions that used DawCast will show it as missing. Add DawBS to the master instead.
+- macOS asks once for Screen Recording permission for **DawBSRecorder**. Allow it, wait a few seconds, then press record again.
 
-## LAYERS page
-7. **Overlay Camera + Bubble**: the main recording is your screen and your face appears in the corner. Change the circle/box shape, the corner, and the S/M/L size.
-8. **Overlay Split**: the screen should be on top and the overlay feed on the bottom. Try Overlay Window (for example a plugin window) and Overlay Screen.
-9. **Visual**: test Bars, Wave, and Pulse, each at Bottom, Middle, and Top, with different colours. The visualizer should move with your track in both the preview and the file.
-10. **Punch**:
-    - Kicks: the picture should zoom in on each kick.
-    - Beats / Bars: needs the DAW playing, and the zoom should land on the grid.
-11. **Badges**: turn on BPM and type a key like "F# min". Both should appear at the top left.
-12. **Mark**: type an @handle and/or pick a logo, then try each corner.
+If something breaks, double-click **Collect DawBS Logs.command** and send me the result.
 
-## TEXT page
-13. **Caption**: test the caption text, font, STYLE panel, and place.
-14. **Title**: type a title and choose 2 s. The video should open on the title card for 2 s, then fade into the recording.
-15. **Fade 1 s**: the start should fade in. When you tap stop, the clip should keep going for 1 s while the picture and sound fade out.
+## Window
+1. **Scaling:** drag the bottom-right corner. Everything should scale together. Close and reopen the plugin and it should remember the size.
+2. **Bigger preview:** click **BIGGER PREVIEW**. A separate window opens with a large live view and output. Drag the focus box there and the plugin window should follow. Turn **SHOW APP UI** on and off.
+
+## RECORD
+3. **Source:** it should start on **DAW**, which records only your DAW's windows. Also try Screen, Window and Camera.
+4. **Crop X / Y:** with Focus framing, move the sliders. The box should move the same way, and dragging the box should move the sliders. Double-click a slider to centre it.
+5. **Count in:** set 3 s, 5 s, then 10 s. The band should count down and then record. Tap during the countdown to cancel. Instant should start right away.
+6. **Pause:** while recording, tap **PAUSE**, wait 5 s, then **RESUME**.
+   - The timer should hold while paused.
+   - The finished file should skip the paused part with no gap or desync.
+7. **Auto:** press play in the DAW to start and stop to finish. This mode never counts in.
+
+## LAYERS
+8. **Overlay Camera:** test the shape, corner and S/M/L size.
+9. **Overlay Image:** pick a PNG or JPG. It should show in the preview and in the file.
+10. **Overlay Video:** pick a short MP4 or MOV. It should loop in the bubble, without sound.
+11. **Visual and Mark:** same tests as before.
+
+## TEXT
+12. **Long caption:** type 3+ lines on a 9:16 output. It should wrap and shrink to stay inside the dashed safe area. Try Top, Center and Bottom.
+
+## EXPORT
+13. **Apps:** pick TikTok, then Reels, then Shorts. The dashed safe area and the shaded app UI in the output preview should change, and the text and bubble should move to stay clear.
+14. **All 3:** record about 20 s on 9:16 with a caption.
+    - The panel should say it's making the app versions.
+    - You should get `… - TIKTOK.mp4`, `… - REELS.mp4` and `… - SHORTS.mp4`. Each has its own text placement but the same picture and sound.
+15. **Name:**
+    - Leave it empty. Files should be named like `My Session 140BPM - DAWBS.mp4`, taken from your project name and the DAW tempo.
+    - Type your own name. Files should use exactly that name.
+    - A second take with the same name should get ` (2)` added.
+16. **Audio WAV:** turn it on and record. A `.wav` with the same name should appear. It should be 24-bit and the same length as the video, with paused parts left out.
+17. **Replay 30 s:** with WAV on, tap to save. You should get `… - REPLAY.mp4` plus a `.wav`.
+18. **Best part 15 s:** you should get `… - BEST 15s.mp4`, plus a `.wav` if WAV is on.
 
 ## Known limits
-- In replay mode, ProRes is turned off and H.264 is always used.
-- Punch on Beats / Bars needs the DAW to report its tempo. Logic, Live, and Reaper all do.
+- Pause isn't available in replay mode, because replay already records continuously.
+- All 3 always saves H.264 MP4 (no ProRes).
+- A video overlay has no sound in the clip.
+- Session names come from the DAW's window title or project file. If the name comes out wrong, type your own in Name.

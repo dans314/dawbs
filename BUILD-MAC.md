@@ -1,15 +1,29 @@
-# Building this fork on your Mac (personal use)
+# DawBS — building on your Mac (personal use)
 
-This is a personal fork of [DawCast](https://github.com/auditive-tokyo/DawCast) (GPLv3) with:
+DawBS (a nod to OBS) is a personal fork of [DawCast](https://github.com/auditive-tokyo/DawCast) (GPLv3). It records your DAW's screen and master audio straight into social-ready clips:
 
-- **Formats** 9:16, 4:5, 1:1, 16:9 at **720p / 1080p / 2K / 4K**, 60 fps, H.264 (bitrate scaled to size) or ProRes
-- **Live preview** of the source with a focus box: **Focus** (you place it), **Follow** (glides after your mouse), or **Fit** (whole source with bars)
-- **Sources**: whole screen, the DAW's windows, **any single window**, or a **camera / capture device**
-- **Overlay layer** on top of the main recording: camera, another window, or the whole screen, shown as a **bubble** (circle or box, any corner, S/M/L) or as a **split screen**
-- **Quick edits**: instant replay (save the last 30/60 s), start + stop with the DAW, auto "best part" clip, **beat-synced visualizer** (bars / wave / pulse), zoom **punches** on kicks, beats or bars, BPM and key **badges**, **@handle / logo watermark**, opening **title card**, **fade in/out**
-- **Captions** with 10 fonts and a **Style** panel: size, bold/italic/caps, colour, alignment, letter & line spacing, background box (colour, opacity, rounding), outline, drop shadow, position
-- Level meter, clear error messages, logs in `~/Library/Logs/DawCast`
-- UI: haint blue, laid out like a hardware panel (Goodhertz-inspired)
+- **Formats:** 9:16, 4:5, 1:1 and 16:9 at **720p / 1080p / 2K / 4K**, 60 fps
+  - H.264 (bitrate scaled to size) or ProRes
+- **Sources:** your DAW's windows (the default), the whole screen, any single window, or a camera
+- **Framing:**
+  - Focus box you can drag, with **X / Y crop sliders**
+  - Follow-the-mouse
+  - Fit
+- **Recording controls:** **count-in** (Instant / 3 / 5 / 10 s), **pause and resume**, start and stop with the DAW
+- **Overlay bubble:** camera, an **image**, or a looping **video file**
+  - Circle or box, any corner, S / M / L
+- **Text and layers:**
+  - Captions with 10 fonts and a full style panel
+  - Title card, fades, beat-synced visualizer, @handle / logo watermark
+- **App templates:** TikTok, Instagram Reels and YouTube Shorts safe areas
+  - Text, watermark and bubble never sit under the app's buttons
+  - Or **All 3**: one finished file per app from a single take
+- **Files:**
+  - Named `<session> <BPM>BPM - DAWBS` automatically, or your own name
+  - Optional **24-bit WAV** of the clip's audio
+- **Extras:** instant replay (save the last 30 / 60 s), auto "best part" clip
+- **Window:** scalable, plus a pop-out big preview window
+- **Logs:** `~/Library/Logs/DawBS`
 
 ## 1. One-time setup
 
@@ -18,12 +32,12 @@ xcode-select --install          # if you don't have Xcode command-line tools
 brew install cmake ffmpeg       # FFmpeg 7.1 or newer is required
 ```
 
-The command-line tools are enough. Easiest path: double-click **Build DawCast.command** on the Mementos drive.
+The command-line tools are enough. Easiest path: double-click **Build DawBS.command** in `Mementos/DawBS`. It creates a "DawBS Dev" signing certificate once, so your Screen Recording permission sticks between builds.
 
-**Signing certificate (needed once).** `make install` signs the recorder with a self-signed cert called **"DawCast Dev"**. macOS uses it to remember your Screen Recording permission between rebuilds.
+**Signing certificate (needed once).** The build script signs the recorder with a self-signed cert called **"DawBS Dev"** (it creates it for you). macOS uses it to remember your Screen Recording permission between rebuilds.
 
 1. Open **Keychain Access**, then choose **Keychain Access → Certificate Assistant → Create a Certificate…**
-2. Name: `DawCast Dev`, Identity Type: *Self Signed Root*, Certificate Type: *Code Signing*, then click **Create**.
+2. Name: `DawBS Dev`, Identity Type: *Self Signed Root*, Certificate Type: *Code Signing*, then click **Create**.
 
 ## 2. Build and install
 
@@ -39,14 +53,14 @@ make install                    # asks for your password (installs to /Library/A
 
 If you already have JUCE checked out, pass `-DJUCE_PATH=/path/to/JUCE` to the cmake step.
 
-Rescan plugins in your DAW, then put **DawCast** on the **master channel**.
+Rescan plugins in your DAW, then put **DawBS** on the **master channel**.
 
 ## 3. First recording
 
 1. Open the plugin window. On the **RECORD** tab pick a format, a quality and the framing.
 2. Optionally set up layers on the **LAYERS** tab and add a caption or title on the **TEXT** tab.
-3. Press the big record button. The first time, macOS asks for **Screen Recording** permission for *DawCastRecorder*. Allow it in System Settings → Privacy & Security, then press REC again.
-4. Press it again to stop. The file lands in the folder you picked (default `~/Movies/DawCast`).
+3. Press the big record button. The first time, macOS asks for **Screen Recording** permission for *DawBSRecorder*. Allow it in System Settings → Privacy & Security, then press REC again.
+4. Press it again to stop. The file lands in the folder you picked (default `~/Movies/DawBS`).
 
 ## Tips
 

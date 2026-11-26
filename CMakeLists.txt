@@ -41,7 +41,7 @@ endif()
 # ─── VST プラグイン（DawCastPlugin） ──────────────────────────────
 
 juce_add_plugin(DawCastPlugin
-    COMPANY_NAME "Auditive"
+    COMPANY_NAME "DawBS"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -50,9 +50,9 @@ juce_add_plugin(DawCastPlugin
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE AudI
     PLUGIN_CODE DwCt
-    BUNDLE_ID "com.auditive.dawcast"
+    BUNDLE_ID "com.auditive.dawbs"
     FORMATS AU VST3
-    PRODUCT_NAME "DawCast"
+    PRODUCT_NAME "DawBS"
     HARDENED_RUNTIME_ENABLED ${DAWCAST_HARDENED_RUNTIME}
 )
 
@@ -62,6 +62,7 @@ target_sources(DawCastPlugin
         Source/PluginEditor.cpp
         Source/UI/Widgets.cpp
         Source/UI/TextStylePanel.cpp
+        Source/HostInfo.mm
         Source/DSP/AudioRingBuffer.cpp
         Source/DSP/IPCClient.cpp
         Source/DSP/RecorderAppLauncher.cpp
@@ -91,11 +92,11 @@ target_link_libraries(DawCastPlugin
 # ─── 録画アプリ（DawCastRecorder） ───────────────────────────────
 
 juce_add_gui_app(DawCastRecorder
-    BUNDLE_ID "com.auditive.dawcast.recorder"
-    PRODUCT_NAME "DawCastRecorder"
+    BUNDLE_ID "com.auditive.dawbs.recorder"
+    PRODUCT_NAME "DawBSRecorder"
     HARDENED_RUNTIME_ENABLED ${DAWCAST_HARDENED_RUNTIME}
     HARDENED_RUNTIME_OPTIONS "com.apple.security.device.screen-capture" "com.apple.security.device.camera"
-    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSScreenCaptureUsageDescription</key><string>DawCastRecorder needs screen recording permission to capture the screen while recording your DAW session.</string><key>NSCameraUsageDescription</key><string>DawCastRecorder uses your camera when you choose a camera source or the camera bubble.</string><key>LSUIElement</key><true/></dict></plist>"
+    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSScreenCaptureUsageDescription</key><string>DawBSRecorder needs screen recording permission to capture your DAW while you record.</string><key>NSCameraUsageDescription</key><string>DawBSRecorder uses your camera when you choose a camera source or the camera bubble.</string><key>LSUIElement</key><true/></dict></plist>"
 )
 
 target_sources(DawCastRecorder
@@ -112,6 +113,8 @@ target_sources(DawCastRecorder
         Source/Recorder/OutputManager.cpp
         Source/Recorder/ClipTools.cpp
         Source/Recorder/EffectsEngine.cpp
+        Source/Recorder/Reburn.cpp
+        Source/Recorder/VideoFileSource.cpp
 )
 
 target_compile_definitions(DawCastRecorder
@@ -209,10 +212,10 @@ add_custom_command(TARGET DawCastPlugin_VST3 POST_BUILD
     # DawCastRecorder.app を VST3 ビルドアーティファクトに同梱する。
     # make install がここからコピーするため、インストール・署名は行わない。
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:DawCastPlugin_VST3>/../Resources/DawCastRecorder.app"
+        "$<TARGET_FILE_DIR:DawCastPlugin_VST3>/../Resources/DawBSRecorder.app"
     COMMAND /usr/bin/rsync -a --delete --checksum
         "$<TARGET_BUNDLE_DIR:DawCastRecorder>/"
-        "$<TARGET_FILE_DIR:DawCastPlugin_VST3>/../Resources/DawCastRecorder.app/"
+        "$<TARGET_FILE_DIR:DawCastPlugin_VST3>/../Resources/DawBSRecorder.app/"
     COMMENT "Embedding DawCastRecorder.app into VST3 build artifact"
     VERBATIM
 )
@@ -227,16 +230,16 @@ FetchContent_Declare(clap-juce-extensions
 FetchContent_MakeAvailable(clap-juce-extensions)
 
 clap_juce_extensions_plugin(TARGET DawCastPlugin
-    CLAP_ID "com.auditive.dawcast"
+    CLAP_ID "com.auditive.dawbs"
     CLAP_FEATURES audio-effect utility analyzer)
 
 add_dependencies(DawCastPlugin_CLAP DawCastRecorder)
 add_custom_command(TARGET DawCastPlugin_CLAP POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:DawCastPlugin_CLAP>/../Resources/DawCastRecorder.app"
+        "$<TARGET_FILE_DIR:DawCastPlugin_CLAP>/../Resources/DawBSRecorder.app"
     COMMAND /usr/bin/rsync -a --delete --checksum
         "$<TARGET_BUNDLE_DIR:DawCastRecorder>/"
-        "$<TARGET_FILE_DIR:DawCastPlugin_CLAP>/../Resources/DawCastRecorder.app/"
+        "$<TARGET_FILE_DIR:DawCastPlugin_CLAP>/../Resources/DawBSRecorder.app/"
     COMMENT "Embedding DawCastRecorder.app into CLAP build artifact"
     VERBATIM
 )
@@ -246,10 +249,10 @@ add_custom_command(TARGET DawCastPlugin_AU POST_BUILD
     # DawCastRecorder.app を AU ビルドアーティファクトに同梱する。
     # make install がここからコピーするため、インストール・署名は行わない。
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:DawCastPlugin_AU>/../Resources/DawCastRecorder.app"
+        "$<TARGET_FILE_DIR:DawCastPlugin_AU>/../Resources/DawBSRecorder.app"
     COMMAND /usr/bin/rsync -a --delete --checksum
         "$<TARGET_BUNDLE_DIR:DawCastRecorder>/"
-        "$<TARGET_FILE_DIR:DawCastPlugin_AU>/../Resources/DawCastRecorder.app/"
+        "$<TARGET_FILE_DIR:DawCastPlugin_AU>/../Resources/DawBSRecorder.app/"
     COMMENT "Embedding DawCastRecorder.app into AU build artifact"
     VERBATIM
 )
@@ -277,12 +280,13 @@ target_sources(DawCastTests PRIVATE
     Source/PluginEditor.cpp
     Source/UI/Widgets.cpp
     Source/UI/TextStylePanel.cpp
+    Source/HostInfo.mm
     # Tests/TestAudioRingBuffer.cpp  # 追加予定
 )
 target_compile_definitions(DawCastTests PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
-    JucePlugin_Name="DawCast"
+    JucePlugin_Name="DawBS"
     JucePlugin_VersionString="0.1.1"
 )
 target_include_directories(DawCastTests PRIVATE
