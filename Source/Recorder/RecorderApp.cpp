@@ -364,6 +364,23 @@ void RecorderApp::shutdown() {
 
 void RecorderApp::systemRequestedQuit() { quit(); }
 
+// macOS only re-reads the Screen Recording permission when a process starts,
+// so a switch flipped in System Settings is invisible to this process.
+// Quit; the plugin starts a fresh recorder that sees the new setting.
+void RecorderApp::restartForPermission(int delayMs) {
+  if (permissionRestartPending || recordingActive.load())
+    return;
+  permissionRestartPending = true;
+  juce::Logger::writeToLog("DawCastRecorder: no Screen Recording permission, restarting in " +
+                           juce::String(delayMs) + " ms to re-check");
+  juce::Timer::callAfterDelay(delayMs, [this] {
+    if (!recordingActive.load())
+      systemRequestedQuit();
+    else
+      permissionRestartPending = false;
+  });
+}
+
 // ─── コマンドハンドラ（メッセージスレッド） ───────────────────────
 
 void RecorderApp::handleCommand(const juce::String &jsonStr) {
@@ -416,6 +433,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   if (!fromCamera && !ScreenRecorder::hasScreenRecordingPermission()) {
     ipcServer->sendStatus(
         R"({"status":"error","reason":"screen_recording_permission_denied"})");
+    restartForPermission(1000);
     return;
   }
 
@@ -854,6 +872,7 @@ void RecorderApp::startPreview(const juce::var &json) {
     if (!ScreenRecorder::hasScreenRecordingPermission()) {
       ipcServer->sendStatus(
           R"({"status":"preview_error","reason":"screen_recording_permission_denied"})");
+      restartForPermission(12000);
     } else {
       previewMode = mode;
       previewBundleId = bundleId;

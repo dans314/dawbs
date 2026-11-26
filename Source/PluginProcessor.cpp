@@ -629,8 +629,9 @@ juce::String DawCastProcessor::describeError(const juce::String &reason) {
       reason == "no_video_frames" || reason.startsWith("capture_") ||
       reason == "screen_capture_unavailable")
     return "Screen Recording is off for DawCastRecorder. Turn it on in System "
-           "Settings > Privacy & Security > Screen & System Audio Recording, "
-           "then remove and re-add DawCast.";
+           "Settings > Privacy & Security > Screen & System Audio Recording. "
+           "DawCast restarts its recorder to pick up the change; press record "
+           "again in a few seconds.";
   if (reason == "window_not_found")
     return "That window is gone (closed or moved off-screen). Pick the window again.";
   if (reason == "camera_permission_denied")

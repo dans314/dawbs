@@ -68,6 +68,8 @@ private:
   std::vector<juce::File> replaySegments;
   int replaySegmentIndex = 0;
   bool replaySaving = false;
+  bool permissionRestartPending = false;
+  void restartForPermission(int delayMs);
 
   // ── Quick edits ───────────────────────────────────────────
   std::unique_ptr<EffectsEngine> effects;
