@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "ExportOptions.h"
+#include "UI/LogoData.h"
 
 using namespace dawcast::ui;
 
@@ -111,7 +112,10 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
     setContentNonOwned(&body, false);
     setResizable(true, true);
     setResizeLimits(700, 420, 3000, 2000);
-    centreWithSize(1180, 680);
+    if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr)
+      centreWithSize(1180, 680);
+    else
+      setSize(1180, 680); // no screen info (never on a Mac, but never crash on it)
     setVisible(true);
   }
   void closeButtonPressed() override {
@@ -1667,6 +1671,17 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
     g.drawText("DAW", r.removeFromTop(r.getHeight() / 2), juce::Justification::centred);
     g.drawText("BS", r, juce::Justification::centred);
   }
+  { // camera logo under the wordmark (white mark, tinted with the band's text colour)
+    static const juce::Image logo =
+        juce::ImageCache::getFromMemory(dawcast::ui::logo::cameraPng, (int)dawcast::ui::logo::cameraPngSize);
+    if (logo.isValid() && !logoArea.isEmpty()) {
+      const auto box = logoArea.toFloat().withSizeKeepingCentre(
+          juce::jmin((float)logoArea.getWidth() - 24.0f, logoArea.getHeight() * logo.getWidth() / (float)logo.getHeight()),
+          (float)logoArea.getHeight());
+      g.setOpacity(1.0f);
+      g.drawImage(logo, box, juce::RectanglePlacement::centred);
+    }
+  }
   const bool counting = processorRef.getCountdownEndMs() > 0;
   g.setFont(counting ? fonts::label(30.0f) : fonts::label(25.0f, false));
   g.drawText(timeText, timeArea, juce::Justification::centred);
@@ -1794,7 +1809,9 @@ void DawCastEditor::layoutContent() {
     auto r = bandArea.reduced(10, 0);
     r.removeFromTop(16);
     wordmarkArea = r.removeFromTop(82);
-    r.removeFromTop(8);
+    r.removeFromTop(2);
+    logoArea = r.removeFromTop(38);
+    r.removeFromTop(6);
     timeArea = r.removeFromTop(30);
     r.removeFromTop(10);
     recordButton.setBounds(r.removeFromTop(92).withSizeKeepingCentre(92, 92));

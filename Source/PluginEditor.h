@@ -175,7 +175,7 @@ private:
   // Layout / painted state (content coordinates)
   juce::Rectangle<int> leftPanel, bandArea, rightPanel, footerArea, tabsArea,
       previewHeaderArea, previewHintArea, outputHeaderArea, outputInfoArea,
-      statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea, gainLabelArea, gainTitleArea;
+      statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea, gainLabelArea, gainTitleArea, logoArea;
   juce::Array<std::pair<juce::String, juce::Rectangle<int>>> rowLabels, rowHints, smallLabels;
   juce::Array<int> rowRules;
   juce::String timeText{"00:00:00"}, hintText, statusText;

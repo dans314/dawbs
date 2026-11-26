@@ -5,13 +5,13 @@
 #include <cstdio>
 #include <cmath>
 // Full pipeline: bubble + bounce + punch + tint + sparks + word pop + spectrogram, odd sizes, edges.
-int run(int W, int H, int corner, double size, const char* path){
+int run(int W, int H, int corner, double size, const char* path, double crop = -1){
   EffectsEngine fxe; EffectsEngine::Config cfg; cfg.visualizer.style=dawcast::kVisSpectro; cfg.sampleRate=48000;
   cfg.fx.wordPop=true; fxe.configure(cfg);
   FFmpegMuxer mux; FFmpegMuxer::Settings s; s.outputFile=juce::File(path); s.width=W; s.height=H; s.fps=30;
   s.sampleRate=48000; s.numChannels=2; s.testVideoEncoder="mpeg4"; s.framing=dawcast::Framing::Fill;
   s.pip.enabled=true; s.pip.size=size; s.pip.corner=corner; s.pip.circle=(corner%2==0);
-  s.fx=cfg.fx; s.sourceCrop={0.07,0.11,0.13,0.05}; s.reactive=[&](double t){ return fxe.reactiveAt(t); };
+  s.fx=cfg.fx; s.sourceCrop={0.07,0.11,0.13,0.05}; if (crop >= 0) s.sourceCrop={crop,crop,crop,crop}; s.reactive=[&](double t){ return fxe.reactiveAt(t); };
   s.frameEffects=[&](uint8_t*c,int st,int w,int h,double t){ fxe.draw(c,st,w,h,t); };
   // word overlays: bands near the bottom edge and at the very last rows
   for(int k=0;k<5;++k){ auto o=std::make_shared<dawcast::Overlay>(); o->width=W; o->height=20; o->originY=H-20-k; o->bgra.assign((size_t)W*20*4,200); o->computeBounds(); s.wordOverlays.push_back(o);}
@@ -24,5 +24,5 @@ int run(int W, int H, int corner, double size, const char* path){
     fxe.pushAudio(b,t); mux.writeAudioSamples(b,t); mux.writeVideoFrame(fr.data(),1280*4,1280,720,t); }
   mux.close(); return 0; }
 int main(){ int bad=0;
-  bad+=run(1080,1920,3,0.45,"/tmp/fx1.mp4"); bad+=run(540,960,0,0.9,"/tmp/fx2.mp4"); bad+=run(1920,1080,1,0.3,"/tmp/fx3.mp4"); bad+=run(1078,1350,2,1.0,"/tmp/fx4.mp4");
+  bad+=run(1080,1920,3,0.45,"/tmp/fx1.mp4"); bad+=run(540,960,0,0.9,"/tmp/fx2.mp4"); bad+=run(1920,1080,1,0.3,"/tmp/fx3.mp4"); bad+=run(1078,1350,2,1.0,"/tmp/fx4.mp4"); bad+=run(1080,1920,3,0.3,"/tmp/fx5.mp4",0.45); bad+=run(1920,1080,0,0.3,"/tmp/fx6.mp4",0.0);
   printf(bad? "FX MUX FAIL\n":"FX MUX PASS (word pop + real crop, no ASan errors)\n"); return bad; }

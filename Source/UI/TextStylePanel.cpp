@@ -21,7 +21,8 @@ void ToggleTag::paintButton(juce::Graphics &g, bool highlighted, bool) {
   }
   g.setColour(on ? juce::Colours::white : colours::accent.withAlpha(0.75f));
   g.setFont(fonts::label(16.0f, italicText));
-  g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred);
+  g.drawFittedText(getButtonText(), getLocalBounds().reduced(3, 0), juce::Justification::centred, 1,
+                   0.55f); // shrink to fit, never "..."
 }
 
 // ─── SwatchRow ────────────────────────────────────────────────────

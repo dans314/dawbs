@@ -10,6 +10,7 @@
 6. **SKIN** (footer): 10 skins with a light and a dark mode each, haint blue kept as the highlight everywhere. Your pick is remembered for every project.
 7. **Meter:** turns red while the signal clips (and stays red about 1.5 s).
 8. **FILE** is ordered smallest → largest: H.265 MP4 (= HEVC), H.264 MP4, ProRes MOV. Hover any FILE, FPS or SIZE button for a short explanation.
+10. **Camera logo** under the DAW BS wordmark. Button labels shrink to fit instead of showing "...".
 9. **START** row = count-in (Now / 3s / 5s / 10s) + DAW SYNC (was AUTO).
 
 ## New in v0.5.8: audio-reactive extras (check first)

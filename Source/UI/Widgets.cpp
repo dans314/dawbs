@@ -179,8 +179,8 @@ void SegmentedControl::paint(juce::Graphics &g) {
     }
     g.setColour(on ? juce::Colours::white : colours::accent.withAlpha(0.75f));
     g.setFont(fonts::label(juce::jmin(17.0f, seg.getHeight() * 0.56f)));
-    g.drawFittedText(items[i].toUpperCase(), seg.toNearestInt().reduced(4, 0),
-                     juce::Justification::centred, 1, 0.8f);
+    g.drawFittedText(items[i].toUpperCase(), seg.toNearestInt().reduced(2, 0),
+                     juce::Justification::centred, 1, 0.55f); // shrink to fit, never "..."
   }
   endDisabled(g, *this);
 }
