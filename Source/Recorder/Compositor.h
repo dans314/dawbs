@@ -231,14 +231,39 @@ struct PipSettings {
   bool enabled = false;
   int corner = 0;        ///< 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
   double size = 0.30;    ///< bubble width as a fraction of the canvas width
-  bool circle = true;    ///< circle, or rounded rectangle (4:3)
+  bool circle = true;    ///< circle, or rounded rectangle
+  double aspect = 0.75;  ///< rounded box height / width (camera 4:3, screens 10:16)
+  bool fit = false;      ///< show the whole source (letterboxed) instead of cropping
+  int layout = 0;        ///< 0 bubble, 1 split (main + overlay side by side / stacked)
+  double splitShare = 0.6; ///< split: main source's share of the canvas
 };
+
+/** Split layout: main source in one part, overlay in the other.
+ *  Tall canvases stack (main on top), wide ones sit side by side. */
+inline void splitRects(int outW, int outH, double mainShare, Rect &mainR, Rect &overlayR) {
+  mainShare = std::clamp(mainShare, 0.3, 0.8);
+  if (outH >= outW) {
+    const int mh = evenDown(static_cast<int>(std::lround(outH * mainShare)));
+    mainR = {0, 0, outW, mh};
+    overlayR = {0, mh, outW, outH - mh};
+  } else {
+    const int mw = align4(evenDown(static_cast<int>(std::lround(outW * mainShare))));
+    mainR = {0, 0, mw, outH};
+    overlayR = {mw, 0, outW - mw, outH};
+  }
+}
 
 /** Bubble rectangle on the canvas. In tall (9:16-ish) formats the top and
  *  bottom margins keep it clear of TikTok / Reels / Shorts UI. */
 inline Rect pipRect(int outW, int outH, const PipSettings &s) {
+  if (s.layout == 1) {
+    Rect m, o;
+    splitRects(outW, outH, s.splitShare, m, o);
+    return o;
+  }
   const int w = evenDown(static_cast<int>(std::lround(outW * std::clamp(s.size, 0.1, 0.6))));
-  const int h = s.circle ? w : evenDown(w * 3 / 4);
+  const int h = s.circle ? w
+                         : evenDown(static_cast<int>(std::lround(w * std::clamp(s.aspect, 0.3, 1.8))));
   const bool tall = outH > outW * 3 / 2;
   const int side = static_cast<int>(std::lround(outW * 0.04));
   const int top = tall ? static_cast<int>(std::lround(outH * 0.10)) : side;
@@ -248,6 +273,16 @@ inline Rect pipRect(int outW, int outH, const PipSettings &s) {
   const int x = right ? outW - side - w : side;
   const int y = low ? outH - bottom - h : top;
   return {std::max(0, x), std::max(0, y), std::min(w, outW), std::min(h, outH)};
+}
+
+/** Where a whole w:h-aspect source sits inside a bw x bh box (letterbox). */
+inline Rect fitInside(int srcW, int srcH, int bw, int bh) {
+  if (srcW <= 0 || srcH <= 0 || bw <= 0 || bh <= 0)
+    return {};
+  const double s = std::min(static_cast<double>(bw) / srcW, static_cast<double>(bh) / srcH);
+  const int w = std::min(bw, evenDown(static_cast<int>(std::lround(srcW * s))));
+  const int h = std::min(bh, evenDown(static_cast<int>(std::lround(srcH * s))));
+  return {(bw - w) / 2, (bh - h) / 2, w, h};
 }
 
 /** Crop (source pixels) that fills a w:h bubble from a camera frame. */

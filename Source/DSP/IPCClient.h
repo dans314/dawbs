@@ -40,6 +40,7 @@ public:
     juce::String framing = "fit";  // "fit" (letterbox) | "fill" (crop)
     juce::String overlayText;      // caption burned into the video ("" = none)
     juce::var textStyle;           // dawcast::TextStyle::toVar()
+    juce::var extras;              // dawcast::QuickEdits::toVar() (merged in)
     juce::int64 windowId = 0;  // captureMode "window"
     bool followMouse = false;  // Fill: focus box follows the cursor
     juce::String cameraId;     // captureMode "camera" and the camera bubble

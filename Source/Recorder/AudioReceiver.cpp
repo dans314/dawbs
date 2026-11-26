@@ -121,3 +121,21 @@ double AudioReceiver::recordingStartSecs() const noexcept {
   const double nanos = static_cast<double>(ticks) * tbInfo.numer / tbInfo.denom;
   return nanos * 1e-9;
 }
+
+bool AudioReceiver::transportAt(double seconds, double &bpm, double &beatPosition,
+                                int &beatsPerBar) const noexcept {
+  const auto *layout = impl->layout;
+  if (layout == nullptr || layout->playing.load() == 0)
+    return false;
+  bpm = layout->bpm.load();
+  if (bpm <= 0.0)
+    return false;
+  static mach_timebase_info_data_t tb{0, 0};
+  if (tb.denom == 0)
+    mach_timebase_info(&tb);
+  const double at =
+      static_cast<double>(layout->transportMachTime.load()) * tb.numer / tb.denom * 1e-9;
+  beatPosition = layout->ppq.load() + (seconds - at) * bpm / 60.0;
+  beatsPerBar = layout->beatsPerBar.load();
+  return true;
+}

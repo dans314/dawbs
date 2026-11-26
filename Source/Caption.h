@@ -168,4 +168,89 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
   g.fillPath(glyphs);
 }
 
+// ─── Badges, watermark, title card ──────────────────────────────
+
+/** Small pill badges in the top-left: e.g. "128 BPM", "F# MIN". */
+inline void drawBadges(juce::Graphics &g, juce::Rectangle<float> area, int outW, int outH,
+                       const juce::StringArray &badges, juce::Colour fill = juce::Colour(0xff3b8893)) {
+  if (badges.isEmpty() || outW <= 0 || outH <= 0)
+    return;
+  juce::Graphics::ScopedSaveState ss(g);
+  g.addTransform(juce::AffineTransform::scale(area.getWidth() / outW, area.getHeight() / outH)
+                     .translated(area.getX(), area.getY()));
+  const float W = (float)outW, H = (float)outH;
+  const bool tall = H > W * 1.5f;
+  const float h = juce::jmin(W, H) * 0.045f;
+  const juce::Font font(juce::FontOptions(h * 0.62f, juce::Font::bold));
+  float x = W * 0.05f;
+  const float y = tall ? H * 0.06f : H * 0.05f;
+  for (const auto &b : badges) {
+    if (b.trim().isEmpty())
+      continue;
+    const float w = juce::GlyphArrangement::getStringWidth(font, b) + h * 0.9f;
+    const juce::Rectangle<float> r(x, y, w, h);
+    g.setColour(fill.withAlpha(0.92f));
+    g.fillRoundedRectangle(r, h * 0.22f);
+    g.setColour(juce::Colours::white);
+    g.setFont(font);
+    g.drawText(b, r, juce::Justification::centred);
+    x += w + h * 0.3f;
+  }
+}
+
+/** @handle text and/or a logo in a corner (0 TL, 1 TR, 2 BL, 3 BR). */
+inline void drawWatermark(juce::Graphics &g, juce::Rectangle<float> area, int outW, int outH,
+                          const juce::String &text, const juce::Image &logo, int corner,
+                          float opacity) {
+  if ((text.trim().isEmpty() && !logo.isValid()) || outW <= 0 || outH <= 0)
+    return;
+  juce::Graphics::ScopedSaveState ss(g);
+  g.addTransform(juce::AffineTransform::scale(area.getWidth() / outW, area.getHeight() / outH)
+                     .translated(area.getX(), area.getY()));
+  const float W = (float)outW, H = (float)outH;
+  const bool tall = H > W * 1.5f;
+  const float unit = juce::jmin(W, H);
+  const float logoH = logo.isValid() ? unit * 0.07f : 0.0f;
+  const float logoW = logo.isValid() ? logoH * logo.getWidth() / juce::jmax(1, logo.getHeight()) : 0.0f;
+  const juce::Font font(juce::FontOptions(unit * 0.034f, juce::Font::bold));
+  const float textW = text.isNotEmpty() ? juce::GlyphArrangement::getStringWidth(font, text) : 0.0f;
+  const float gap = (logo.isValid() && text.isNotEmpty()) ? unit * 0.015f : 0.0f;
+  const float totalW = logoW + gap + textW;
+  const float rowH = juce::jmax(logoH, font.getHeight());
+  const bool right = corner == 1 || corner == 3, low = corner == 2 || corner == 3;
+  const float x = right ? W - unit * 0.05f - totalW : unit * 0.05f;
+  // Tall formats: keep clear of the platform's top bar and caption area.
+  const float y = low ? H * (tall ? 0.76f : 0.94f) - rowH : H * (tall ? 0.06f : 0.05f) +
+                                                             (corner == 0 ? rowH * 1.4f : 0.0f);
+  g.setOpacity(juce::jlimit(0.1f, 1.0f, opacity));
+  if (logo.isValid())
+    g.drawImage(logo, {x, y + (rowH - logoH) * 0.5f, logoW, logoH},
+                juce::RectanglePlacement::centred);
+  if (text.isNotEmpty()) {
+    g.setFont(font);
+    g.setColour(juce::Colours::black.withAlpha(0.45f * opacity));
+    g.drawText(text, juce::Rectangle<float>(x + logoW + gap + 2.0f, y + 2.0f, textW + 4.0f, rowH),
+               juce::Justification::centredLeft);
+    g.setColour(juce::Colours::white.withAlpha(opacity));
+    g.drawText(text, juce::Rectangle<float>(x + logoW + gap, y, textW + 4.0f, rowH),
+               juce::Justification::centredLeft);
+  }
+}
+
+/** Opening title card: deep haint panel with big centred text. */
+inline void drawTitleCard(juce::Graphics &g, juce::Rectangle<float> area, int outW, int outH,
+                          const juce::String &title, const TextStyle &captionStyle) {
+  if (title.trim().isEmpty())
+    return;
+  g.setColour(juce::Colour(0xff143b41).withAlpha(0.94f));
+  g.fillRect(area);
+  TextStyle st = captionStyle;
+  st.size = juce::jmax(st.size * 1.6f, 0.08f);
+  st.posY = 0.5f;
+  st.align = 1;
+  st.box = false;
+  st.colour = 0xffffffff;
+  drawCaption(g, area, outW, outH, title, st);
+}
+
 } // namespace dawcast

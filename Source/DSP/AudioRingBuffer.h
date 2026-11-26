@@ -46,6 +46,9 @@ public:
    */
   void clearRecordingStart() noexcept;
 
+  /** Publishes DAW tempo / position for the recorder (realtime-safe). */
+  void setTransport(double bpm, double ppq, bool playing, int beatsPerBar) noexcept;
+
   /**
    * 読み取り。本番では AudioReceiver 経由で shm を直接読む。
    * このメソッドはユニットテスト用。

@@ -26,6 +26,11 @@ public:
    */
   double recordingStartSecs() const noexcept;
 
+  /** DAW transport extrapolated to host time `seconds` (same clock as the
+   *  video). Returns false when the DAW isn't playing / reports no tempo. */
+  bool transportAt(double seconds, double &bpm, double &beatPosition,
+                   int &beatsPerBar) const noexcept;
+
 private:
   struct Impl;
   std::unique_ptr<Impl> impl;

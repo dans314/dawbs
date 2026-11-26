@@ -45,6 +45,8 @@ int main(){
   { PipSettings ps; ps.enabled=true; ps.corner=3; ps.size=0.3;
     auto r = pipRect(1080,1920,ps); assert(r.w==324 && r.h==324 && r.x+r.w==1080-43 && r.y+r.h<=1920-460);
     ps.circle=false; ps.corner=0; r = pipRect(1920,1080,ps); assert(r.h==r.w*3/4 || r.h==r.w*3/4-1); assert(r.x==77 && r.y==77);
+    ps.aspect=0.625; r = pipRect(1920,1080,ps); assert(std::abs(r.h - r.w*0.625) <= 2);
+    auto fi = fitInside(3456,2234, 576,360); assert(fi.h==360 && fi.w<=576 && fi.x>0 && fi.y==0);
     auto c = pipSourceCrop(1920,1080,324,324); assert(c.w==1080 && c.h==1080 && c.x==420);
     std::vector<uint8_t> canvas(100*100*4,0), pip(40*40*4,200);
     const uint8_t ring[3]={10,20,30};

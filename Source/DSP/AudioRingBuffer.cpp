@@ -165,6 +165,18 @@ void AudioRingBuffer::reset() noexcept {
   impl->localReadPos = 0;
 }
 
+void AudioRingBuffer::setTransport(double bpm, double ppq, bool playing,
+                                   int beatsPerBar) noexcept {
+  auto *layout = impl->layout;
+  if (layout == nullptr)
+    return;
+  layout->bpm.store(bpm);
+  layout->ppq.store(ppq);
+  layout->beatsPerBar.store(beatsPerBar > 0 ? beatsPerBar : 4);
+  layout->playing.store(playing ? 1 : 0);
+  layout->transportMachTime.store(mach_absolute_time());
+}
+
 void AudioRingBuffer::setRecordingStart() noexcept {
   auto *layout = impl->layout;
   if (layout == nullptr)

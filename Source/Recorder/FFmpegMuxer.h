@@ -4,6 +4,9 @@
 #include <memory>
 
 #include "Compositor.h"
+#include "Effects.h"
+#include <functional>
+#include <vector>
 
 /**
  * FFmpegMuxer
@@ -36,8 +39,25 @@ public:
     /** Optional full-canvas overlay (caption text), burned into every frame.
      *  Must be width x height; ignored otherwise. */
     std::shared_ptr<const dawcast::Overlay> overlay;
-    /** Camera bubble composited over the main source. */
+    /** Overlay feed (camera / window / screen): bubble or split layout. */
     dawcast::PipSettings pip;
+
+    /** Per-frame hook for audio-reactive layers (visualizer, live badges):
+     *  draws into the BGRA canvas for the frame at host time `t`. */
+    std::function<void(uint8_t *canvas, int stride, int w, int h, double t)> frameEffects;
+    /** Zoom-punch factor (>= 1) for the frame at host time `t`. */
+    std::function<double(double t)> punchZoomAt;
+
+    /** Full-canvas title card shown for the first `titleSeconds`. */
+    std::shared_ptr<const dawcast::Overlay> titleOverlay;
+    double titleSeconds = 0.0;
+    double fadeInSeconds = 0.0; ///< video + audio fade in at the start
+
+    /** Replay buffer: output is split with rotateOutput(); every segment
+     *  keeps the take's absolute timestamps. */
+    bool segmented = false;
+    /** Tests only: force a specific FFmpeg video encoder by name. */
+    juce::String testVideoEncoder;
   };
 
   bool open(const Settings &settings);
@@ -56,6 +76,16 @@ public:
   /** Cursor position as a fraction of the captured source (0..1). Used when
    *  Settings::followMouse is on; call before each writeVideoFrame. */
   void setFollowTarget(double x, double y);
+
+  /** Replay buffer: finish the current file and continue into `nextFile`
+   *  without restarting the encoders (next video frame is a keyframe). */
+  bool rotateOutput(const juce::File &nextFile);
+
+  /** Fade video + audio to black/silence from host time `hostSeconds`. */
+  void beginFadeOut(double hostSeconds, double durationSeconds);
+
+  /** RMS loudness per 0.5 s of the last closed take (for best-part clips). */
+  std::vector<float> getLastEnergyLog() const;
 
   /** Latest camera frame for the picture-in-picture bubble (BGRA). The
    *  bubble keeps showing it until the next one arrives. */

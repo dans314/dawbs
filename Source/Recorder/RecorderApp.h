@@ -6,6 +6,7 @@
 class IPCServer;
 class ScreenRecorder;
 class CameraRecorder;
+class EffectsEngine;
 class AudioReceiver;
 class FFmpegMuxer;
 class OutputManager;
@@ -52,6 +53,26 @@ private:
                     int regionW, int regionH);
 
   void stopCapture();
+  /** "stop": fades out first when a fade is set, then stopCapture(). */
+  void requestStop();
+  static double hostNowSeconds();
+
+  // ── Instant replay (rolling MPEG-TS segments) ─────────────
+  static constexpr double kReplaySegmentSeconds = 10.0;
+  struct ReplayTimer;
+  std::unique_ptr<ReplayTimer> replayTimer;
+  void rotateReplaySegment();
+  void saveReplay();
+  double replaySeconds = 0.0;
+  juce::File replayDir;
+  std::vector<juce::File> replaySegments;
+  int replaySegmentIndex = 0;
+  bool replaySaving = false;
+
+  // ── Quick edits ───────────────────────────────────────────
+  std::unique_ptr<EffectsEngine> effects;
+  double fadeSeconds = 0.0, bestPartSeconds = 0.0;
+  bool fadingOut = false;
 
   /** Low-res live preview of the capture source for the plugin UI. */
   void startPreview(const juce::var &json);
@@ -74,6 +95,13 @@ private:
   std::unique_ptr<ScreenRecorder> screenRecorder;
   std::unique_ptr<ScreenRecorder> previewRecorder;
   std::unique_ptr<CameraRecorder> cameraRecorder;
+  /** Second screen stream for a window / screen overlay (picture-in-picture). */
+  std::unique_ptr<ScreenRecorder> overlayRecorder;
+  // Overlay kinds: 0 none, 1 camera, 2 window/screen
+  std::atomic<int> previewOverlayKind{0}, recordingOverlayKind{0};
+  juce::String previewOverlayMode, recordingOverlayMode, overlayStreamKey;
+  uint32_t previewOverlayWindow = 0, recordingOverlayWindow = 0;
+  void updateOverlayStream();
   juce::String previewMode, previewBundleId, previewKey;
   std::string previewCameraId, recordingCameraId;
   std::atomic<bool> previewFromCamera{false}, previewPip{false};

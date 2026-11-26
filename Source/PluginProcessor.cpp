@@ -66,6 +66,8 @@ DawCastProcessor::DawCastProcessor()
     if (!aliveFlag->load())
       return;
     recorderReady.store(false);
+    stopping.store(false);
+    replayActive.store(false);
     if (recordingActive.exchange(false))
       setStatusMessage("Recorder stopped unexpectedly. The take may be incomplete.", true);
     recordingStartMs.store(0);
@@ -81,6 +83,7 @@ DawCastProcessor::~DawCastProcessor() {
 
   // ② 1000ms 再起動タイマーをキャンセル
   stopTimer();
+  cancelPendingUpdate();
 
   if (recordingActive.load())
     ipcClient.sendStop();
@@ -145,6 +148,37 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
     }
   }
 
+  // Mono copy for the editor's live visualizer preview.
+  {
+    int w = previewWrite.load(std::memory_order_relaxed);
+    const int chans = juce::jmin(2, buffer.getNumChannels());
+    for (int i = 0; i < n; ++i) {
+      float v = 0.0f;
+      for (int ch = 0; ch < chans; ++ch)
+        v += buffer.getSample(ch, i);
+      previewAudio[(size_t)w] = chans > 0 ? v / (float)chans : 0.0f;
+      w = (w + 1) % (int)previewAudio.size();
+    }
+    previewWrite.store(w, std::memory_order_release);
+  }
+
+  // DAW transport → recorder (beat-synced punches, BPM badge) + auto record.
+  if (auto *ph = getPlayHead()) {
+    if (const auto pos = ph->getPosition()) {
+      const double bpm = pos->getBpm().orFallback(0.0);
+      const double ppq = pos->getPpqPosition().orFallback(0.0);
+      const bool playing = pos->getIsPlaying();
+      const int bpb = pos->getTimeSignature() ? pos->getTimeSignature()->numerator : 4;
+      hostBpm.store(bpm);
+      hostBeat.store(ppq);
+      hostBeatsPerBar.store(bpb);
+      hostPlaying.store(playing);
+      ringBuffer.setTransport(bpm, ppq, playing, bpb);
+      if (playing != lastHostPlaying.exchange(playing))
+        triggerAsyncUpdate();
+    }
+  }
+
   // 入力バッファをそのままスルーしつつ、録画中のみリングバッファに書き込む
   if (recordingActive.load())
     ringBuffer.write(buffer, buffer.getNumSamples());
@@ -166,7 +200,10 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("windowLabel", windowLabel);
   xml->setAttribute("cameraId", cameraId);
   xml->setAttribute("cameraLabel", cameraLabel);
-  xml->setAttribute("pipEnabled", pipEnabled ? 1 : 0);
+  xml->setAttribute("overlaySource", overlaySource);
+  xml->setAttribute("overlayWindowId", juce::String(overlayWindowId));
+  xml->setAttribute("overlayWindowLabel", overlayWindowLabel);
+  xml->setAttribute("quickEdits", juce::JSON::toString(quickEdits.toVar(), true));
   xml->setAttribute("pipCorner", pipCorner);
   xml->setAttribute("pipSize", pipSize);
   xml->setAttribute("pipCircle", pipCircle ? 1 : 0);
@@ -200,7 +237,13 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     windowLabel = xml->getStringAttribute("windowLabel", windowLabel);
     cameraId = xml->getStringAttribute("cameraId", cameraId);
     cameraLabel = xml->getStringAttribute("cameraLabel", cameraLabel);
-    pipEnabled = xml->getIntAttribute("pipEnabled", pipEnabled ? 1 : 0) != 0;
+    overlaySource = xml->getStringAttribute(
+        "overlaySource", xml->getIntAttribute("pipEnabled", 0) != 0 ? "camera" : "off");
+    overlayWindowId = xml->getStringAttribute("overlayWindowId", "0").getLargeIntValue();
+    overlayWindowLabel = xml->getStringAttribute("overlayWindowLabel");
+    if (xml->hasAttribute("quickEdits"))
+      quickEdits = dawcast::QuickEdits::fromVar(juce::JSON::parse(xml->getStringAttribute("quickEdits")));
+    quickEdits.replaySeconds = 0.0; // replay is never re-armed on load
     setPipCorner(xml->getIntAttribute("pipCorner", pipCorner));
     setPipSize(xml->getIntAttribute("pipSize", pipSize));
     pipCircle = xml->getIntAttribute("pipCircle", pipCircle ? 1 : 0) != 0;
@@ -247,7 +290,15 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.windowId = windowId;
   p.followMouse = followMouse && framingFill;
   p.cameraId = cameraId;
-  p.pipEnabled = pipEnabled && captureMode != "camera";
+  p.pipEnabled = getPipEnabled();
+  p.extras = quickEdits.toVar();
+  if (auto *ex = p.extras.getDynamicObject()) {
+    ex->setProperty("overlaySource", getPipEnabled() ? overlaySource : juce::String("off"));
+    ex->setProperty("overlayWindowId", overlayWindowId);
+    const bool camera = overlaySource == "camera";
+    ex->setProperty("pipAspect", camera ? 0.75 : 0.625);
+    ex->setProperty("pipFit", !camera && !pipCircle);
+  }
   p.pipCorner = pipCorner;
   p.pipSize = pipSizeFraction(pipSize);
   p.pipCircle = pipCircle;
@@ -309,13 +360,79 @@ juce::String DawCastProcessor::getHostBundleID() noexcept {
 }
 
 void DawCastProcessor::stopRecording() {
-  if (!recordingActive.load())
+  if (!recordingActive.load() || stopping.load())
     return;
-
+  // Keep feeding audio until the recorder says it's done: a fade-out keeps
+  // recording for a moment after the button press.
+  stopping.store(true);
   ipcClient.sendStop();
-  recordingActive.store(false);
-  recordingStartMs.store(0);
-  ringBuffer.clearRecordingStart();
+  // Safety: if the recorder never answers, stop feeding after a while.
+  juce::Timer::callAfterDelay(6000, [this, aliveFlag = alive] {
+    if (aliveFlag->load() && stopping.load()) {
+      stopping.store(false);
+      recordingActive.store(false);
+      replayActive.store(false);
+      recordingStartMs.store(0);
+      ringBuffer.clearRecordingStart();
+    }
+  });
+}
+
+void DawCastProcessor::startRecordingFromSettings() {
+  if (recordingActive.load())
+    return;
+  if (captureMode == "window" && windowId == 0) {
+    setStatusMessage("Pick a window first (Source > Window).", true);
+    return;
+  }
+  IPCClient::StartParams params;
+  params.sampleRate = currentSampleRate;
+  params.captureMode = captureMode == "region" ? juce::String("display") : captureMode;
+  if (params.captureMode == "application")
+    params.applicationBundleId = getHostBundleID();
+  startRecording(params);
+  replayActive.store(quickEdits.replaySeconds > 0.0 && recordingActive.load());
+}
+
+void DawCastProcessor::setReplayArmed(bool armed) {
+  if (armed) {
+    if (!recordingActive.load() && quickEdits.replaySeconds > 0.0)
+      startRecordingFromSettings();
+  } else if (replayActive.load()) {
+    stopRecording();
+  }
+}
+
+void DawCastProcessor::saveReplay() {
+  if (!replayActive.load())
+    return;
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "replay_save");
+  ipcClient.sendCommand(juce::var(obj));
+  setStatusMessage("Saving the last " + juce::String((int)quickEdits.replaySeconds) +
+                       " seconds...", false);
+}
+
+void DawCastProcessor::handleAsyncUpdate() {
+  // Start / stop with the DAW transport.
+  if (!quickEdits.followDaw || quickEdits.replaySeconds > 0.0)
+    return;
+  const bool playing = hostPlaying.load();
+  if (playing && !recordingActive.load() && recorderReady.load()) {
+    startRecordingFromSettings();
+    autoStarted.store(recordingActive.load());
+  } else if (!playing && recordingActive.load() && autoStarted.load()) {
+    autoStarted.store(false);
+    stopRecording();
+  }
+}
+
+void DawCastProcessor::copyPreviewAudio(float *dest, int n) const noexcept {
+  const int size = (int)previewAudio.size();
+  n = juce::jmin(n, size);
+  const int end = previewWrite.load(std::memory_order_acquire);
+  for (int i = 0; i < n; ++i)
+    dest[i] = previewAudio[(size_t)((end - n + i + size) % size)];
 }
 
 void DawCastProcessor::timerCallback() {
@@ -358,11 +475,33 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     previewSentFor = {}; // (re)start preview on the new connection
   } else if (status == "recording") {
     recordingStartMs.store(juce::Time::currentTimeMillis());
+  } else if (status == "replay_saved") {
+    const juce::File clip(v["path"].toString());
+    {
+      const juce::SpinLock::ScopedLockType sl(uiLock);
+      lastTake = clip;
+    }
+    setStatusMessage("Saved replay " + clip.getFileName(), false);
+  } else if (status == "replay_stopped") {
+    recordingActive.store(false);
+    replayActive.store(false);
+    stopping.store(false);
+    recordingStartMs.store(0);
+    ringBuffer.clearRecordingStart();
+  } else if (status == "best_saved") {
+    bool err = false;
+    const juce::String prev = getStatusMessage(err);
+    setStatusMessage(prev + "\nBest part: " + juce::File(v["path"].toString()).getFileName(), false);
   } else if (status == "cancelled") {
     recordingActive.store(false);
     recordingStartMs.store(0);
   } else if (status == "error") {
-    recordingActive.store(false);
+    if (reason != "replay_save_failed") {
+      recordingActive.store(false);
+      replayActive.store(false);
+      stopping.store(false);
+      ringBuffer.clearRecordingStart();
+    }
     recordingStartMs.store(0);
     setStatusMessage(describeError(reason), true);
   } else if (status == "sources") {
@@ -381,6 +520,8 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     previewMessage = describeError(reason);
   } else if (status == "done") {
     recordingActive.store(false);
+    stopping.store(false);
+    ringBuffer.clearRecordingStart();
     recordingStartMs.store(0);
     const juce::File take(v["path"].toString());
     const juce::String msg = "Saved " + take.getFileName();
@@ -429,12 +570,12 @@ void DawCastProcessor::syncPreview() {
   if (!ipcClient.isConnected())
     return;
   const juce::String mode = captureMode == "region" ? "display" : captureMode;
-  const bool pip = pipEnabled && mode != "camera";
+  const bool pip = getPipEnabled();
   // Everything the preview depends on; resend only when it changes.
   const juce::String want =
       previewWanted.load()
           ? mode + "|" + juce::String(windowId) + "|" + cameraId + "|" +
-                (pip ? "pip" : "")
+                (pip ? overlaySource + juce::String(overlayWindowId) : juce::String())
           : juce::String();
   juce::String sent;
   {
@@ -458,6 +599,8 @@ void DawCastProcessor::syncPreview() {
   obj->setProperty("windowId", windowId);
   obj->setProperty("cameraId", cameraId);
   obj->setProperty("pipEnabled", pip);
+  obj->setProperty("overlaySource", pip ? overlaySource : juce::String("off"));
+  obj->setProperty("overlayWindowId", overlayWindowId);
   ipcClient.sendCommand(juce::var(obj));
 }
 

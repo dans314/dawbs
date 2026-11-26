@@ -3,6 +3,7 @@
 
 #include "../Caption.h"
 #include "../Recorder/Compositor.h"
+#include "../Recorder/Effects.h"
 #include "Theme.h"
 #include <array>
 #include <functional>
@@ -63,11 +64,13 @@ public:
   RecordButton();
   void setRecording(bool shouldShowRecording);
   bool isShowingRecording() const noexcept { return recording; }
+  /** Instant-replay mode: the button saves the buffer (rewind icon). */
+  void setReplayMode(bool replay);
   void paintButton(juce::Graphics &, bool highlighted, bool down) override;
 
 private:
   void timerCallback() override;
-  bool recording = false;
+  bool recording = false, replayMode = false;
   float pulse = 0.0f;
 };
 
@@ -114,6 +117,15 @@ public:
   void setFill(bool shouldFill);
   void setCaption(const juce::String &text, const dawcast::TextStyle &style);
   void setPip(const dawcast::PipSettings &pip, const juce::Image &cameraFrame);
+  void setVisualizer(const dawcast::AudioVisualizer *vis) { visualizer = vis; repaint(); }
+  void setPunchZoom(double z) { if (z != punch) { punch = z; repaint(); } }
+  void setBadges(const juce::StringArray &b) { if (b != badges) { badges = b; repaint(); } }
+  void setWatermark(const juce::String &text, const juce::Image &logo, int corner, float opacity) {
+    wmText = text; wmLogo = logo; wmCorner = corner; wmOpacity = opacity; repaint();
+  }
+  void setTitleCard(const juce::String &text, bool show) {
+    if (text != titleText || show != showTitle) { titleText = text; showTitle = show; repaint(); }
+  }
   void paint(juce::Graphics &) override;
 
 private:
@@ -121,9 +133,16 @@ private:
   bool fill = true;
   juce::String caption;
   dawcast::TextStyle captionStyle;
-  juce::Image source, pipFrame;
+  juce::Image source, pipFrame, wmLogo;
   dawcast::CropBox crop;
   dawcast::PipSettings pip;
+  const dawcast::AudioVisualizer *visualizer = nullptr;
+  double punch = 1.0;
+  juce::StringArray badges;
+  juce::String wmText, titleText;
+  int wmCorner = 3;
+  float wmOpacity = 0.8f;
+  bool showTitle = false;
   void drawDawMock(juce::Graphics &, juce::Rectangle<float> area) const;
 };
 

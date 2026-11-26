@@ -209,6 +209,13 @@ void RecordButton::setRecording(bool r) {
   repaint();
 }
 
+void RecordButton::setReplayMode(bool r) {
+  if (r != replayMode) {
+    replayMode = r;
+    repaint();
+  }
+}
+
 void RecordButton::timerCallback() {
   pulse += 0.07f;
   if (pulse > juce::MathConstants<float>::twoPi)
@@ -229,7 +236,19 @@ void RecordButton::paintButton(juce::Graphics &g, bool highlighted, bool down) {
   g.drawEllipse(b, 3.5f);
 
   const float shrink = down ? 2.0f : 0.0f;
-  if (recording) {
+  if (replayMode) {
+    // Rewind / "save the last N seconds" icon.
+    const auto dot = b.reduced(size * 0.12f + shrink);
+    g.setColour(highlighted ? colours::wash : juce::Colours::white);
+    g.fillEllipse(dot);
+    const auto ic = dot.withSizeKeepingCentre(size * 0.34f, size * 0.24f);
+    juce::Path p;
+    const float hw = ic.getWidth() * 0.5f;
+    p.addTriangle(ic.getX() + hw, ic.getY(), ic.getX() + hw, ic.getBottom(), ic.getX(), ic.getCentreY());
+    p.addTriangle(ic.getRight(), ic.getY(), ic.getRight(), ic.getBottom(), ic.getX() + hw, ic.getCentreY());
+    g.setColour(colours::band);
+    g.fillPath(p);
+  } else if (recording) {
     const auto sq = juce::Rectangle<float>(size * 0.3f, size * 0.3f)
                         .withCentre(b.getCentre())
                         .reduced(shrink);
@@ -453,28 +472,54 @@ void FramePreview::paint(juce::Graphics &g) {
   juce::Path clipPath;
   clipPath.addRoundedRectangle(frame, radius);
   g.reduceClipRegion(clipPath);
-  g.setColour(juce::Colour(0xff030607));
-  g.fillRect(frame);
 
-  if (source.isValid()) {
-    if (fill) {
-      const auto r = dawcast::cropRectFor(source.getWidth(), source.getHeight(),
-                                          outW, outH, crop);
-      g.drawImage(source, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()),
-                  juce::roundToInt(frame.getWidth()), juce::roundToInt(frame.getHeight()),
-                  juce::roundToInt(r.x), juce::roundToInt(r.y), juce::roundToInt(r.w),
-                  juce::roundToInt(r.h));
-    } else {
-      g.drawImage(source, fitAspect(frame, (float)source.getWidth(),
-                                    (float)source.getHeight()));
+  // Compose the frame offscreen (so the visualizer can draw into its pixels,
+  // exactly like the recorder does into the video canvas).
+  const int fw = juce::jmax(2, juce::roundToInt(frame.getWidth()));
+  const int fh = juce::jmax(2, juce::roundToInt(frame.getHeight()));
+  juce::Image comp(juce::Image::ARGB, fw, fh, true, juce::SoftwareImageType());
+  {
+    juce::Graphics cg(comp);
+    cg.fillAll(juce::Colour(0xff030607));
+    const juce::Rectangle<float> full(0.0f, 0.0f, (float)fw, (float)fh);
+    dawcast::Rect mainR{0, 0, outW, outH}, ovR;
+    if (pip.enabled && pip.layout == 1)
+      dawcast::splitRects(outW, outH, pip.splitShare, mainR, ovR);
+    const float s = (float)fw / (float)outW;
+    const juce::Rectangle<float> mainArea((float)mainR.x * s, (float)mainR.y * s,
+                                          (float)mainR.w * s, (float)mainR.h * s);
+    {
+      juce::Graphics::ScopedSaveState ss(cg);
+      cg.reduceClipRegion(mainArea.toNearestInt());
+      if (source.isValid()) {
+        if (fill) {
+          auto r = dawcast::cropRectFor(source.getWidth(), source.getHeight(), mainR.w, mainR.h, crop);
+          if (punch > 1.0001) { // zoom punch preview
+            const double nw = r.w / punch, nh = r.h / punch;
+            r = {r.x + (r.w - nw) * 0.5, r.y + (r.h - nh) * 0.5, nw, nh};
+          }
+          cg.drawImage(source, juce::roundToInt(mainArea.getX()), juce::roundToInt(mainArea.getY()),
+                       juce::roundToInt(mainArea.getWidth()), juce::roundToInt(mainArea.getHeight()),
+                       juce::roundToInt(r.x), juce::roundToInt(r.y), juce::roundToInt(r.w),
+                       juce::roundToInt(r.h));
+        } else {
+          cg.drawImage(source, fitAspect(mainArea, (float)source.getWidth(), (float)source.getHeight()));
+        }
+      } else {
+        drawDawMock(cg, fill ? coverAspect(mainArea, 16.0f, 10.0f) : fitAspect(mainArea, 16.0f, 10.0f));
+      }
     }
-  } else {
-    drawDawMock(g, fill ? coverAspect(frame, 16.0f, 10.0f) : fitAspect(frame, 16.0f, 10.0f));
+    if (visualizer != nullptr) {
+      juce::Image::BitmapData bd(comp, juce::Image::BitmapData::readWrite);
+      if (bd.pixelStride == 4)
+        visualizer->render(bd.data, bd.lineStride, fw, fh);
+    }
   }
+  g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
 
   const float sx = frame.getWidth() / (float)outW;
   const bool tall = outH > outW * 3 / 2;
-  if (tall) { // platform UI zones on 9:16
+  if (tall && !(pip.enabled && pip.layout == 1)) { // platform UI zones on 9:16
     const float u = frame.getWidth();
     g.setColour(juce::Colours::white.withAlpha(0.3f));
     for (int i = 0; i < 4; ++i)
@@ -487,38 +532,53 @@ void FramePreview::paint(juce::Graphics &g) {
                            u * 0.55f, frame.getHeight() * 0.014f, 1.0f);
   }
 
-  // Camera bubble — same geometry the muxer uses.
+  // Overlay feed — same geometry the muxer uses (bubble or split).
   if (pip.enabled) {
     const auto r = dawcast::pipRect(outW, outH, pip);
-    const juce::Rectangle<float> pr(frame.getX() + (float)r.x * sx,
-                                    frame.getY() + (float)r.y * sx, (float)r.w * sx,
-                                    (float)r.h * sx);
+    const juce::Rectangle<float> pr(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
+                                    (float)r.w * sx, (float)r.h * sx);
     juce::Path shape;
-    if (pip.circle)
+    if (pip.layout == 1)
+      shape.addRectangle(pr);
+    else if (pip.circle)
       shape.addEllipse(pr);
     else
       shape.addRoundedRectangle(pr, juce::jmin(pr.getWidth(), pr.getHeight()) * 0.14f);
     {
       juce::Graphics::ScopedSaveState ss(g);
       g.reduceClipRegion(shape);
+      g.setColour(juce::Colour(0xff0c0c0c));
+      g.fillRect(pr);
       if (pipFrame.isValid()) {
-        g.drawImage(pipFrame, coverAspect(pr, (float)pipFrame.getWidth(),
-                                          (float)pipFrame.getHeight()));
+        const float iw = (float)pipFrame.getWidth(), ih = (float)pipFrame.getHeight();
+        g.drawImage(pipFrame, (pip.fit && pip.layout == 0) ? fitAspect(pr, iw, ih) : coverAspect(pr, iw, ih));
       } else {
         g.setColour(colours::bandDeep);
         g.fillRect(pr);
         g.setColour(juce::Colours::white.withAlpha(0.8f));
-        g.setFont(fonts::label(juce::jmax(6.0f, pr.getHeight() * 0.22f)));
-        g.drawText("CAM", pr.toNearestInt(), juce::Justification::centred);
+        g.setFont(fonts::label(juce::jmax(6.0f, juce::jmin(pr.getHeight(), pr.getWidth()) * 0.22f)));
+        g.drawText("FEED", pr.toNearestInt(), juce::Justification::centred);
       }
     }
     g.setColour(colours::haint);
-    g.strokePath(shape, juce::PathStrokeType(juce::jmax(1.0f, (float)outW * 0.004f * sx)));
+    if (pip.layout == 1) {
+      if (outH >= outW)
+        g.fillRect(pr.getX(), pr.getY() - 1.0f, pr.getWidth(), 2.0f);
+      else
+        g.fillRect(pr.getX() - 1.0f, pr.getY(), 2.0f, pr.getHeight());
+    } else {
+      g.strokePath(shape, juce::PathStrokeType(juce::jmax(1.0f, (float)outW * 0.004f * sx)));
+    }
   }
+
+  dawcast::drawBadges(g, frame, outW, outH, badges);
+  dawcast::drawWatermark(g, frame, outW, outH, wmText, wmLogo, wmCorner, wmOpacity);
 
   // Caption — the recorder's own renderer, scaled.
   if (caption.isNotEmpty())
     dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle);
+  if (showTitle)
+    dawcast::drawTitleCard(g, frame, outW, outH, titleText, captionStyle);
 
   g.restoreState();
   g.setColour(colours::ink.withAlpha(0.35f));

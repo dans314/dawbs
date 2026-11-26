@@ -43,6 +43,16 @@ struct Layout {
   std::atomic<uint64_t> recordingStartMachTime{0};
   std::array<char, 56> _pad2{}; // recordingStartMachTime(8) + _pad2(56) = 64 バイト
 
+  // DAW transport, written by the plugin every audio block: tempo, musical
+  // position (quarter notes) at `transportMachTime`, play state, bar length.
+  // Lets the recorder place zoom punches on beats / bars and show BPM.
+  std::atomic<double> bpm{0.0};
+  std::atomic<double> ppq{0.0};
+  std::atomic<uint64_t> transportMachTime{0};
+  std::atomic<int> playing{0};
+  std::atomic<int> beatsPerBar{4};
+  std::array<char, 32> _pad3{};
+
   std::array<std::array<float, kCapacitySamples>, kNumChannels> samples{};
 };
 

@@ -1,6 +1,7 @@
 #include "FFmpegMuxer.h"
 #include <array>
 #include <algorithm>
+#include <map>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -34,6 +35,15 @@ struct FFmpegMuxer::Impl {
   // the extra BGRA pass is cheap on Apple Silicon memory bandwidth.
   dawcast::FramingPlan plan;
   double followTargetX = -1.0, followTargetY = -1.0; // cursor, fraction of source
+  std::map<std::array<int, 4>, SwsContext *> scalers; // (srcW, srcH, dstW, dstH)
+  SwsContext *scaler(int sw, int sh, int dw, int dh);
+  std::vector<uint8_t> fadeCanvas;
+  bool forceKeyframe = false;
+  double fadeOutStart = 0.0, fadeOutSeconds = 0.6;
+  // Loudness per 0.5 s of the take (for "best part" clips)
+  std::vector<float> energy, lastEnergy;
+  double energyAccum = 0.0;
+  int energyCount = 0;
   std::vector<uint8_t> canvas; // width * height * 4 BGRA
   int canvasStride = 0;
   SwsContext *swsCanvasToEnc = nullptr;
@@ -44,7 +54,7 @@ struct FFmpegMuxer::Impl {
   bool pipValid = false;
   SwsContext *pipSws = nullptr;
   int pipSrcW = 0, pipSrcH = 0;
-  dawcast::Rect pipCrop;
+  dawcast::Rect pipCrop, pipInner;
   int64_t videoFrameIdx = 0;
   int64_t maxVideoPts = -1;         // highest video PTS written (in frames)
   double lastDurationSeconds = 0.0; // survives close() for project export
@@ -154,8 +164,11 @@ bool FFmpegMuxer::open(const Settings &settings) {
     const AVCodecID swId =
         settings.useProRes ? AV_CODEC_ID_PRORES : AV_CODEC_ID_H264;
 
-    const AVCodec *codec = avcodec_find_encoder_by_name(hwName);
-    const bool usingHWCodec = (codec != nullptr);
+    const AVCodec *codec = settings.testVideoEncoder.isNotEmpty()
+                               ? avcodec_find_encoder_by_name(
+                                     settings.testVideoEncoder.toRawUTF8())
+                               : avcodec_find_encoder_by_name(hwName);
+    const bool usingHWCodec = (codec != nullptr) && settings.testVideoEncoder.isEmpty();
     if (!codec)
       codec = avcodec_find_encoder_by_name(swName);
     if (!codec)
@@ -347,9 +360,16 @@ bool FFmpegMuxer::open(const Settings &settings) {
     close();
     return false;
   }
-  if (avformat_write_header(fmt, nullptr) < 0) {
-    close();
-    return false;
+  {
+    AVDictionary *opts = nullptr;
+    if (settings.segmented)
+      av_dict_set(&opts, "use_editlist", "0", 0);
+    const bool headerOk = avformat_write_header(fmt, &opts) >= 0;
+    av_dict_free(&opts);
+    if (!headerOk) {
+      close();
+      return false;
+    }
   }
 
   impl->opened = true;
@@ -399,6 +419,16 @@ void FFmpegMuxer::close() {
     sws_freeContext(impl->swsCanvasToEnc);
     impl->swsCanvasToEnc = nullptr;
   }
+  for (auto &kv : impl->scalers)
+    sws_freeContext(kv.second);
+  impl->scalers.clear();
+  impl->fadeCanvas.clear();
+  impl->fadeOutStart = 0.0;
+  if (!impl->energy.empty())
+    impl->lastEnergy = std::move(impl->energy);
+  impl->energy.clear();
+  impl->energyAccum = 0.0;
+  impl->energyCount = 0;
   impl->canvas.clear();
   impl->canvas.shrink_to_fit();
   impl->canvasStride = 0;
@@ -450,8 +480,70 @@ void FFmpegMuxer::close() {
   impl->headerWritten = false;
 }
 
+bool FFmpegMuxer::rotateOutput(const juce::File &nextFile) {
+  if (!impl->opened || impl->fmtCtx == nullptr)
+    return false;
+  // Finish the current file (encoders keep running: no new priming, no gap).
+  av_write_trailer(impl->fmtCtx);
+  if (!(impl->fmtCtx->oformat->flags & AVFMT_NOFILE) && impl->fmtCtx->pb)
+    avio_closep(&impl->fmtCtx->pb);
+  avformat_free_context(impl->fmtCtx);
+  impl->fmtCtx = nullptr;
+  impl->videoStream = impl->audioStream = nullptr;
+
+  const std::string path = nextFile.getFullPathName().toStdString();
+  if (avformat_alloc_output_context2(&impl->fmtCtx, nullptr, nullptr, path.c_str()) < 0) {
+    impl->opened = false;
+    return false;
+  }
+  AVFormatContext *fmt = impl->fmtCtx;
+  impl->videoStream = avformat_new_stream(fmt, nullptr);
+  impl->audioStream = avformat_new_stream(fmt, nullptr);
+  if (!impl->videoStream || !impl->audioStream ||
+      avcodec_parameters_from_context(impl->videoStream->codecpar, impl->videoCtx) < 0 ||
+      avcodec_parameters_from_context(impl->audioStream->codecpar, impl->audioCtx) < 0) {
+    impl->opened = false;
+    return false;
+  }
+  impl->videoStream->time_base = impl->videoCtx->time_base;
+  impl->audioStream->time_base = impl->audioCtx->time_base;
+  if (!(fmt->oformat->flags & AVFMT_NOFILE) &&
+      avio_open(&fmt->pb, path.c_str(), AVIO_FLAG_WRITE) < 0) {
+    impl->opened = false;
+    return false;
+  }
+  // Keep the take's absolute timestamps in every segment (no edit-list shift),
+  // so segments join back into one continuous timeline.
+  AVDictionary *opts = nullptr;
+  av_dict_set(&opts, "use_editlist", "0", 0);
+  const bool ok = avformat_write_header(fmt, &opts) >= 0;
+  av_dict_free(&opts);
+  if (!ok) {
+    impl->opened = false;
+    return false;
+  }
+  impl->forceKeyframe = true; // each segment starts on a keyframe
+  return true;
+}
+
 double FFmpegMuxer::getLastDurationSeconds() const noexcept {
   return impl ? impl->lastDurationSeconds : 0.0;
+}
+
+SwsContext *FFmpegMuxer::Impl::scaler(int sw, int sh, int dw, int dh) {
+  const std::array<int, 4> key{sw, sh, dw, dh};
+  if (auto it = scalers.find(key); it != scalers.end())
+    return it->second;
+  if (scalers.size() > 24) { // a zoom punch uses a handful of sizes
+    for (auto &kv : scalers)
+      sws_freeContext(kv.second);
+    scalers.clear();
+  }
+  SwsContext *ctx = sws_getContext(sw, sh, AV_PIX_FMT_BGRA, dw, dh, AV_PIX_FMT_BGRA,
+                                   SWS_BICUBIC, nullptr, nullptr, nullptr);
+  if (ctx)
+    scalers[key] = ctx;
+  return ctx;
 }
 
 void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
@@ -459,115 +551,156 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
                                   double timestampSeconds) {
   if (!impl->opened || !impl->videoCtx || !impl->videoFrame)
     return;
-
   if (srcWidth <= 0 || srcHeight <= 0)
     return;
 
   const int outW = impl->settings.width;
   const int outH = impl->settings.height;
-  const auto &overlay = impl->settings.overlay;
-  const bool hasOverlay = overlay && !overlay->empty() &&
-                          overlay->width == outW && overlay->height == outH;
+  const auto &st = impl->settings;
+  if (impl->firstTs < 0.0)
+    impl->firstTs = timestampSeconds;
+  const double t = timestampSeconds - impl->firstTs; // seconds into the take
 
-  // 初回 or キャプチャ寸法が変わったときに framing と swscale を作り直す。
-  // Fit: capture keeps its aspect ratio, black bars fill the rest.
-  // Fill: capture is cropped (around cropAnchorX) to fill the canvas.
-  const bool fill = impl->settings.framing == dawcast::Framing::Fill;
+  // Main area: the whole canvas, or its part of a split layout.
+  dawcast::Rect mainArea{0, 0, outW, outH}, overlayArea;
+  if (st.pip.enabled && st.pip.layout == 1)
+    dawcast::splitRects(outW, outH, st.pip.splitShare, mainArea, overlayArea);
+
+  const bool fill = st.framing == dawcast::Framing::Fill;
   const bool sourceChanged = impl->swsSrcWidth != srcWidth || impl->swsSrcHeight != srcHeight;
-
-  // Follow the mouse: ease the focus box toward the cursor every frame.
-  if (fill && impl->settings.followMouse && impl->followTargetX >= 0.0)
+  if (fill && st.followMouse && impl->followTargetX >= 0.0)
     impl->settings.crop = dawcast::followStep(impl->settings.crop, impl->followTargetX,
                                               impl->followTargetY, srcWidth, srcHeight,
-                                              outW, outH);
+                                              mainArea.w, mainArea.h);
 
-  if (impl->swsCtx == nullptr || sourceChanged || (fill && impl->settings.followMouse)) {
-    const auto plan = fill ? dawcast::planCrop(srcWidth, srcHeight, outW, outH,
-                                               impl->settings.crop)
-                           : dawcast::planFraming(srcWidth, srcHeight, outW, outH,
-                                                  dawcast::Framing::Fit);
-    if (plan.srcCrop.w <= 0 || plan.dst.w <= 0)
-      return;
-    // The scaler depends only on sizes: a moving crop just shifts the pointer.
-    const bool sizeChanged = impl->swsCtx == nullptr || sourceChanged ||
-                             plan.srcCrop.w != impl->plan.srcCrop.w ||
-                             plan.srcCrop.h != impl->plan.srcCrop.h ||
-                             !(plan.dst == impl->plan.dst);
-    impl->plan = plan;
-    if (sizeChanged) {
-      if (impl->swsCtx)
-        sws_freeContext(impl->swsCtx);
-      impl->swsCtx = sws_getContext(plan.srcCrop.w, plan.srcCrop.h, AV_PIX_FMT_BGRA,
-                                    plan.dst.w, plan.dst.h, AV_PIX_FMT_BGRA,
-                                    SWS_BICUBIC, nullptr, nullptr, nullptr);
-      if (!impl->swsCtx)
-        return;
-      impl->swsSrcWidth = srcWidth;
-      impl->swsSrcHeight = srcHeight;
-      // Bars are black; clear once (the capture area is overwritten per frame).
-      std::fill(impl->canvas.begin(), impl->canvas.end(), uint8_t{0});
-      for (size_t i = 3; i < impl->canvas.size(); i += 4)
-        impl->canvas[i] = 255;
-    }
+  auto plan = fill ? dawcast::planCrop(srcWidth, srcHeight, mainArea.w, mainArea.h,
+                                       impl->settings.crop)
+                   : dawcast::planFraming(srcWidth, srcHeight, mainArea.w, mainArea.h,
+                                          dawcast::Framing::Fit);
+  if (plan.srcCrop.w <= 0 || plan.dst.w <= 0)
+    return;
+  plan.dst.x += mainArea.x;
+  plan.dst.y += mainArea.y;
+
+  // Zoom punch (beats / kicks): crop tighter around the same centre.
+  if (st.punchZoomAt) {
+    const double zoom = st.punchZoomAt(timestampSeconds);
+    plan.srcCrop = dawcast::zoomCrop(plan.srcCrop, srcWidth, srcHeight, zoom);
   }
+
+  if (sourceChanged || !(plan.dst == impl->plan.dst)) {
+    // Bars / split background: clear to black once when the layout changes.
+    std::fill(impl->canvas.begin(), impl->canvas.end(), uint8_t{0});
+    for (size_t i = 3; i < impl->canvas.size(); i += 4)
+      impl->canvas[i] = 255;
+    impl->swsSrcWidth = srcWidth;
+    impl->swsSrcHeight = srcHeight;
+  }
+  impl->plan = plan;
+  SwsContext *sws = impl->scaler(plan.srcCrop.w, plan.srcCrop.h, plan.dst.w, plan.dst.h);
+  if (!sws)
+    return;
 
   if (av_frame_make_writable(impl->videoFrame) < 0)
     return;
 
-  // Source pointer offset to the crop origin.
-  const auto &crop = impl->plan.srcCrop;
-  const uint8_t *cropPtr = pixelData +
-                           static_cast<ptrdiff_t>(crop.y) * stride +
-                           static_cast<ptrdiff_t>(crop.x) * 4;
-  const std::array<const uint8_t *, 4> srcData = {cropPtr, nullptr, nullptr,
-                                                  nullptr};
-  const std::array<int, 4> srcLinesize = {stride, 0, 0, 0};
-
   // 1) crop → canvas (at the dst rect)
-  const auto &dst = impl->plan.dst;
+  const auto &crop = plan.srcCrop;
+  const uint8_t *cropPtr = pixelData + static_cast<ptrdiff_t>(crop.y) * stride +
+                           static_cast<ptrdiff_t>(crop.x) * 4;
+  const std::array<const uint8_t *, 4> srcData = {cropPtr, nullptr, nullptr, nullptr};
+  const std::array<int, 4> srcLinesize = {stride, 0, 0, 0};
   uint8_t *dstPtr = impl->canvas.data() +
-                    static_cast<ptrdiff_t>(dst.y) * impl->canvasStride +
-                    static_cast<ptrdiff_t>(dst.x) * 4;
+                    static_cast<ptrdiff_t>(plan.dst.y) * impl->canvasStride +
+                    static_cast<ptrdiff_t>(plan.dst.x) * 4;
   std::array<uint8_t *, 4> dstData = {dstPtr, nullptr, nullptr, nullptr};
   const std::array<int, 4> dstLinesize = {impl->canvasStride, 0, 0, 0};
-  sws_scale(impl->swsCtx, srcData.data(), srcLinesize.data(), 0, crop.h,
-            dstData.data(), dstLinesize.data());
+  sws_scale(sws, srcData.data(), srcLinesize.data(), 0, crop.h, dstData.data(),
+            dstLinesize.data());
 
-  // 2) camera bubble, then caption on top
-  if (impl->settings.pip.enabled && impl->pipValid) {
+  // 2) overlay feed: bubble, or the other half of a split
+  if (st.pip.enabled && impl->pipValid) {
     static const uint8_t ring[3] = {0xd4, 0xd8, 0xa7}; // haint blue (BGR)
-    dawcast::blendPip(impl->canvas.data(), impl->canvasStride, outW, outH,
-                      impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
-                      impl->settings.pip.circle,
-                      juce::jmax(2.0f, (float)outW * 0.004f), ring);
+    if (st.pip.layout == 1) {
+      for (int y = 0; y < impl->pipDst.h; ++y)
+        std::memcpy(impl->canvas.data() +
+                        static_cast<size_t>(impl->pipDst.y + y) * static_cast<size_t>(impl->canvasStride) +
+                        static_cast<size_t>(impl->pipDst.x) * 4,
+                    impl->pipBuf.data() + static_cast<size_t>(y) * static_cast<size_t>(impl->pipDst.w) * 4,
+                    static_cast<size_t>(impl->pipDst.w) * 4);
+      // divider
+      const int thick = juce::jmax(2, outW / 270);
+      if (outH >= outW)
+        dawcast::fillRectBlend(impl->canvas.data(), impl->canvasStride, outW, outH, 0,
+                               impl->pipDst.y - thick / 2, outW, thick, ring, 1.0f);
+      else
+        dawcast::fillRectBlend(impl->canvas.data(), impl->canvasStride, outW, outH,
+                               impl->pipDst.x - thick / 2, 0, thick, outH, ring, 1.0f);
+    } else {
+      dawcast::blendPip(impl->canvas.data(), impl->canvasStride, outW, outH,
+                        impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
+                        st.pip.circle, juce::jmax(2.0f, (float)outW * 0.004f), ring);
+    }
   }
-  if (hasOverlay)
+
+  // 3) audio-reactive layers + live badges (visualizer, BPM ...)
+  if (st.frameEffects)
+    st.frameEffects(impl->canvas.data(), impl->canvasStride, outW, outH, timestampSeconds);
+
+  // 4) static overlay: caption + watermark
+  const auto &overlay = st.overlay;
+  if (overlay && !overlay->empty() && overlay->width == outW && overlay->height == outH)
     dawcast::blendOverlay(impl->canvas.data(), impl->canvasStride, *overlay);
 
-  // 3) canvas → encoder pixel format
-  const std::array<const uint8_t *, 4> cData = {impl->canvas.data(), nullptr,
-                                                nullptr, nullptr};
+  // 5) title card over the first seconds (fades out over its last 0.4 s)
+  if (st.titleOverlay && t < st.titleSeconds && st.titleOverlay->width == outW &&
+      st.titleOverlay->height == outH) {
+    const double fadeStart = juce::jmax(0.0, st.titleSeconds - 0.4);
+    const float a = t <= fadeStart ? 1.0f : (float)((st.titleSeconds - t) / 0.4);
+    dawcast::blendOverlayAlpha(impl->canvas.data(), impl->canvasStride, *st.titleOverlay, a);
+  }
+
+  // 6) fades
+  float fade = 1.0f;
+  if (st.fadeInSeconds > 0.0 && t < st.fadeInSeconds)
+    fade = (float)(t / st.fadeInSeconds);
+  if (impl->fadeOutStart > 0.0 && timestampSeconds > impl->fadeOutStart)
+    fade = juce::jmin(fade, (float)juce::jmax(0.0, 1.0 - (timestampSeconds - impl->fadeOutStart) /
+                                                       impl->fadeOutSeconds));
+  if (fade < 1.0f) {
+    // Work on a copy so the next frame's background isn't darkened.
+    impl->fadeCanvas = impl->canvas;
+    dawcast::fadeCanvas(impl->fadeCanvas.data(), impl->canvasStride, outW, outH, fade);
+  }
+  const uint8_t *finalCanvas = fade < 1.0f ? impl->fadeCanvas.data() : impl->canvas.data();
+
+  // 7) canvas → encoder pixel format
+  const std::array<const uint8_t *, 4> cData = {finalCanvas, nullptr, nullptr, nullptr};
   const std::array<int, 4> cLinesize = {impl->canvasStride, 0, 0, 0};
   sws_scale(impl->swsCanvasToEnc, cData.data(), cLinesize.data(), 0, outH,
             impl->videoFrame->data, impl->videoFrame->linesize);
 
-  // 実タイムスタンプ（CMSampleBufferGetPresentationTimeStamp）を使って PTS
-  // を計算。 フレームカウンタ（++）では SCK の可変間隔配信による誤差が蓄積し
-  // A/V ズレが起きる。
-  // firstTs は必ず「映像の最初のフレーム」で決定する。
-  // そうしないとトラック先頭の映像 PTS が 0 より大きなり、
-  // プレイヤーがその間を黒画面で埋めてしまう。
-  if (impl->firstTs < 0.0)
-    impl->firstTs = timestampSeconds;
+  // PTS from the real capture timestamp (VFR-safe, no drift).
+  impl->videoFrame->pts = static_cast<int64_t>(std::round(t * impl->settings.fps));
+  if (impl->videoFrame->pts <= impl->maxVideoPts)
+    return; // two captures landed on the same output frame
+  impl->maxVideoPts = impl->videoFrame->pts;
 
-  const double relativeTs = timestampSeconds - impl->firstTs;
-  impl->videoFrame->pts =
-      static_cast<int64_t>(std::round(relativeTs * impl->settings.fps));
-  impl->maxVideoPts = std::max(impl->maxVideoPts, impl->videoFrame->pts);
-
-  drainEncoder(impl->videoCtx, impl->videoStream, impl->fmtCtx,
-               impl->videoFrame);
+  if (impl->forceKeyframe) {
+    impl->videoFrame->pict_type = AV_PICTURE_TYPE_I;
+    impl->forceKeyframe = false;
+  } else {
+    impl->videoFrame->pict_type = AV_PICTURE_TYPE_NONE;
+  }
+  drainEncoder(impl->videoCtx, impl->videoStream, impl->fmtCtx, impl->videoFrame);
 }
+
+void FFmpegMuxer::beginFadeOut(double hostSeconds, double durationSeconds) {
+  impl->fadeOutStart = hostSeconds;
+  impl->fadeOutSeconds = juce::jmax(0.05, durationSeconds);
+}
+
+std::vector<float> FFmpegMuxer::getLastEnergyLog() const { return impl->lastEnergy; }
 
 void FFmpegMuxer::setFollowTarget(double x, double y) {
   impl->followTargetX = juce::jlimit(0.0, 1.0, x);
@@ -583,18 +716,28 @@ void FFmpegMuxer::updatePipFrame(const uint8_t *pixelData, int stride,
                                     impl->settings.pip);
   if (dst.w <= 0 || dst.h <= 0)
     return;
+  const bool fit = impl->settings.pip.fit;
   if (impl->pipSws == nullptr || srcWidth != impl->pipSrcW ||
       srcHeight != impl->pipSrcH || !(dst == impl->pipDst)) {
     if (impl->pipSws)
       sws_freeContext(impl->pipSws);
-    impl->pipCrop = dawcast::pipSourceCrop(srcWidth, srcHeight, dst.w, dst.h);
-    impl->pipSws = sws_getContext(impl->pipCrop.w, impl->pipCrop.h,
-                                  AV_PIX_FMT_BGRA, dst.w, dst.h, AV_PIX_FMT_BGRA,
+    // Camera: crop to fill the bubble. Window / screen: show all of it.
+    impl->pipCrop = fit ? dawcast::Rect{0, 0, srcWidth, srcHeight}
+                        : dawcast::pipSourceCrop(srcWidth, srcHeight, dst.w, dst.h);
+    impl->pipInner = fit ? dawcast::fitInside(srcWidth, srcHeight, dst.w, dst.h)
+                         : dawcast::Rect{0, 0, dst.w, dst.h};
+    impl->pipSws = sws_getContext(impl->pipCrop.w, impl->pipCrop.h, AV_PIX_FMT_BGRA,
+                                  impl->pipInner.w, impl->pipInner.h, AV_PIX_FMT_BGRA,
                                   SWS_BILINEAR, nullptr, nullptr, nullptr);
     impl->pipSrcW = srcWidth;
     impl->pipSrcH = srcHeight;
     impl->pipDst = dst;
+    // Letterbox colour: near-black.
     impl->pipBuf.assign(static_cast<size_t>(dst.w) * static_cast<size_t>(dst.h) * 4, 0);
+    for (size_t i = 0; i < impl->pipBuf.size(); i += 4) {
+      impl->pipBuf[i] = impl->pipBuf[i + 1] = impl->pipBuf[i + 2] = 12;
+      impl->pipBuf[i + 3] = 255;
+    }
     if (impl->pipSws == nullptr)
       return;
   }
@@ -603,10 +746,12 @@ void FFmpegMuxer::updatePipFrame(const uint8_t *pixelData, int stride,
                        static_cast<ptrdiff_t>(impl->pipCrop.x) * 4;
   const std::array<const uint8_t *, 4> sd = {src, nullptr, nullptr, nullptr};
   const std::array<int, 4> sl = {stride, 0, 0, 0};
-  std::array<uint8_t *, 4> dd = {impl->pipBuf.data(), nullptr, nullptr, nullptr};
+  uint8_t *dstPtr = impl->pipBuf.data() +
+                    (static_cast<size_t>(impl->pipInner.y) * static_cast<size_t>(dst.w) +
+                     static_cast<size_t>(impl->pipInner.x)) * 4;
+  std::array<uint8_t *, 4> dd = {dstPtr, nullptr, nullptr, nullptr};
   const std::array<int, 4> dl = {dst.w * 4, 0, 0, 0};
-  sws_scale(impl->pipSws, sd.data(), sl.data(), 0, impl->pipCrop.h, dd.data(),
-            dl.data());
+  sws_scale(impl->pipSws, sd.data(), sl.data(), 0, impl->pipCrop.h, dd.data(), dl.data());
   impl->pipValid = true;
 }
 
@@ -618,11 +763,47 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
   const int numSamples = buffer.getNumSamples();
   const int numChannels =
       std::min(buffer.getNumChannels(), impl->settings.numChannels);
+  const double sr = impl->settings.sampleRate > 0 ? impl->settings.sampleRate : 48000.0;
+
+  // Loudness log (0.5 s buckets) for best-part clips.
+  for (int i = 0; i < numSamples; ++i) {
+    double v = 0.0;
+    for (int ch = 0; ch < numChannels; ++ch)
+      v += (double)buffer.getSample(ch, i) * buffer.getSample(ch, i);
+    impl->energyAccum += v / juce::jmax(1, numChannels);
+    if (++impl->energyCount >= (int)(sr * 0.5)) {
+      impl->energy.push_back((float)std::sqrt(impl->energyAccum / impl->energyCount));
+      impl->energyAccum = 0.0;
+      impl->energyCount = 0;
+    }
+  }
+
+  // Fades (match the video): per-sample gain from the take's timeline.
+  const bool fadingIn = impl->firstTs >= 0.0 && impl->settings.fadeInSeconds > 0.0 &&
+                        timestampSeconds - impl->firstTs < impl->settings.fadeInSeconds;
+  const bool fadingOut = impl->fadeOutStart > 0.0 &&
+                         timestampSeconds + numSamples / sr > impl->fadeOutStart;
+  juce::AudioBuffer<float> faded;
+  const juce::AudioBuffer<float> *src = &buffer;
+  if (fadingIn || fadingOut) {
+    faded.makeCopyOf(buffer);
+    for (int i = 0; i < numSamples; ++i) {
+      const double tt = timestampSeconds + i / sr;
+      double g = 1.0;
+      if (impl->settings.fadeInSeconds > 0.0)
+        g = juce::jlimit(0.0, 1.0, (tt - impl->firstTs) / impl->settings.fadeInSeconds);
+      if (impl->fadeOutStart > 0.0 && tt > impl->fadeOutStart)
+        g = juce::jmin(g, juce::jmax(0.0, 1.0 - (tt - impl->fadeOutStart) / impl->fadeOutSeconds));
+      for (int ch = 0; ch < faded.getNumChannels(); ++ch)
+        faded.setSample(ch, i, faded.getSample(ch, i) * (float)g);
+    }
+    src = &faded;
+  }
 
   // float planar 入力ポインタ配列を作成
   std::array<const uint8_t *, 8> inPtrs = {}; // NOSONAR - uint8_t* required by swr_convert (FFmpeg C API)
   for (int ch = 0; ch < numChannels; ++ch)
-    inPtrs[static_cast<size_t>(ch)] = reinterpret_cast<const uint8_t *>(buffer.getReadPointer(ch)); // NOSONAR
+    inPtrs[static_cast<size_t>(ch)] = reinterpret_cast<const uint8_t *>(src->getReadPointer(ch)); // NOSONAR
 
   // swr_convert 結果を受け取る一時フレーム
   AVFrame *tmp = av_frame_alloc();

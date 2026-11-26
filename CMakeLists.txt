@@ -110,6 +110,8 @@ target_sources(DawCastRecorder
         Source/Recorder/FFmpegMuxer.cpp
         Source/Recorder/IPCServer.cpp
         Source/Recorder/OutputManager.cpp
+        Source/Recorder/ClipTools.cpp
+        Source/Recorder/EffectsEngine.cpp
 )
 
 target_compile_definitions(DawCastRecorder

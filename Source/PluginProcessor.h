@@ -3,11 +3,14 @@
 #include "DSP/IPCClient.h"
 #include "DSP/RecorderAppLauncher.h"
 #include "Caption.h"
+#include "QuickEdits.h"
 #include <array>
 #include <atomic>
 #include <juce_audio_processors/juce_audio_processors.h>
 
-class DawCastProcessor : public juce::AudioProcessor, private juce::Timer {
+class DawCastProcessor : public juce::AudioProcessor,
+                         private juce::Timer,
+                         private juce::AsyncUpdater {
 public:
   DawCastProcessor();
   ~DawCastProcessor() override;
@@ -39,7 +42,30 @@ public:
 
   // ─── Editor から呼ばれる録画制御 ─────────────────────────────
   void startRecording(const IPCClient::StartParams &params);
+  /** Builds the start command from the current settings and starts a take
+   *  (or, with replay on, the instant-replay buffer). */
+  void startRecordingFromSettings();
+  /** Asks the recorder to stop; audio keeps flowing until it confirms (so a
+   *  fade-out has sound). */
   void stopRecording();
+  bool isStopping() const noexcept { return stopping.load(); }
+
+  // ── Instant replay ────────────────────────────────────────
+  bool isReplayBuffering() const noexcept { return replayActive.load(); }
+  void setReplayArmed(bool armed);
+  void saveReplay();
+
+  // ── Quick edits (visualizer, punches, badges, watermark, title, fades…) ──
+  dawcast::QuickEdits getQuickEdits() const { return quickEdits; }
+  void setQuickEdits(const dawcast::QuickEdits &q) { quickEdits = q; }
+
+  // ── Live DAW transport + audio for the preview ────────────
+  double getHostBpm() const noexcept { return hostBpm.load(); }
+  double getHostBeat() const noexcept { return hostBeat.load(); }
+  bool isHostPlaying() const noexcept { return hostPlaying.load(); }
+  int getHostBeatsPerBar() const noexcept { return hostBeatsPerBar.load(); }
+  /** Copies the latest `n` mono samples (oldest first) for the visualizer. */
+  void copyPreviewAudio(float *dest, int n) const noexcept;
 
   bool isRecording() const noexcept { return recordingActive.load(); }
   bool isRecorderReady() const noexcept { return recorderReady.load(); }
@@ -104,8 +130,19 @@ public:
                   int &serial) const;
 
   // ── Camera bubble (picture-in-picture) ────────────────────
-  bool getPipEnabled() const noexcept { return pipEnabled; }
-  void setPipEnabled(bool v) noexcept { pipEnabled = v; }
+  /** Overlay feed on top of the main source: "off" | "camera" | "window" | "display" */
+  juce::String getOverlaySource() const { return overlaySource; }
+  void setOverlaySource(const juce::String &s) { overlaySource = s; }
+  juce::int64 getOverlayWindowId() const noexcept { return overlayWindowId; }
+  juce::String getOverlayWindowLabel() const { return overlayWindowLabel; }
+  void setOverlayWindow(juce::int64 id, const juce::String &label) {
+    overlayWindowId = id;
+    overlayWindowLabel = label;
+  }
+  /** True when an overlay is actually composited (camera can't overlay itself). */
+  bool getPipEnabled() const noexcept {
+    return overlaySource != "off" && !(overlaySource == "camera" && captureMode == "camera");
+  }
   int getPipCorner() const noexcept { return pipCorner; }
   void setPipCorner(int c) noexcept { pipCorner = juce::jlimit(0, 3, c); }
   int getPipSize() const noexcept { return pipSize; }   ///< 1 S, 2 M, 3 L
@@ -180,7 +217,17 @@ private:
   bool followMouse{false};
   juce::int64 windowId{0};
   juce::String windowLabel, cameraId, cameraLabel;
-  bool pipEnabled{false};
+  juce::String overlaySource{"off"};
+  juce::int64 overlayWindowId{0};
+  juce::String overlayWindowLabel;
+  dawcast::QuickEdits quickEdits;
+  std::atomic<bool> stopping{false}, replayActive{false}, autoStarted{false};
+  std::atomic<double> hostBpm{0.0}, hostBeat{0.0};
+  std::atomic<bool> hostPlaying{false}, lastHostPlaying{false};
+  std::atomic<int> hostBeatsPerBar{4};
+  std::array<float, 8192> previewAudio{};
+  std::atomic<int> previewWrite{0};
+  void handleAsyncUpdate() override; // DAW play / stop → auto record
   int pipCorner{1};
   int pipSize{2};
   bool pipCircle{true};

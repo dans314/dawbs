@@ -142,6 +142,9 @@ void IPCClient::sendStart(const StartParams &params) {
   }
 
   obj->setProperty("framing", juce::var(params.framing));
+  if (auto *ex = params.extras.getDynamicObject())
+    for (const auto &prop : ex->getProperties())
+      obj->setProperty(prop.name, prop.value);
   obj->setProperty("windowId", juce::var(params.windowId));
   obj->setProperty("followMouse", juce::var(params.followMouse));
   obj->setProperty("cameraId", juce::var(params.cameraId));
