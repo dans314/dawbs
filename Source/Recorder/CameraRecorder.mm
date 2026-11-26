@@ -164,11 +164,11 @@ void CameraRecorder::start(const std::string &uniqueID) {
                              juce::String(device.localizedName.UTF8String));
   };
 
-  switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) {
-  case AVAuthorizationStatusAuthorized:
+  const AVAuthorizationStatus status =
+      [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+  if (status == AVAuthorizationStatusAuthorized) {
     dispatch_async(impl->queue, begin);
-    break;
-  case AVAuthorizationStatusNotDetermined:
+  } else if (status == AVAuthorizationStatusNotDetermined) {
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
                              completionHandler:^(BOOL granted) {
                                if (granted)
@@ -176,10 +176,8 @@ void CameraRecorder::start(const std::string &uniqueID) {
                                else
                                  implPtr->fail("camera_permission_denied");
                              }];
-    break;
-  default:
+  } else {
     impl->fail("camera_permission_denied");
-    break;
   }
 }
 
