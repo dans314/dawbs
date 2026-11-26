@@ -115,6 +115,7 @@ target_sources(DawCastRecorder
         Source/Recorder/EffectsEngine.cpp
         Source/Recorder/Reburn.cpp
         Source/Recorder/VideoFileSource.cpp
+        Source/Recorder/HotKeys.mm
 )
 
 target_compile_definitions(DawCastRecorder
@@ -150,6 +151,7 @@ target_link_libraries(DawCastRecorder
     PRIVATE
         juce::juce_audio_utils
         "-framework ScreenCaptureKit"
+        "-framework Carbon"
         "-framework VideoToolbox"
         "-framework AVFoundation"
         "-framework CoreMedia"

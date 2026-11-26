@@ -386,6 +386,15 @@ juce::String DawCastProcessor::autoFileBase() const {
   return dawcast::defaultFileBase(session, hostBpm.load());
 }
 
+void DawCastProcessor::sendHotkeys() {
+  if (!ipcClient.isConnected())
+    return;
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "set_hotkeys");
+  obj->setProperty("preset", quickEdits.hotkeys);
+  ipcClient.sendCommand(juce::var(obj));
+}
+
 void DawCastProcessor::requestSessionInfo() {
   if (!ipcClient.isConnected())
     return;
@@ -549,6 +558,10 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
 
   if (status == "ready") {
     recorderReady.store(true);
+    juce::MessageManager::callAsync([this, aliveFlag = alive] {
+      if (aliveFlag->load())
+        sendHotkeys();
+    });
     const juce::SpinLock::ScopedLockType sl(uiLock);
     previewSentFor = {}; // (re)start preview on the new connection
   } else if (status == "recording") {
@@ -569,6 +582,26 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
   } else if (status == "session") {
     const juce::SpinLock::ScopedLockType sl(uiLock);
     recorderSessionName = v["name"].toString();
+  } else if (status == "hotkey") {
+    // Global shortcut from the recorder (works with the window minimised).
+    const juce::String action = v["action"].toString();
+    juce::MessageManager::callAsync([this, aliveFlag = alive, action] {
+      if (!aliveFlag->load())
+        return;
+      if (action == "record") {
+        if (replayActive.load())
+          saveReplay();
+        else if (recordingActive.load())
+          stopRecording();
+        else if (recorderReady.load())
+          startRecordingFromSettings();
+      } else if (action == "pause" && recordingActive.load()) {
+        if (paused.load())
+          resumeRecording();
+        else
+          pauseRecording();
+      }
+    });
   } else if (status == "capture_bounds") {
     juce::StringArray p;
     p.addTokens(v["rect"].toString(), ",", "");

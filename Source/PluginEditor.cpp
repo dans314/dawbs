@@ -293,6 +293,12 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   countdownControl.onChange = [this](int i) {
     editQuick([i](dawcast::QuickEdits &q) { q.countdown = kCountdowns[i]; });
   };
+  keysControl.setSelectedIndex(juce::jlimit(0, 3, quick.hotkeys));
+  keysControl.setTooltip("Shortcuts that work anywhere, even with this window minimised: "
+                         "R = record / stop (or save the replay), P = pause / resume.");
+  keysControl.onChange = [this](int i) {
+    editQuick([i](dawcast::QuickEdits &q) { q.hotkeys = i; });
+  };
   followDawTag.setToggleState(quick.followDaw, juce::dontSendNotification);
   followDawTag.setTooltip("Recording starts when you press play in your DAW and stops when you stop.");
   followDawTag.onClick = [this] {
@@ -461,7 +467,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
 
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
-           &sourceDetail, &countdownControl, &followDawTag, &overlaySourceControl,
+           &sourceDetail, &countdownControl, &followDawTag, &keysControl, &overlaySourceControl,
            &overlayShapeControl, &overlayCornerControl, &overlaySizeControl, &overlayDetail,
            &visStyleControl, &visPositionControl, &visSwatches, &watermarkEditor, &logoButton,
            &watermarkCornerControl, &overlayEditor, &fontSelector, &styleButton, &placeControl,
@@ -519,7 +525,7 @@ void DawCastEditor::setPage(int p) {
   cameraFileTag.setVisible(exp);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
-           &sourceDetail, &countdownControl, &followDawTag})
+           &sourceDetail, &countdownControl, &followDawTag, &keysControl})
     c->setVisible(rec);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &overlaySourceControl, &overlayShapeControl, &overlayCornerControl,
@@ -1463,6 +1469,8 @@ void DawCastEditor::layoutContent() {
     }
     countdownControl.setBounds(centreRow(row("COUNT IN", 46), 28));
     followDawTag.setBounds(centreRow(row("AUTO", 46), 28));
+    withHint(row("KEYS", 70), keysControl,
+             juce::String::fromUTF8("Work anywhere, even minimised: R = record / stop, P = pause."));
   } else if (page == kLayersPage) {
     {
       auto rr = lines(row("OVERLAY", 140));

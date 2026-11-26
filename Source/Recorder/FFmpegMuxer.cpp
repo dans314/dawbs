@@ -268,51 +268,47 @@ bool FFmpegMuxer::open(const Settings &settings) {
 
   // ── audio stream ──────────────────────────────────────────────
   {
-    // libfdk_aac (高品質) → 組み込み aac の順で試す
-    const AVCodec *acodec = avcodec_find_encoder_by_name("libfdk_aac");
-    if (!acodec)
-      acodec = avcodec_find_encoder(AV_CODEC_ID_AAC);
-    if (!acodec) {
-      close();
-      return false;
-    }
-
+    // Best AAC encoder available: Apple's (aac_at, what Logic / QuickTime use),
+    // then fdk, then FFmpeg's own. The built-in one is noticeably duller on
+    // bright synths, so it's only the fallback.
     impl->audioStream = avformat_new_stream(fmt, nullptr);
     if (!impl->audioStream) {
       close();
       return false;
     }
-
-    impl->audioCtx = avcodec_alloc_context3(acodec);
-    if (!impl->audioCtx) {
-      close();
-      return false;
-    }
-
-    AVCodecContext *ac = impl->audioCtx;
-    {
+    AVCodecContext *ac = nullptr;
+    for (const char *name : {"aac_at", "libfdk_aac", "aac"}) {
+      const AVCodec *acodec = avcodec_find_encoder_by_name(name);
+      if (!acodec)
+        continue;
+      ac = avcodec_alloc_context3(acodec);
+      if (!ac)
+        continue;
       const AVSampleFormat *fmts = nullptr;
       int nFmts = 0;
-      if (avcodec_get_supported_config(nullptr, acodec,
-                                       AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
-                                       reinterpret_cast<const void **>(&fmts), // NOSONAR - required by avcodec_get_supported_config (FFmpeg C API)
+      if (avcodec_get_supported_config(nullptr, acodec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
+                                       reinterpret_cast<const void **>(&fmts), // NOSONAR - FFmpeg C API
                                        &nFmts) == 0 && nFmts > 0)
         ac->sample_fmt = fmts[0];
       else
         ac->sample_fmt = AV_SAMPLE_FMT_FLTP;
+      ac->sample_rate = static_cast<int>(settings.sampleRate);
+      ac->bit_rate = 256000;
+      ac->time_base = {1, ac->sample_rate};
+      av_channel_layout_default(&ac->ch_layout, settings.numChannels);
+      if (fmt->oformat->flags & AVFMT_GLOBALHEADER)
+        ac->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+      if (avcodec_open2(ac, acodec, nullptr) == 0) {
+        juce::Logger::writeToLog("FFmpegMuxer: audio encoder " + juce::String(name) + " 256k");
+        break;
+      }
+      avcodec_free_context(&ac); // try the next encoder
     }
-    ac->sample_rate = static_cast<int>(settings.sampleRate);
-    ac->bit_rate = 192000;
-    ac->time_base = {1, ac->sample_rate};
-    av_channel_layout_default(&ac->ch_layout, settings.numChannels);
-
-    if (fmt->oformat->flags & AVFMT_GLOBALHEADER)
-      ac->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-
-    if (avcodec_open2(ac, acodec, nullptr) < 0) {
+    if (ac == nullptr) {
       close();
       return false;
     }
+    impl->audioCtx = ac;
     if (avcodec_parameters_from_context(impl->audioStream->codecpar, ac) < 0) {
       close();
       return false;

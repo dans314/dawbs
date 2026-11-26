@@ -57,7 +57,14 @@ public:
 
   // ── Quick edits + export (visualizer, watermark, title, fades, apps, name…) ──
   dawcast::QuickEdits getQuickEdits() const { return quickEdits; }
-  void setQuickEdits(const dawcast::QuickEdits &q) { quickEdits = q; }
+  void setQuickEdits(const dawcast::QuickEdits &q) {
+    const bool keysChanged = q.hotkeys != quickEdits.hotkeys;
+    quickEdits = q;
+    if (keysChanged)
+      sendHotkeys();
+  }
+  /** Tells the recorder which global shortcuts to register. */
+  void sendHotkeys();
 
   // ── Live DAW transport + audio for the preview ────────────
   double getHostBpm() const noexcept { return hostBpm.load(); }

@@ -25,6 +25,7 @@ struct QuickEdits {
   double replaySeconds = 0.0;   ///< 0 off, 30 / 60 (instant replay buffer)
   bool followDaw = false;       ///< start / stop with the DAW transport
   int countdown = 0;            ///< seconds before recording starts (0 = instant)
+  int hotkeys = 1;              ///< global shortcuts: 0 off, 1 ⌃⌥R/P, 2 ⌘⌥R/P, 3 F13/F14
   // Export
   int platform = kUniversal;    ///< safe-area template, or kAllApps = one file per app
   juce::String fileName;        ///< custom file name; empty = "<session> <bpm>BPM - DAWBS"
@@ -47,6 +48,7 @@ struct QuickEdits {
     o->setProperty("replaySeconds", replaySeconds);
     o->setProperty("followDaw", followDaw);
     o->setProperty("countdown", countdown);
+    o->setProperty("hotkeys", hotkeys);
     o->setProperty("platform", juce::String(platformKey(platform)));
     o->setProperty("fileName", fileName);
     o->setProperty("exportWav", exportWav);
@@ -77,6 +79,7 @@ struct QuickEdits {
     q.replaySeconds = d("replaySeconds", 0.0);
     q.followDaw = b("followDaw", false);
     q.countdown = juce::jlimit(0, 10, i("countdown", 0));
+    q.hotkeys = juce::jlimit(0, 3, i("hotkeys", 1));
     q.platform = platformFromString(s("platform").toStdString());
     q.fileName = s("fileName");
     q.exportWav = b("exportWav", false);

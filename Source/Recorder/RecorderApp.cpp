@@ -12,6 +12,7 @@
 #include "RegionSelectorWindow.h"
 #include "ScreenRecorder.h"
 #include "VideoFileSource.h"
+#include "HotKeys.h"
 #include "Reburn.h"
 #include "../PreviewProtocol.h"
 #include "../Caption.h"
@@ -245,6 +246,18 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   cameraRecorder = std::make_unique<CameraRecorder>();
   overlayRecorder = std::make_unique<ScreenRecorder>();
   videoSource = std::make_unique<VideoFileSource>();
+
+  // Global shortcuts (work while the plug-in window is minimised): tell the
+  // plug-in, which starts / stops / pauses with its current settings.
+  HotKeys::setCallback([this](const juce::String &action) {
+    if (action == "record")
+      HotKeys::playSound(recordingActive.load() ? "Pop" : "Tink");
+    else if (recordingActive.load())
+      HotKeys::playSound(paused ? "Tink" : "Morse");
+    juce::Logger::writeToLog("DawBSRecorder: shortcut " + action);
+    if (ipcServer)
+      ipcServer->sendStatus("{\"status\":\"hotkey\",\"action\":\"" + action + "\"}");
+  });
   effects = std::make_unique<EffectsEngine>();
   audioReceiver = std::make_unique<AudioReceiver>();
   ffmpegMuxer = std::make_unique<FFmpegMuxer>();
@@ -407,6 +420,7 @@ void RecorderApp::shutdown() {
     overlayRecorder->stopRecording();
   if (videoSource)
     videoSource->stop();
+  HotKeys::setPreset(0);
   if (recordingActive.load())
     stopCapture();
 
@@ -501,6 +515,8 @@ void RecorderApp::handleCommand(const juce::String &jsonStr) {
     stopPreview();
   else if (cmd == "list_sources")
     listSources();
+  else if (cmd == "set_hotkeys")
+    HotKeys::setPreset(static_cast<int>(parsed["preset"]));
   else if (cmd == "session_info") {
     const auto title = ScreenRecorder::mainWindowTitle(parsed["bundleId"].toString().toStdString());
     juce::DynamicObject::Ptr o(new juce::DynamicObject());

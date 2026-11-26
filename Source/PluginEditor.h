@@ -110,6 +110,9 @@ private:
   dawcast::ui::TextLink sourceDetail{""};
   dawcast::ui::SegmentedControl countdownControl{{"Instant", "3s", "5s", "10s"}};
   dawcast::ui::ToggleTag followDawTag{"START + STOP WITH THE DAW"};
+  dawcast::ui::SegmentedControl keysControl{
+      {"Off", juce::String::fromUTF8("\xe2\x8c\x83\xe2\x8c\xa5 R/P"),
+       juce::String::fromUTF8("\xe2\x8c\x98\xe2\x8c\xa5 R/P"), "F13/F14"}};
 
   // ── LAYERS page
   dawcast::ui::SegmentedControl overlaySourceControl{{"Off", "Camera", "Image", "Video"}};

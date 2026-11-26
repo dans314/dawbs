@@ -1,4 +1,15 @@
-# DawBS v0.5.4 — test list
+# DawBS v0.5.5 — test list
+
+## New: global shortcuts (work with the plug-in window minimised)
+- **⌃⌥R** (Control + Option + R) starts and stops recording. If Replay is on, it saves the replay instead.
+- **⌃⌥P** pauses and resumes.
+- You'll hear "Tink" on start or resume, "Pop" on stop, and "Morse" on pause.
+- Change the keys in Record > KEYS: ⌘⌥ R/P, F13/F14, or Off.
+- Test: minimise the DawBS window, press ⌃⌥R, play, press ⌃⌥P, wait, press ⌃⌥P again, then ⌃⌥R.
+
+## Audio
+- Audio is now encoded with Apple's AAC encoder at 256 kb/s (it was FFmpeg's built-in one at 192).
+- The whole audio path is tested bit-exact under heavy video load, with stalls and with pause.
 
 ## Fixed in this build: check first
 - **Audio:** record a simple lead for 30+ s (with the camera bubble on too). It should sound exactly like Bitwig, with no garble. This was a bug in the last build, now tested bit-exact under heavy load.
