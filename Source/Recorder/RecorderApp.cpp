@@ -1,17 +1,18 @@
 #include "RecorderApp.h"
 #include "../SharedAudio.h"
 #include "AudioReceiver.h"
+#include "CameraRecorder.h"
 #include "FFmpegMuxer.h"
 #include "IPCServer.h"
 #include "OutputManager.h"
-#include "ProjectExporter.h"
 #include "RecordingBorderWindow.h"
 #include "RegionSelectorWindow.h"
 #include "ScreenRecorder.h"
 #include "../PreviewProtocol.h"
+#include "../Caption.h"
 
+#include <ApplicationServices/ApplicationServices.h>
 #include <CoreMedia/CoreMedia.h>
-#include <juce_graphics/juce_graphics.h>
 #include <CoreVideo/CoreVideo.h>
 
 // ─── 音声ポンプスレッド ────────────────────────────────────────────
@@ -62,56 +63,17 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
 
 namespace {
 std::shared_ptr<const dawcast::Overlay>
-renderTextOverlay(const juce::String &rawText, const juce::String &position,
-                  int sizeLevel, int canvasW, int canvasH) {
-  const juce::String text = rawText.trim();
-  if (text.isEmpty() || canvasW <= 0 || canvasH <= 0)
+renderTextOverlay(const juce::String &rawText, const dawcast::TextStyle &style,
+                  int canvasW, int canvasH) {
+  if (rawText.trim().isEmpty() || canvasW <= 0 || canvasH <= 0)
     return nullptr;
-
-  const bool portrait = canvasH > canvasW;
-  const float base = static_cast<float>(std::min(canvasW, canvasH));
-  float scale = 0.055f; // medium
-  if (sizeLevel == 1)
-    scale = 0.04f;
-  else if (sizeLevel == 3)
-    scale = 0.075f;
-  const float fontPx = base * scale;
-  const float pad = fontPx * 0.45f;
-  const float maxTextW = static_cast<float>(canvasW) * 0.84f - 2.0f * pad;
-
-  juce::AttributedString as;
-  as.append(text, juce::Font(juce::FontOptions(fontPx, juce::Font::bold)),
-            juce::Colours::white);
-  as.setJustification(juce::Justification::centred);
-  as.setWordWrap(juce::AttributedString::byWord);
-
-  juce::TextLayout layout;
-  layout.createLayout(as, maxTextW);
-  const float textW = std::min(maxTextW, layout.getWidth());
-  const float textH = layout.getHeight();
-  const float boxW = textW + 2.0f * pad;
-  const float boxH = textH + 2.0f * pad;
-
-  // Safe-zone aware vertical placement.
-  const auto h = static_cast<float>(canvasH);
-  const float topY = h * (portrait ? 0.12f : 0.06f);
-  const float bottomLimit = h * (portrait ? 0.72f : 0.92f);
-  float boxY = topY;
-  if (position == "center")
-    boxY = (h - boxH) * 0.5f;
-  else if (position == "bottom")
-    boxY = bottomLimit - boxH;
-  boxY = juce::jlimit(0.0f, std::max(0.0f, h - boxH), boxY);
-  const float boxX = (static_cast<float>(canvasW) - boxW) * 0.5f;
 
   juce::Image img(juce::Image::ARGB, canvasW, canvasH, true,
                   juce::SoftwareImageType());
   {
     juce::Graphics g(img);
-    const juce::Rectangle<float> box(boxX, boxY, boxW, boxH);
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
-    g.fillRoundedRectangle(box, fontPx * 0.35f);
-    layout.draw(g, box.reduced(pad).withSizeKeepingCentre(textW, textH));
+    dawcast::drawCaption(g, {0.0f, 0.0f, (float)canvasW, (float)canvasH},
+                         canvasW, canvasH, rawText, style);
   }
 
   // JUCE ARGB images are premultiplied and stored B,G,R,A in memory on
@@ -119,25 +81,12 @@ renderTextOverlay(const juce::String &rawText, const juce::String &position,
   auto ov = std::make_shared<dawcast::Overlay>();
   ov->width = canvasW;
   ov->height = canvasH;
-  ov->bgra.resize(static_cast<size_t>(canvasW) * canvasH * 4);
+  ov->bgra.resize(static_cast<size_t>(canvasW) * static_cast<size_t>(canvasH) * 4);
   {
     const juce::Image::BitmapData bd(img, juce::Image::BitmapData::readOnly);
-    for (int y = 0; y < canvasH; ++y) {
-      const uint8_t *line = bd.getLinePointer(y);
-      uint8_t *dst = ov->bgra.data() + static_cast<size_t>(y) * canvasW * 4;
-      if (bd.pixelStride == 4) {
-        std::memcpy(dst, line, static_cast<size_t>(canvasW) * 4);
-      } else {
-        for (int x = 0; x < canvasW; ++x) {
-          const auto c = bd.getPixelColour(x, y);
-          const auto a = c.getAlpha();
-          dst[x * 4 + 0] = static_cast<uint8_t>(c.getBlue() * a / 255);
-          dst[x * 4 + 1] = static_cast<uint8_t>(c.getGreen() * a / 255);
-          dst[x * 4 + 2] = static_cast<uint8_t>(c.getRed() * a / 255);
-          dst[x * 4 + 3] = a;
-        }
-      }
-    }
+    for (int y = 0; y < canvasH; ++y)
+      std::memcpy(ov->bgra.data() + static_cast<size_t>(y) * static_cast<size_t>(canvasW) * 4,
+                  bd.getLinePointer(y), static_cast<size_t>(canvasW) * 4);
   }
   ov->computeBounds();
   return ov;
@@ -197,6 +146,7 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   ipcServer = std::make_unique<IPCServer>();
   screenRecorder = std::make_unique<ScreenRecorder>();
   previewRecorder = std::make_unique<ScreenRecorder>();
+  cameraRecorder = std::make_unique<CameraRecorder>();
   audioReceiver = std::make_unique<AudioReceiver>();
   ffmpegMuxer = std::make_unique<FFmpegMuxer>();
   outputManager = std::make_unique<OutputManager>();
@@ -222,6 +172,16 @@ void RecorderApp::initialise(const juce::String &commandLine) {
 
     {
       juce::ScopedLock sl(muxerLock);
+      if (followMouse.load()) {
+        double bx = 0, by = 0, bw = 0, bh = 0;
+        screenRecorder->getCaptureBounds(bx, by, bw, bh);
+        if (bw > 0 && bh > 0) {
+          CGEventRef ev = CGEventCreate(nullptr);
+          const CGPoint cursor = CGEventGetLocation(ev);
+          CFRelease(ev);
+          ffmpegMuxer->setFollowTarget((cursor.x - bx) / bw, (cursor.y - by) / bh);
+        }
+      }
       ffmpegMuxer->writeVideoFrame(data, stride, srcW, srcH, ts);
     }
 
@@ -251,10 +211,54 @@ void RecorderApp::initialise(const juce::String &commandLine) {
           static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(pixbuf)),
           static_cast<int>(CVPixelBufferGetBytesPerRow(pixbuf)),
           static_cast<int>(CVPixelBufferGetWidth(pixbuf)),
-          static_cast<int>(CVPixelBufferGetHeight(pixbuf)));
+          static_cast<int>(CVPixelBufferGetHeight(pixbuf)), false);
       CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
     }
     previewEncoding = false;
+  });
+
+  cameraRecorder->setErrorCallback([this](const juce::String &reason) {
+    juce::MessageManager::callAsync([this, reason] {
+      const bool fatal = recordingActive.load() && recordingFromCamera.load();
+      handleCaptureError(reason, !fatal);
+    });
+  });
+
+  // Camera frames feed: the recording (as main source or bubble) and the
+  // previews (main preview in camera mode, or the bubble thumbnail).
+  cameraRecorder->setFrameCallback([this](CMSampleBufferRef sampleBuffer,
+                                          double ts) {
+    CVPixelBufferRef pixbuf = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (!pixbuf)
+      return;
+    CVPixelBufferLockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
+    const auto *data =
+        static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(pixbuf));
+    const auto stride = static_cast<int>(CVPixelBufferGetBytesPerRow(pixbuf));
+    const auto w = static_cast<int>(CVPixelBufferGetWidth(pixbuf));
+    const auto h = static_cast<int>(CVPixelBufferGetHeight(pixbuf));
+
+    if (recordingActive.load()) {
+      juce::ScopedLock sl(muxerLock);
+      if (recordingFromCamera.load())
+        ffmpegMuxer->writeVideoFrame(data, stride, w, h, ts);
+      else if (recordingPip.load())
+        ffmpegMuxer->updatePipFrame(data, stride, w, h);
+    }
+
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (previewFromCamera.load()) {
+      if (now - lastPreviewSentMs.load() >= 1000.0 / DawCastPreview::kFps) {
+        lastPreviewSentMs = now;
+        sendPreviewFrame(data, stride, w, h, false);
+      }
+    } else if (previewPip.load()) {
+      if (now - lastPipPreviewMs.load() >= 1000.0 / DawCastPreview::kFps) {
+        lastPipPreviewMs = now;
+        sendPreviewFrame(data, stride, w, h, true);
+      }
+    }
+    CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
   });
 
   // ── IPC コマンドコールバック ──────────────────────────────────
@@ -281,6 +285,8 @@ void RecorderApp::initialise(const juce::String &commandLine) {
 void RecorderApp::shutdown() {
   watchdog.reset();
   stopPreview();
+  if (cameraRecorder)
+    cameraRecorder->stop();
   if (recordingActive.load())
     stopCapture();
 
@@ -307,6 +313,8 @@ void RecorderApp::handleCommand(const juce::String &jsonStr) {
     startPreview(parsed);
   else if (cmd == "preview_stop")
     stopPreview();
+  else if (cmd == "list_sources")
+    listSources();
   else if (cmd == "quit")
     quit(); // プラグイン(DAW)が終了する際にプロセスを正常終了させる
 }
@@ -334,7 +342,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   // CGPreflightScreenCaptureAccess() は同期・高速。権限なしのまま SCK
   // を起動すると 音声だけの MP4
   // が作成されてしまうため、ここで早期リターンする。
-  if (!ScreenRecorder::hasScreenRecordingPermission()) {
+  const bool fromCamera = json["captureMode"].toString() == "camera";
+  if (!fromCamera && !ScreenRecorder::hasScreenRecordingPermission()) {
     ipcServer->sendStatus(
         R"({"status":"error","reason":"screen_recording_permission_denied"})");
     return;
@@ -352,6 +361,10 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   if (modeStr == "application") {
     mode = ScreenRecorder::CaptureMode::Application;
     appTarget.bundleID = json["applicationBundleId"].toString().toStdString();
+  } else if (modeStr == "window") {
+    mode = ScreenRecorder::CaptureMode::Window;
+    appTarget.windowID =
+        static_cast<uint32_t>(static_cast<juce::int64>(json["windowId"]));
   } else if (modeStr == "region") {
     mode = ScreenRecorder::CaptureMode::CustomRegion;
     // startCapture() から渡された選択座標を使う（JSON の regionX/Y/W/H は無視）
@@ -396,13 +409,32 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
         json.hasProperty("cropCentreX") ? (double)json["cropCentreX"] : 0.5;
     muxSettings.crop.centreY =
         json.hasProperty("cropCentreY") ? (double)json["cropCentreY"] : 0.5;
+    muxSettings.followMouse = static_cast<bool>(json["followMouse"]);
+    followMouse = muxSettings.followMouse && !fromCamera;
     muxSettings.crop.zoom =
         json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
-    muxSettings.overlay = renderTextOverlay(
-        json["overlayText"].toString(), json["overlayPosition"].toString(),
-        static_cast<int>(json["overlaySize"]), kOutputWidth, kOutputHeight);
+    muxSettings.pip.enabled = !fromCamera && static_cast<bool>(json["pipEnabled"]);
+    muxSettings.pip.corner = static_cast<int>(json["pipCorner"]);
+    muxSettings.pip.size =
+        json.hasProperty("pipSize") ? static_cast<double>(json["pipSize"]) : 0.3;
+    muxSettings.pip.circle =
+        json.hasProperty("pipCircle") ? static_cast<bool>(json["pipCircle"]) : true;
+    recordingPip = muxSettings.pip.enabled;
+    recordingFromCamera = fromCamera;
+    recordingCameraId = json["cameraId"].toString().toStdString();
+    dawcast::TextStyle style = dawcast::TextStyle::fromVar(json["textStyle"]);
+    if (!json.hasProperty("textStyle")) { // older plugin builds
+      const juce::String pos = json["overlayPosition"].toString();
+      const bool tall = kOutputHeight > kOutputWidth * 3 / 2;
+      style.posY = dawcast::TextStyle::presetY(pos == "center" ? 1 : pos == "bottom" ? 2 : 0, tall);
+      const int lvl = static_cast<int>(json["overlaySize"]);
+      style.size = lvl == 1 ? 0.04f : lvl == 3 ? 0.075f : 0.055f;
+      if (json.hasProperty("overlayFont"))
+        style.font = json["overlayFont"].toString();
+    }
+    muxSettings.overlay = renderTextOverlay(json["overlayText"].toString(),
+                                            style, kOutputWidth, kOutputHeight);
 
-    currentProjectExport = json["projectExport"].toString();
     currentWidth = kOutputWidth;
     currentHeight = kOutputHeight;
     currentFps = kOutputFps;
@@ -438,7 +470,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   // キャプチャは常にネイティブ解像度 (display.width × backingScaleFactor)。
   // Retina ディスプレイで 4K 選択時は真の 4K、それ以外は swscale で拡縮される。
   // CustomRegion は ScreenRecorder 内部で region.width × scale に設定される。
-  if (!screenRecorder->startRecording(mode, kOutputFps, /*width=*/0,
+  if (!fromCamera &&
+      !screenRecorder->startRecording(mode, kOutputFps, /*width=*/0,
                                       /*height=*/0, appTarget, region)) {
     audioPump->stopThread(1000);
     audioPump.reset();
@@ -453,6 +486,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   }
 
   recordingActive = true;
+  updateCamera(); // camera as main source and/or bubble
   // region モード時のみ録画中の枠インジケータを表示する
   if (modeStr == "region" && regionW > 0 && regionH > 0 && recordingBorder)
     recordingBorder->show(regionX, regionY, regionW, regionH);
@@ -488,6 +522,9 @@ void RecorderApp::stopCapture() {
     if (ffmpegMuxer)
       ffmpegMuxer->close();
   }
+  recordingFromCamera = false;
+  recordingPip = false;
+  updateCamera();
 
   // A take that never received video (capture failed) leaves an unplayable
   // file: remove it instead of reporting it as a recording.
@@ -503,32 +540,11 @@ void RecorderApp::stopCapture() {
                            juce::String(tookSeconds, 1) + " s) " +
                            currentOutputFile.getFullPathName());
 
-  // ── Resolve / Premiere timeline beside the recording ─────────
-  juce::Array<juce::File> projectFiles;
-  if (ffmpegMuxer && currentProjectExport.isNotEmpty() &&
-      currentProjectExport != "none") {
-    dawcast::RecordingInfo info;
-    info.mediaFile = currentOutputFile;
-    info.width = currentWidth;
-    info.height = currentHeight;
-    info.fps = currentFps;
-    info.sampleRate = static_cast<int>(currentSampleRate);
-    info.audioChannels = DawCastShm::kNumChannels;
-    info.durationFrames = static_cast<juce::int64>(
-        std::ceil(ffmpegMuxer->getLastDurationSeconds() * currentFps));
-    projectFiles =
-        dawcast::ProjectExporter::writeProjects(info, currentProjectExport);
-  }
-
   // 完了通知: {"status":"done","path":"..."} をプラグインへ返す
   if (ipcServer) {
     juce::DynamicObject::Ptr obj(new juce::DynamicObject());
     obj->setProperty("status", juce::var(juce::String("done")));
     obj->setProperty("path", juce::var(currentOutputFile.getFullPathName()));
-    juce::Array<juce::var> projects;
-    for (const auto &f : projectFiles)
-      projects.add(juce::var(f.getFullPathName()));
-    obj->setProperty("projects", juce::var(projects));
     ipcServer->sendStatus(juce::JSON::toString(juce::var(obj.get())));
   }
 
@@ -541,29 +557,48 @@ void RecorderApp::stopCapture() {
 void RecorderApp::startPreview(const juce::var &json) {
   const juce::String mode = json["captureMode"].toString();
   const juce::String bundleId = json["applicationBundleId"].toString();
-  if (previewRecorder->isRecording() && mode == previewMode &&
-      bundleId == previewBundleId)
-    return;
-  stopPreview();
+  const auto windowId =
+      static_cast<uint32_t>(static_cast<juce::int64>(json["windowId"]));
+  previewCameraId = json["cameraId"].toString().toStdString();
+  previewPip = mode != "camera" && static_cast<bool>(json["pipEnabled"]);
 
-  if (!ScreenRecorder::hasScreenRecordingPermission()) {
-    ipcServer->sendStatus(
-        R"({"status":"preview_error","reason":"screen_recording_permission_denied"})");
+  if (mode == "camera") {
+    previewRecorder->stopRecording();
+    previewMode = mode;
+    previewKey = "camera";
+    previewFromCamera = true;
+    updateCamera();
+    juce::Logger::writeToLog("DawCastRecorder: camera preview");
     return;
   }
+  previewFromCamera = false;
 
-  previewMode = mode;
-  previewBundleId = bundleId;
-  ScreenRecorder::ApplicationTarget appTarget;
-  auto captureMode = ScreenRecorder::CaptureMode::EntireDisplay;
-  if (mode == "application") {
-    captureMode = ScreenRecorder::CaptureMode::Application;
-    appTarget.bundleID = bundleId.toStdString();
+  const juce::String key = mode + "|" + bundleId + "|" + juce::String(windowId);
+  if (!(previewRecorder->isRecording() && key == previewKey)) {
+    previewRecorder->stopRecording();
+    if (!ScreenRecorder::hasScreenRecordingPermission()) {
+      ipcServer->sendStatus(
+          R"({"status":"preview_error","reason":"screen_recording_permission_denied"})");
+    } else {
+      previewMode = mode;
+      previewBundleId = bundleId;
+      previewKey = key;
+      ScreenRecorder::ApplicationTarget appTarget;
+      auto captureMode = ScreenRecorder::CaptureMode::EntireDisplay;
+      if (mode == "application") {
+        captureMode = ScreenRecorder::CaptureMode::Application;
+        appTarget.bundleID = bundleId.toStdString();
+      } else if (mode == "window") {
+        captureMode = ScreenRecorder::CaptureMode::Window;
+        appTarget.windowID = windowId;
+      }
+      previewRecorder->startRecording(captureMode, DawCastPreview::kFps,
+                                      DawCastPreview::kMaxWidth, /*height=*/0,
+                                      appTarget, {});
+      juce::Logger::writeToLog("DawCastRecorder: preview started (" + mode + ")");
+    }
   }
-  previewRecorder->startRecording(captureMode, DawCastPreview::kFps,
-                                  DawCastPreview::kMaxWidth, /*height=*/0,
-                                  appTarget, {});
-  juce::Logger::writeToLog("DawCastRecorder: preview started (" + mode + ")");
+  updateCamera(); // bubble thumbnail on/off
 }
 
 void RecorderApp::stopPreview() {
@@ -571,21 +606,76 @@ void RecorderApp::stopPreview() {
     previewRecorder->stopRecording();
   previewMode = {};
   previewBundleId = {};
+  previewKey = {};
+  previewFromCamera = false;
+  previewPip = false;
+  updateCamera();
+}
+
+void RecorderApp::updateCamera() {
+  if (!cameraRecorder)
+    return;
+  const bool recordingNeeds =
+      recordingActive.load() && (recordingFromCamera.load() || recordingPip.load());
+  const bool previewNeeds = previewFromCamera.load() || previewPip.load();
+  if (recordingNeeds)
+    cameraRecorder->start(recordingCameraId);
+  else if (previewNeeds)
+    cameraRecorder->start(previewCameraId);
+  else
+    cameraRecorder->stop();
+}
+
+void RecorderApp::listSources() {
+  ScreenRecorder::listWindows([this](std::vector<ScreenRecorder::WindowInfo> windows) {
+    juce::Array<juce::var> winList, camList;
+    for (const auto &w : windows) {
+      juce::DynamicObject::Ptr o(new juce::DynamicObject());
+      o->setProperty("id", (juce::int64)w.windowID);
+      o->setProperty("app", juce::String::fromUTF8(w.appName.c_str()));
+      o->setProperty("title", juce::String::fromUTF8(w.title.c_str()));
+      o->setProperty("w", w.width);
+      o->setProperty("h", w.height);
+      winList.add(juce::var(o.get()));
+    }
+    for (const auto &c : CameraRecorder::listDevices()) {
+      juce::DynamicObject::Ptr o(new juce::DynamicObject());
+      o->setProperty("id", juce::String::fromUTF8(c.uniqueID.c_str()));
+      o->setProperty("name", juce::String::fromUTF8(c.name.c_str()));
+      camList.add(juce::var(o.get()));
+    }
+    juce::DynamicObject::Ptr reply(new juce::DynamicObject());
+    reply->setProperty("status", "sources");
+    reply->setProperty("windows", winList);
+    reply->setProperty("cameras", camList);
+    const juce::String json = juce::JSON::toString(juce::var(reply.get()), true);
+    juce::MessageManager::callAsync([this, json] {
+      if (ipcServer)
+        ipcServer->sendStatus(json);
+    });
+  });
 }
 
 void RecorderApp::sendPreviewFrame(const uint8_t *bgra, int stride, int w,
-                                   int h) {
+                                   int h, bool pipBubble) {
   if (bgra == nullptr || w <= 0 || h <= 0 || !ipcServer ||
       !ipcServer->hasClient())
     return;
 
-  juce::Image img(juce::Image::RGB, w, h, false, juce::SoftwareImageType());
+  // Nearest-neighbour downsample (camera frames arrive at full size).
+  const int maxW = pipBubble ? DawCastPreview::kPipMaxWidth : DawCastPreview::kMaxWidth;
+  const int step = juce::jmax(1, (w + maxW - 1) / maxW);
+  const int dw = juce::jmax(1, w / step), dh = juce::jmax(1, h / step);
+
+  juce::Image img(juce::Image::RGB, dw, dh, false, juce::SoftwareImageType());
   {
     juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
-    for (int y = 0; y < h; ++y) {
-      const uint8_t *src = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride);
-      for (int x = 0; x < w; ++x, src += 4)
+    for (int y = 0; y < dh; ++y) {
+      const uint8_t *row = bgra + static_cast<size_t>(y * step) * static_cast<size_t>(stride);
+      for (int x = 0; x < dw; ++x) {
+        const uint8_t *src = row + static_cast<size_t>(x * step) * 4;
         bd.setPixelColour(x, y, juce::Colour(src[2], src[1], src[0]));
+      }
     }
   }
 
@@ -596,7 +686,8 @@ void RecorderApp::sendPreviewFrame(const uint8_t *bgra, int stride, int w,
     return;
 
   juce::MemoryBlock msg(DawCastPreview::kHeaderSize + jpeg.getDataSize());
-  DawCastPreview::writeHeader(static_cast<uint8_t *>(msg.getData()), w, h);
+  DawCastPreview::writeHeader(static_cast<uint8_t *>(msg.getData()), dw, dh,
+                              pipBubble);
   std::memcpy(static_cast<uint8_t *>(msg.getData()) + DawCastPreview::kHeaderSize,
               jpeg.getData(), jpeg.getDataSize());
   ipcServer->sendBinary(msg);

@@ -11,17 +11,24 @@
 
 namespace DawCastPreview {
 
-constexpr char kMagic[4] = {'D', 'C', 'P', 'V'};
+constexpr char kMagic[4] = {'D', 'C', 'P', 'V'};    ///< main source preview
+constexpr char kMagicPip[4] = {'D', 'C', 'P', 'P'}; ///< camera bubble preview
 constexpr size_t kHeaderSize = 12;
 constexpr int kMaxWidth = 640; ///< preview stream width (height follows aspect)
 constexpr int kFps = 10;       ///< preview stream frame rate
+constexpr int kPipMaxWidth = 240;
 
 inline bool isPreview(const void *data, size_t size) {
-  return size > kHeaderSize && std::memcmp(data, kMagic, 4) == 0;
+  return size > kHeaderSize && (std::memcmp(data, kMagic, 4) == 0 ||
+                                std::memcmp(data, kMagicPip, 4) == 0);
 }
 
-inline void writeHeader(uint8_t *dst, int32_t w, int32_t h) {
-  std::memcpy(dst, kMagic, 4);
+inline bool isPipPreview(const void *data) {
+  return std::memcmp(data, kMagicPip, 4) == 0;
+}
+
+inline void writeHeader(uint8_t *dst, int32_t w, int32_t h, bool pip = false) {
+  std::memcpy(dst, pip ? kMagicPip : kMagic, 4);
   std::memcpy(dst + 4, &w, 4);
   std::memcpy(dst + 8, &h, 4);
 }

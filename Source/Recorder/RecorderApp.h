@@ -5,6 +5,7 @@
 
 class IPCServer;
 class ScreenRecorder;
+class CameraRecorder;
 class AudioReceiver;
 class FFmpegMuxer;
 class OutputManager;
@@ -55,7 +56,12 @@ private:
   /** Low-res live preview of the capture source for the plugin UI. */
   void startPreview(const juce::var &json);
   void stopPreview();
-  void sendPreviewFrame(const uint8_t *bgra, int stride, int w, int h);
+  void sendPreviewFrame(const uint8_t *bgra, int stride, int w, int h,
+                        bool pipBubble);
+  /** Starts/stops the camera to match what preview + recording need. */
+  void updateCamera();
+  /** Replies with on-screen windows and connected cameras. */
+  void listSources();
   void handleCaptureError(const juce::String &reason, bool fromPreview);
 
   /** Quits if no plugin connects soon after launch, or once it leaves. */
@@ -67,8 +73,13 @@ private:
   std::unique_ptr<IPCServer> ipcServer;
   std::unique_ptr<ScreenRecorder> screenRecorder;
   std::unique_ptr<ScreenRecorder> previewRecorder;
-  juce::String previewMode, previewBundleId;
-  std::atomic<double> lastPreviewSentMs{0.0};
+  std::unique_ptr<CameraRecorder> cameraRecorder;
+  juce::String previewMode, previewBundleId, previewKey;
+  std::string previewCameraId, recordingCameraId;
+  std::atomic<bool> previewFromCamera{false}, previewPip{false};
+  std::atomic<bool> recordingFromCamera{false}, recordingPip{false};
+  std::atomic<bool> followMouse{false};
+  std::atomic<double> lastPreviewSentMs{0.0}, lastPipPreviewMs{0.0};
   std::atomic<bool> previewEncoding{false};
   std::unique_ptr<AudioReceiver> audioReceiver;
   std::unique_ptr<FFmpegMuxer> ffmpegMuxer;
@@ -83,8 +94,6 @@ private:
   // ─── 状態 ─────────────────────────────────────────────────────
   std::atomic<bool> recordingActive{false};
   juce::File currentOutputFile;
-  // For the Resolve / Premiere timeline written after each take.
-  juce::String currentProjectExport; // "none" | "resolve" | "premiere" | "both"
   int currentWidth = 1920, currentHeight = 1080, currentFps = 60;
   double currentSampleRate = 48000.0;
   juce::CriticalSection muxerLock; ///< frameCallback とポンプスレッドの排他

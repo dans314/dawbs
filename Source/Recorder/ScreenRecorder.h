@@ -3,6 +3,7 @@
 #include <functional>
 #include <juce_core/juce_core.h>
 #include <string>
+#include <vector>
 
 /**
  * Application モード用のアプリ指定。
@@ -11,6 +12,14 @@
 struct ScreenRecorderApplicationTarget {
   std::string bundleID; ///< 例: "com.ableton.live", "com.apple.logic10"
   int pid = 0;          ///< bundleID が空の場合に使用
+  uint32_t windowID = 0; ///< Window mode: CGWindowID of the window to record
+};
+
+/** A window that can be recorded (for the plugin's window picker). */
+struct ScreenRecorderWindowInfo {
+  uint32_t windowID = 0;
+  std::string appName, title;
+  int width = 0, height = 0; ///< points
 };
 
 /**
@@ -65,6 +74,9 @@ public:
      * の UI 選択フロー完成後に対応予定）
      */
     CustomRegion,
+
+    /** One specific window (any app), by CGWindowID. IPC: "window" */
+    Window,
   };
 
   /**
@@ -109,6 +121,11 @@ public:
 
   bool isRecording() const noexcept;
 
+  /** Global screen rectangle (points, top-left origin) of what is being
+   *  captured: the display, or the window in Window mode. Empty until the
+   *  capture has started. Used to map the mouse onto the frame. */
+  void getCaptureBounds(double &x, double &y, double &w, double &h) const noexcept;
+
   /**
    * Screen Recording の TCC 権限があるかチェックする。
    * 権限がない場合は macOS の許可ダイアログ（または System Settings
@@ -116,6 +133,11 @@ public:
    * はキャンセル、再試行が必要）。
    */
   static bool hasScreenRecordingPermission() noexcept;
+
+  /** Asynchronously lists on-screen app windows worth recording. The
+   *  callback runs on a background thread. */
+  using WindowInfo = ScreenRecorderWindowInfo;
+  static void listWindows(std::function<void(std::vector<WindowInfo>)> done);
 
 private:
   struct Impl;

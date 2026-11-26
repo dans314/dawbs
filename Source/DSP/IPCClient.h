@@ -39,11 +39,14 @@ public:
     // ── Social-format output ──────────────────────────────────
     juce::String framing = "fit";  // "fit" (letterbox) | "fill" (crop)
     juce::String overlayText;      // caption burned into the video ("" = none)
-    juce::String overlayPosition = "top"; // "top" | "center" | "bottom"
-    int overlaySize = 2;           // 1 = small, 2 = medium, 3 = large
-    /** Editor timeline written beside the video after each take:
-     *  "none" | "resolve" (FCPXML) | "premiere" (FCP7 XML) | "both" */
-    juce::String projectExport = "none";
+    juce::var textStyle;           // dawcast::TextStyle::toVar()
+    juce::int64 windowId = 0;  // captureMode "window"
+    bool followMouse = false;  // Fill: focus box follows the cursor
+    juce::String cameraId;     // captureMode "camera" and the camera bubble
+    bool pipEnabled = false;   // camera bubble over the main source
+    int pipCorner = 0;         // 0 TL, 1 TR, 2 BL, 3 BR
+    double pipSize = 0.3;      // fraction of canvas width
+    bool pipCircle = true;
     /** Fill framing focus box: centre (0..1 of capture) and zoom (0.1..1). */
     double cropCentreX = 0.5, cropCentreY = 0.5, cropZoom = 1.0;
   };
@@ -67,6 +70,9 @@ public:
   void sendPreviewStart(const juce::String &captureMode,
                         const juce::String &applicationBundleId);
   void sendPreviewStop();
+
+  /** Sends any JSON command object (e.g. preview_start with sources). */
+  void sendCommand(const juce::var &command);
 
   /** Preview frame messages (see PreviewProtocol.h). Called on the IPC
    *  thread. */

@@ -14,6 +14,7 @@ struct ScreenRecorder::Impl {
   std::atomic<bool> recording{false};
   ScreenRecorder::FrameCallback frameCallback;
   ScreenRecorder::ErrorCallback errorCallback;
+  std::atomic<double> boundsX{0}, boundsY{0}, boundsW{0}, boundsH{0};
   void fail(const juce::String &reason) {
     juce::Logger::writeToLog("ScreenRecorder: " + reason);
     if (errorCallback)
@@ -119,6 +120,15 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                  // ─── SCContentFilter を mode に応じて構築
                                  // ─────────────────────────
                                  SCContentFilter *filter = nil;
+                                 // Source size in points (display, or the
+                                 // chosen window in Window mode).
+                                 double srcW = display.width,
+                                        srcH = display.height;
+                                 {
+                                   const CGRect db = CGDisplayBounds(display.displayID);
+                                   implPtr->boundsX = db.origin.x;
+                                   implPtr->boundsY = db.origin.y;
+                                 }
 
                                  if (mode ==
                                      ScreenRecorder::CaptureMode::Application) {
@@ -166,6 +176,27 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                           initWithDisplay:display
                                          excludingWindows:@[]];
                                    }
+                                 } else if (mode == ScreenRecorder::
+                                                        CaptureMode::Window) {
+                                   SCWindow *target = nil;
+                                   for (SCWindow *w in content.windows)
+                                     if (w.windowID == appTarget.windowID) {
+                                       target = w;
+                                       break;
+                                     }
+                                   if (target == nil) {
+                                     implPtr->fail("window_not_found");
+                                     return;
+                                   }
+                                   filter = [[SCContentFilter alloc]
+                                       initWithDesktopIndependentWindow:target];
+                                   srcW = target.frame.size.width;
+                                   srcH = target.frame.size.height;
+                                   implPtr->boundsX = target.frame.origin.x;
+                                   implPtr->boundsY = target.frame.origin.y;
+                                   juce::Logger::writeToLog(
+                                       "ScreenRecorder: capturing window " +
+                                       juce::String((int)target.windowID));
                                  } else {
                                    // EntireDisplay / CustomRegion
                                    // どちらも全画面フィルタ CustomRegion
@@ -175,6 +206,9 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                         initWithDisplay:display
                                        excludingWindows:@[]];
                                  }
+
+                                 implPtr->boundsW = srcW;
+                                 implPtr->boundsH = srcH;
 
                                  SCStreamConfiguration *config =
                                      [[SCStreamConfiguration alloc] init];
@@ -190,7 +224,7 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                  }
                                  config.width = (width > 0)
                                                     ? (size_t)width
-                                                    : (size_t)(display.width * scale);
+                                                    : (size_t)(srcW * scale);
                                  // width only (height 0): keep the display's
                                  // aspect — used for the small preview stream.
                                  config.height =
@@ -200,11 +234,11 @@ bool ScreenRecorder::startRecording(CaptureMode mode, int fps, int width,
                                                ? (size_t)juce::jmax(
                                                      2.0,
                                                      std::round((double)width *
-                                                                display.height /
-                                                                display.width /
+                                                                srcH /
+                                                                srcW /
                                                                 2.0) *
                                                          2.0)
-                                               : (size_t)(display.height * scale);
+                                               : (size_t)(srcH * scale);
                                  config.minimumFrameInterval =
                                      CMTimeMake(1, fps > 0 ? fps : 60);
                                  config.pixelFormat = kCVPixelFormatType_32BGRA;
@@ -350,6 +384,45 @@ void ScreenRecorder::stopRecording() {
 
 bool ScreenRecorder::isRecording() const noexcept {
   return impl->recording.load();
+}
+
+void ScreenRecorder::getCaptureBounds(double &x, double &y, double &w,
+                                      double &h) const noexcept {
+  x = impl->boundsX.load();
+  y = impl->boundsY.load();
+  w = impl->boundsW.load();
+  h = impl->boundsH.load();
+}
+
+void ScreenRecorder::listWindows(
+    std::function<void(std::vector<WindowInfo>)> done) {
+  [SCShareableContent
+      getShareableContentExcludingDesktopWindows:YES
+                             onScreenWindowsOnly:YES
+                               completionHandler:^(SCShareableContent *content,
+                                                   NSError *error) {
+                                 std::vector<WindowInfo> list;
+                                 if (error == nil) {
+                                   for (SCWindow *w in content.windows) {
+                                     NSString *app =
+                                         w.owningApplication.applicationName;
+                                     if (w.windowLayer != 0 ||
+                                         w.frame.size.width < 160 ||
+                                         w.frame.size.height < 120 ||
+                                         app.length == 0 ||
+                                         [app isEqualToString:@"DawCastRecorder"])
+                                       continue;
+                                     WindowInfo info;
+                                     info.windowID = w.windowID;
+                                     info.appName = app.UTF8String;
+                                     info.title = w.title ? w.title.UTF8String : "";
+                                     info.width = (int)w.frame.size.width;
+                                     info.height = (int)w.frame.size.height;
+                                     list.push_back(std::move(info));
+                                   }
+                                 }
+                                 done(std::move(list));
+                               }];
 }
 
 bool ScreenRecorder::hasScreenRecordingPermission() noexcept {

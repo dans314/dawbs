@@ -48,6 +48,11 @@ DawCastProcessor::DawCastProcessor()
         msg.getSize() - DawCastPreview::kHeaderSize);
     if (!img.isValid())
       return;
+    if (DawCastPreview::isPipPreview(msg.getData())) {
+      const juce::SpinLock::ScopedLockType sl(uiLock);
+      pipPreviewFrame = img;
+      return;
+    }
     {
       const juce::SpinLock::ScopedLockType sl(uiLock);
       previewFrame = img;
@@ -155,12 +160,19 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("captureMode", captureMode);
   xml->setAttribute("useProRes", useProRes ? 1 : 0);
   xml->setAttribute("formatPreset", formatPreset);
+  xml->setAttribute("quality", quality);
+  xml->setAttribute("followMouse", followMouse ? 1 : 0);
+  xml->setAttribute("windowId", juce::String(windowId));
+  xml->setAttribute("windowLabel", windowLabel);
+  xml->setAttribute("cameraId", cameraId);
+  xml->setAttribute("cameraLabel", cameraLabel);
+  xml->setAttribute("pipEnabled", pipEnabled ? 1 : 0);
+  xml->setAttribute("pipCorner", pipCorner);
+  xml->setAttribute("pipSize", pipSize);
+  xml->setAttribute("pipCircle", pipCircle ? 1 : 0);
+  xml->setAttribute("textStyle", juce::JSON::toString(textStyle.toVar(), true));
   xml->setAttribute("framingFill", framingFill ? 1 : 0);
   xml->setAttribute("overlayText", overlayText);
-  xml->setAttribute("overlayPosition", overlayPosition);
-  xml->setAttribute("overlaySize", overlaySize);
-  xml->setAttribute("exportResolve", exportResolve ? 1 : 0);
-  xml->setAttribute("exportPremiere", exportPremiere ? 1 : 0);
   xml->setAttribute("cropCentreX", cropCentreX);
   xml->setAttribute("cropCentreY", cropCentreY);
   xml->setAttribute("cropZoom", cropZoom);
@@ -173,23 +185,40 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     outputPath = xml->getStringAttribute("outputPath", outputPath);
     captureMode = xml->getStringAttribute("captureMode", captureMode);
     useProRes = xml->getIntAttribute("useProRes", useProRes ? 1 : 0) != 0;
-    if (xml->hasAttribute("formatPreset"))
-      setFormatPreset(xml->getIntAttribute("formatPreset", formatPreset));
-    else if (xml->hasAttribute("resolution4K")) // sessions saved by DawCast
-      setFormatPreset(xml->getIntAttribute("resolution4K") != 0 ? kLandscape4K
-                                                                : kLandscapeHD);
+    if (xml->hasAttribute("formatPreset")) {
+      const int fp = xml->getIntAttribute("formatPreset", formatPreset);
+      if (fp == 2 && !xml->hasAttribute("quality"))
+        quality = 2160; // old "16:9 4K" tile
+      setFormatPreset(fp);
+    } else if (xml->hasAttribute("resolution4K")) { // sessions saved by DawCast
+      setFormatPreset(kLandscape);
+      quality = xml->getIntAttribute("resolution4K") != 0 ? 2160 : 1080;
+    }
+    setQuality(xml->getIntAttribute("quality", quality));
+    followMouse = xml->getIntAttribute("followMouse", followMouse ? 1 : 0) != 0;
+    windowId = xml->getStringAttribute("windowId", juce::String(windowId)).getLargeIntValue();
+    windowLabel = xml->getStringAttribute("windowLabel", windowLabel);
+    cameraId = xml->getStringAttribute("cameraId", cameraId);
+    cameraLabel = xml->getStringAttribute("cameraLabel", cameraLabel);
+    pipEnabled = xml->getIntAttribute("pipEnabled", pipEnabled ? 1 : 0) != 0;
+    setPipCorner(xml->getIntAttribute("pipCorner", pipCorner));
+    setPipSize(xml->getIntAttribute("pipSize", pipSize));
+    pipCircle = xml->getIntAttribute("pipCircle", pipCircle ? 1 : 0) != 0;
+    if (xml->hasAttribute("textStyle")) {
+      textStyle = dawcast::TextStyle::fromVar(
+          juce::JSON::parse(xml->getStringAttribute("textStyle")));
+    } else { // earlier builds: position / size / font settings
+      const juce::String pos = xml->getStringAttribute("overlayPosition", "top");
+      int w = 1080, h = 1920;
+      getOutputSize(w, h);
+      textStyle.posY = dawcast::TextStyle::presetY(
+          pos == "center" ? 1 : pos == "bottom" ? 2 : 0, h > w * 3 / 2);
+      const int lvl = xml->getIntAttribute("overlaySize", 2);
+      textStyle.size = lvl == 1 ? 0.04f : lvl == 3 ? 0.075f : 0.055f;
+      textStyle.font = xml->getStringAttribute("overlayFont", textStyle.font);
+    }
     framingFill = xml->getIntAttribute("framingFill", framingFill ? 1 : 0) != 0;
     overlayText = xml->getStringAttribute("overlayText", overlayText);
-    overlayPosition =
-        xml->getStringAttribute("overlayPosition", overlayPosition);
-    setOverlaySize(xml->getIntAttribute("overlaySize", overlaySize));
-    if (xml->hasAttribute("projectExport")) { // earlier build's single setting
-      const int pe = xml->getIntAttribute("projectExport");
-      exportResolve = (pe == 1 || pe == 3);
-      exportPremiere = (pe == 2 || pe == 3);
-    }
-    exportResolve = xml->getIntAttribute("exportResolve", exportResolve ? 1 : 0) != 0;
-    exportPremiere = xml->getIntAttribute("exportPremiere", exportPremiere ? 1 : 0) != 0;
     setCrop(xml->getDoubleAttribute("cropCentreX", cropCentreX),
             xml->getDoubleAttribute("cropCentreY", cropCentreY),
             xml->getDoubleAttribute("cropZoom", cropZoom));
@@ -214,15 +243,17 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.sampleRate = currentSampleRate;
   p.outputPath = outputPath;
   p.useProRes = useProRes;
-  presetDimensions(formatPreset, p.outputWidth, p.outputHeight);
+  getOutputSize(p.outputWidth, p.outputHeight);
+  p.windowId = windowId;
+  p.followMouse = followMouse && framingFill;
+  p.cameraId = cameraId;
+  p.pipEnabled = pipEnabled && captureMode != "camera";
+  p.pipCorner = pipCorner;
+  p.pipSize = pipSizeFraction(pipSize);
+  p.pipCircle = pipCircle;
+  p.textStyle = textStyle.toVar();
   p.framing = framingFill ? "fill" : "fit";
   p.overlayText = overlayText;
-  p.overlayPosition = overlayPosition;
-  p.overlaySize = overlaySize;
-  p.projectExport = exportResolve && exportPremiere ? "both"
-                    : exportResolve                 ? "resolve"
-                    : exportPremiere                ? "premiere"
-                                                    : "none";
   p.cropCentreX = cropCentreX;
   p.cropCentreY = cropCentreY;
   p.cropZoom = cropZoom;
@@ -240,28 +271,25 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   ringBuffer.setRecordingStart();
 }
 
-void DawCastProcessor::presetDimensions(int presetId, int &w,
+void DawCastProcessor::outputDimensions(int preset, int q, int &w,
                                         int &h) noexcept {
-  switch (presetId) {
-  case kLandscape4K:
-    w = 3840;
-    h = 2160;
-    break;
+  // q = short side. Long side keeps the aspect, rounded to even pixels.
+  auto even = [](double v) { return juce::jmax(2, juce::roundToInt(v / 2.0) * 2); };
+  switch (preset) {
   case kVertical:
-    w = 1080;
-    h = 1920;
+    w = q;
+    h = even(q * 16.0 / 9.0);
     break;
   case kSquare:
-    w = 1080;
-    h = 1080;
+    w = h = q;
     break;
   case kPortrait:
-    w = 1080;
-    h = 1350;
+    w = q;
+    h = even(q * 5.0 / 4.0);
     break;
-  default:
-    w = 1920;
-    h = 1080;
+  default: // 16:9
+    w = even(q * 16.0 / 9.0);
+    h = q;
     break;
   }
 }
@@ -337,6 +365,17 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     recordingActive.store(false);
     recordingStartMs.store(0);
     setStatusMessage(describeError(reason), true);
+  } else if (status == "sources") {
+    {
+      const juce::SpinLock::ScopedLockType sl(uiLock);
+      sourceWindows.clear();
+      sourceCameras.clear();
+      if (auto *w = v["windows"].getArray())
+        sourceWindows = *w;
+      if (auto *c = v["cameras"].getArray())
+        sourceCameras = *c;
+    }
+    ++sourcesSerial;
   } else if (status == "preview_error") {
     const juce::SpinLock::ScopedLockType sl(uiLock);
     previewMessage = describeError(reason);
@@ -344,9 +383,7 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     recordingActive.store(false);
     recordingStartMs.store(0);
     const juce::File take(v["path"].toString());
-    juce::String msg = "Saved " + take.getFileName();
-    if (auto *projects = v["projects"].getArray(); projects && !projects->isEmpty())
-      msg << " + " << projects->size() << (projects->size() == 1 ? " project file" : " project files");
+    const juce::String msg = "Saved " + take.getFileName();
     {
       const juce::SpinLock::ScopedLockType sl(uiLock);
       lastTake = take;
@@ -391,22 +428,57 @@ void DawCastProcessor::setPreviewWanted(bool wanted) {
 void DawCastProcessor::syncPreview() {
   if (!ipcClient.isConnected())
     return;
-  // Preview follows the capture mode (Region uses the full display).
-  const juce::String mode = captureMode == "application" ? "application" : "display";
-  const juce::String want = previewWanted.load() ? mode : juce::String();
+  const juce::String mode = captureMode == "region" ? "display" : captureMode;
+  const bool pip = pipEnabled && mode != "camera";
+  // Everything the preview depends on; resend only when it changes.
+  const juce::String want =
+      previewWanted.load()
+          ? mode + "|" + juce::String(windowId) + "|" + cameraId + "|" +
+                (pip ? "pip" : "")
+          : juce::String();
   juce::String sent;
   {
     const juce::SpinLock::ScopedLockType sl(uiLock);
     sent = previewSentFor;
     previewSentFor = want;
+    if (!pip)
+      pipPreviewFrame = {};
   }
   if (want == sent)
     return;
-  if (want.isEmpty())
+  if (want.isEmpty()) {
     ipcClient.sendPreviewStop();
-  else
-    ipcClient.sendPreviewStart(mode, mode == "application" ? getHostBundleID()
-                                                           : juce::String());
+    return;
+  }
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "preview_start");
+  obj->setProperty("captureMode", mode);
+  if (mode == "application")
+    obj->setProperty("applicationBundleId", getHostBundleID());
+  obj->setProperty("windowId", windowId);
+  obj->setProperty("cameraId", cameraId);
+  obj->setProperty("pipEnabled", pip);
+  ipcClient.sendCommand(juce::var(obj));
+}
+
+void DawCastProcessor::requestSources() {
+  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
+  obj->setProperty("cmd", "list_sources");
+  ipcClient.sendCommand(juce::var(obj));
+}
+
+void DawCastProcessor::getSources(juce::Array<juce::var> &windows,
+                                  juce::Array<juce::var> &cameras,
+                                  int &serial) const {
+  serial = sourcesSerial.load();
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  windows = sourceWindows;
+  cameras = sourceCameras;
+}
+
+juce::Image DawCastProcessor::getPipPreviewFrame() const {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  return pipPreviewFrame;
 }
 
 juce::String DawCastProcessor::describeError(const juce::String &reason) {
@@ -416,6 +488,13 @@ juce::String DawCastProcessor::describeError(const juce::String &reason) {
     return "Screen Recording is off for DawCastRecorder. Turn it on in System "
            "Settings > Privacy & Security > Screen & System Audio Recording, "
            "then remove and re-add DawCast.";
+  if (reason == "window_not_found")
+    return "That window is gone (closed or moved off-screen). Pick the window again.";
+  if (reason == "camera_permission_denied")
+    return "Camera access is off for DawCastRecorder. Turn it on in System "
+           "Settings > Privacy & Security > Camera, then try again.";
+  if (reason == "camera_not_found" || reason == "camera_open_failed")
+    return "Couldn't open the camera. Check it's connected and not in use by another app.";
   if (reason == "muxer open failed")
     return "Couldn't create the video file. Check the output folder exists and is writable.";
   if (reason == "shared memory open failed")

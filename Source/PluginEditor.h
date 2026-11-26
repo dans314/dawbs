@@ -1,17 +1,23 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "UI/TextStylePanel.h"
 #include "UI/Widgets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 /**
- * DawCastEditor — two-column window (haint blue, Edits-inspired).
+ * DawCastEditor — Goodhertz-style panel layout in haint blue.
  *
- *  LEFT                                   RIGHT
- *  wordmark · status                      FORMAT tiles + Fill/Fit
- *  live screen preview + focus box        CAPTURE  Full screen / DAW window
- *  output preview | time, REC, meter      TEXT OVERLAY
- *  status line · Show in Finder           EXPORT codec + folder
- *                                         SAVE PROJECT FOR  Resolve / Premiere
+ *  ┌──────── LEFT ────────┬ BAND ┬──────── RIGHT ────────┐
+ *  │ LIVE PREVIEW + box   │ DAW  │ FORMAT   tiles         │
+ *  │                      │ CAST │ QUALITY  720p…4K       │
+ *  │──────────────────────│ time │ FRAMING  fill / fit    │
+ *  │ OUTPUT  preview +    │  ●   │ SOURCE   screen…camera │
+ *  │ size, status, link   │ L R  │ BUBBLE   camera PiP    │
+ *  │                      │meter │ TEXT / FONT / PLACE    │
+ *  │                      │      │ SAVE     codec, folder │
+ *  ├──────────────────────┴──────┴────────────────────────┤
+ *  │ footer: version · sample rate · output · status      │
+ *  └───────────────────────────────────────────────────────┘
  */
 class DawCastEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
@@ -28,51 +34,63 @@ private:
   void refreshPreview();
   void showFolderMenu();
   void updateFolderButton();
+  void updateSourceDetail();
+  void applyCaptureIndex(int index);
+  void openStylePanel();
+
+  enum class PendingMenu { None, Window, Camera, BubbleCamera };
+  void requestMenu(PendingMenu which);
+  void showSourceMenu(PendingMenu which);
 
   static juce::String formatElapsed(juce::int64 elapsedMs) noexcept;
   static juce::File pathForPreset(int presetId) noexcept;
 
   DawCastProcessor &processorRef;
-  dawcast::ui::EditsLookAndFeel lookAndFeel; // must outlive the children
+  dawcast::ui::PanelLookAndFeel lookAndFeel; // must outlive the children
 
-  // Left column
-  dawcast::ui::StatusChip statusChip;
+  // Left panel
   dawcast::ui::LivePreview livePreview;
   dawcast::ui::FramePreview outputPreview;
+  dawcast::ui::TextLink showTakeLink{"SHOW IN FINDER"};
+
+  // Centre band
   dawcast::ui::RecordButton recordButton;
   dawcast::ui::LevelMeter levelMeter;
-  dawcast::ui::TextLink showTakeLink{"Show in Finder"};
 
-  // Right column
-  dawcast::ui::Eyebrow formatLabel{"FORMAT"};
+  // Right panel
   juce::OwnedArray<dawcast::ui::FormatTile> formatTiles;
-  dawcast::ui::SegmentedControl framingControl{{"Fill + focus", "Fit whole"}};
-
-  dawcast::ui::Eyebrow captureLabel{"CAPTURE"};
-  dawcast::ui::SegmentedControl captureControl{{"Full screen", "DAW window"}};
-
-  dawcast::ui::Eyebrow textLabel{"TEXT OVERLAY"};
+  dawcast::ui::SegmentedControl qualityControl{{"720p", "1080p", "2K", "4K"}};
+  dawcast::ui::SegmentedControl framingControl{{"Focus", "Follow", "Fit"}};
+  dawcast::ui::SegmentedControl captureControl{{"Screen", "DAW", "Window", "Camera"}};
+  dawcast::ui::TextLink sourceDetail{""};
+  dawcast::ui::SegmentedControl bubbleControl{{"Off", "Circle", "Rounded"}};
+  dawcast::ui::SegmentedControl bubbleCornerControl{{"TL", "TR", "BL", "BR"}};
+  dawcast::ui::SegmentedControl bubbleSizeControl{{"S", "M", "L"}};
+  dawcast::ui::TextLink bubbleCameraLink{""};
   juce::TextEditor overlayEditor;
-  dawcast::ui::SegmentedControl overlayPositionControl{
-      {"Top", "Center", "Bottom"}};
-  dawcast::ui::SegmentedControl overlaySizeControl{{"S", "M", "L"}};
-
-  dawcast::ui::Eyebrow exportLabel{"EXPORT"};
+  dawcast::ui::FontSelector fontSelector;
+  dawcast::ui::OutlineButton styleButton{"STYLE", true};
+  dawcast::ui::SegmentedControl placeControl{{"Top", "Center", "Bottom"}};
   dawcast::ui::SegmentedControl codecControl{{"MP4", "ProRes"}};
-  dawcast::ui::GradientPillButton folderButton{"", true};
+  dawcast::ui::OutlineButton folderButton{"", true};
   std::unique_ptr<juce::FileChooser> fileChooser;
 
-  dawcast::ui::Eyebrow projectLabel{"ALSO SAVE PROJECT FOR"};
-  dawcast::ui::ToggleChip resolveChip{"DaVinci Resolve"};
-  dawcast::ui::ToggleChip premiereChip{"Premiere Pro"};
-
-  // Painted areas / state
-  juce::Rectangle<int> wordmarkArea, previewHintArea, timeArea, metaArea,
-      hintArea, meterLabelArea, statusArea, footerArea;
+  // Layout / painted state
+  juce::Rectangle<int> leftPanel, bandArea, rightPanel, footerArea,
+      previewHeaderArea, previewHintArea, outputHeaderArea, outputInfoArea,
+      statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea,
+      bandStatusArea;
+  juce::Array<std::pair<juce::String, juce::Rectangle<int>>> rowLabels;
+  juce::Array<int> rowRules;
   juce::String timeText{"00:00:00"}, hintText, statusText;
   bool statusIsError = false;
   int lastPreviewSerial = -1;
+  int lastSourcesSerial = 0;
+  PendingMenu pendingMenu = PendingMenu::None;
+  int pendingSince = 0;
   int tick = 0;
+  int lastCaptureIndex = 0;
+  dawcast::CropBox followCrop; // animated box position in follow mode
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawCastEditor)
 };

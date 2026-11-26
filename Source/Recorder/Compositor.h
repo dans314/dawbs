@@ -118,6 +118,35 @@ inline CropRectF cropRectFor(int srcW, int srcH, int outW, int outH,
   return r;
 }
 
+/**
+ * One step of "follow the mouse": the box eases toward the cursor (given as a
+ * fraction of the source), but only once the cursor leaves the inner
+ * `deadZone` part of the box, so small movements don't shake the shot.
+ * `ease` is the fraction of the remaining distance covered per step.
+ */
+inline CropBox followStep(CropBox box, double cursorX, double cursorY, int srcW,
+                          int srcH, int outW, int outH, double ease = 0.12,
+                          double deadZone = 0.5) {
+  const CropRectF r = cropRectFor(srcW, srcH, outW, outH, box);
+  if (r.w <= 0 || r.h <= 0)
+    return box;
+  const double cx = (r.x + r.w * 0.5) / srcW, cy = (r.y + r.h * 0.5) / srcH;
+  const double halfW = r.w * 0.5 / srcW * deadZone, halfH = r.h * 0.5 / srcH * deadZone;
+  // Target: the nearest centre that puts the cursor back inside the dead zone.
+  double tx = cx, ty = cy;
+  if (cursorX > cx + halfW) tx = cursorX - halfW;
+  else if (cursorX < cx - halfW) tx = cursorX + halfW;
+  if (cursorY > cy + halfH) ty = cursorY - halfH;
+  else if (cursorY < cy - halfH) ty = cursorY + halfH;
+  box.centreX = cx + (tx - cx) * ease;
+  box.centreY = cy + (ty - cy) * ease;
+  // Normalise so the stored centre matches the clamped box.
+  const CropRectF n = cropRectFor(srcW, srcH, outW, outH, box);
+  box.centreX = (n.x + n.w * 0.5) / srcW;
+  box.centreY = (n.y + n.h * 0.5) / srcH;
+  return box;
+}
+
 /** Framing plan for a user CropBox (Fill with a chosen focus area). */
 inline FramingPlan planCrop(int srcW, int srcH, int outW, int outH,
                             const CropBox &box) {
@@ -191,6 +220,91 @@ inline void blendOverlay(uint8_t *canvas, int canvasStride,
         dst[c] = static_cast<uint8_t>(
             std::min(255u, src[c] + (dst[c] * inv + 127) / 255));
       dst[3] = 255;
+    }
+  }
+}
+
+// ─── Picture-in-picture (camera bubble) ─────────────────────────
+
+/** Where the camera bubble sits and how big it is. */
+struct PipSettings {
+  bool enabled = false;
+  int corner = 0;        ///< 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
+  double size = 0.30;    ///< bubble width as a fraction of the canvas width
+  bool circle = true;    ///< circle, or rounded rectangle (4:3)
+};
+
+/** Bubble rectangle on the canvas. In tall (9:16-ish) formats the top and
+ *  bottom margins keep it clear of TikTok / Reels / Shorts UI. */
+inline Rect pipRect(int outW, int outH, const PipSettings &s) {
+  const int w = evenDown(static_cast<int>(std::lround(outW * std::clamp(s.size, 0.1, 0.6))));
+  const int h = s.circle ? w : evenDown(w * 3 / 4);
+  const bool tall = outH > outW * 3 / 2;
+  const int side = static_cast<int>(std::lround(outW * 0.04));
+  const int top = tall ? static_cast<int>(std::lround(outH * 0.10)) : side;
+  const int bottom = tall ? static_cast<int>(std::lround(outH * 0.24)) : side;
+  const bool right = (s.corner == 1 || s.corner == 3);
+  const bool low = (s.corner == 2 || s.corner == 3);
+  const int x = right ? outW - side - w : side;
+  const int y = low ? outH - bottom - h : top;
+  return {std::max(0, x), std::max(0, y), std::min(w, outW), std::min(h, outH)};
+}
+
+/** Crop (source pixels) that fills a w:h bubble from a camera frame. */
+inline Rect pipSourceCrop(int camW, int camH, int w, int h) {
+  if (camW <= 0 || camH <= 0 || w <= 0 || h <= 0)
+    return {};
+  const double want = static_cast<double>(w) / h;
+  int cw = camW, ch = camH;
+  if (static_cast<double>(camW) / camH > want)
+    cw = std::min(camW, evenDown(static_cast<int>(std::lround(camH * want))));
+  else
+    ch = std::min(camH, evenDown(static_cast<int>(std::lround(camW / want))));
+  return {align4((camW - cw) / 2), (camH - ch) / 2, cw, ch};
+}
+
+/**
+ * Composites a w x h BGRA camera image at `dst` on the canvas, masked to a
+ * circle (or rounded rectangle) with an anti-aliased edge and a ring.
+ */
+inline void blendPip(uint8_t *canvas, int canvasStride, int canvasW,
+                     int canvasH, const uint8_t *pip, int pipStride,
+                     const Rect &dst, bool circle, float ringPx,
+                     const uint8_t ringBGR[3]) {
+  if (canvas == nullptr || pip == nullptr || dst.w <= 0 || dst.h <= 0)
+    return;
+  const float cx = dst.w * 0.5f, cy = dst.h * 0.5f;
+  const float radius = circle ? std::min(cx, cy) : std::min(dst.w, dst.h) * 0.14f;
+  for (int y = 0; y < dst.h; ++y) {
+    const int oy = dst.y + y;
+    if (oy < 0 || oy >= canvasH)
+      continue;
+    const uint8_t *src = pip + static_cast<size_t>(y) * static_cast<size_t>(pipStride);
+    uint8_t *out = canvas + static_cast<size_t>(oy) * static_cast<size_t>(canvasStride);
+    for (int x = 0; x < dst.w; ++x) {
+      const int ox = dst.x + x;
+      if (ox < 0 || ox >= canvasW)
+        continue;
+      // Signed distance to the shape edge (positive = inside).
+      const float px = x + 0.5f, py = y + 0.5f;
+      float inside;
+      if (circle) {
+        inside = radius - std::sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+      } else {
+        const float qx = std::max(std::abs(px - cx) - (cx - radius), 0.0f);
+        const float qy = std::max(std::abs(py - cy) - (cy - radius), 0.0f);
+        inside = radius - std::sqrt(qx * qx + qy * qy);
+      }
+      const float coverage = std::clamp(inside + 0.5f, 0.0f, 1.0f);
+      if (coverage <= 0.0f)
+        continue;
+      const float ring = std::clamp(ringPx - inside + 0.5f, 0.0f, 1.0f);
+      uint8_t *d = out + static_cast<size_t>(ox) * 4;
+      const uint8_t *s = src + static_cast<size_t>(x) * 4;
+      for (int c = 0; c < 3; ++c) {
+        const float pix = s[c] * (1.0f - ring) + ringBGR[c] * ring;
+        d[c] = static_cast<uint8_t>(std::lround(d[c] * (1.0f - coverage) + pix * coverage));
+      }
     }
   }
 }

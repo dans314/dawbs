@@ -1,13 +1,14 @@
 # Building this fork on your Mac (personal use)
 
-This is a fork of [DawCast](https://github.com/auditive-tokyo/DawCast) (GPLv3) with:
+This is a personal fork of [DawCast](https://github.com/auditive-tokyo/DawCast) (GPLv3) with:
 
-- **Social format presets**: 16:9 HD, 16:9 4K, 9:16 (TikTok / Reels / Shorts, 1080×1920), 1:1 (1080×1080), 4:5 (Instagram feed, 1080×1350)
-- **Framing**: *Fill* crops the centre of the capture to fill the frame; *Fit* shows the whole capture with black bars
-- **Text overlay editor**: type a title or caption in the plugin; it's burned into the video with a dark backing box, placed Top / Center / Bottom so it stays clear of TikTok / Reels UI
-- Capture modes from upstream: Full Screen, DAW Window, Custom Region, at 60 fps
-- **Editor project export**: after each take, a timeline file is saved next to the video for **DaVinci Resolve** (`.fcpxml`) and/or **Premiere Pro** (`_Premiere.xml`)
-- **New UI** in haint blue, laid out after Instagram Edits: dark canvas, gradient record ring, aspect-ratio format tiles, pill toggles, and a live frame preview showing crop, caption position and the Reels / TikTok button zones
+- **Formats** 9:16, 4:5, 1:1, 16:9 at **720p / 1080p / 2K / 4K**, 60 fps, H.264 (bitrate scaled to size) or ProRes
+- **Live preview** of the source with a focus box: **Focus** (you place it), **Follow** (glides after your mouse), or **Fit** (whole source with bars)
+- **Sources**: whole screen, the DAW's windows, **any single window**, or a **camera / capture device**
+- **Camera bubble** (picture-in-picture): circle or rounded, any corner, S/M/L, kept clear of TikTok/Reels UI
+- **Captions** with 10 fonts and a **Style** panel: size, bold/italic/caps, colour, alignment, letter & line spacing, background box (colour, opacity, rounding), outline, drop shadow, position
+- Level meter, clear error messages, logs in `~/Library/Logs/DawCast`
+- UI: haint blue, laid out like a hardware panel (Goodhertz-inspired)
 
 ## 1. One-time setup
 
@@ -45,20 +46,6 @@ Rescan plugins in your DAW, then put **DawCast** on the **master channel**.
 2. Optionally type a caption in **Text overlay**, then choose position and size.
 3. Press **● REC**. The first time, macOS asks for **Screen Recording** permission for *DawCastRecorder*. Allow it in System Settings → Privacy & Security, then press REC again.
 4. Press **■ STOP**. The file lands in the folder you picked (default `~/Movies/DawCast`).
-
-## Opening a take in your editor
-
-Set **Editor project** to Resolve, Premiere or Both before you record. After you press STOP, the folder holds:
-
-| File | Open it with |
-| --- | --- |
-| `DawCast_….mp4` | the video itself |
-| `DawCast_….fcpxml` | **DaVinci Resolve**: *File → Import → Timeline…* and pick the file. Media is linked automatically. |
-| `DawCast_…_Premiere.xml` | **Premiere Pro**: *File → Import…* and pick the file. You get a sequence at the right size (e.g. 1080×1920) and frame rate. |
-
-Keep the project file in the same folder as the video. It points to the video by its full path, so if you move both, Resolve or Premiere will ask you to relink. Resolve and Premiere don't let other apps write their native `.drp` / `.prproj` files, so these standard interchange timelines are used instead.
-
-The caption you type is burned into the video. If you'd rather add titles in the editor, leave the text box empty.
 
 ## Tips
 

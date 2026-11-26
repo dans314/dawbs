@@ -61,6 +61,7 @@ target_sources(DawCastPlugin
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/UI/Widgets.cpp
+        Source/UI/TextStylePanel.cpp
         Source/DSP/AudioRingBuffer.cpp
         Source/DSP/IPCClient.cpp
         Source/DSP/RecorderAppLauncher.cpp
@@ -93,8 +94,8 @@ juce_add_gui_app(DawCastRecorder
     BUNDLE_ID "com.auditive.dawcast.recorder"
     PRODUCT_NAME "DawCastRecorder"
     HARDENED_RUNTIME_ENABLED ${DAWCAST_HARDENED_RUNTIME}
-    HARDENED_RUNTIME_OPTIONS "com.apple.security.device.screen-capture"
-    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSScreenCaptureUsageDescription</key><string>DawCastRecorder needs screen recording permission to capture the screen while recording your DAW session.</string><key>LSUIElement</key><true/></dict></plist>"
+    HARDENED_RUNTIME_OPTIONS "com.apple.security.device.screen-capture" "com.apple.security.device.camera"
+    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSScreenCaptureUsageDescription</key><string>DawCastRecorder needs screen recording permission to capture the screen while recording your DAW session.</string><key>NSCameraUsageDescription</key><string>DawCastRecorder uses your camera when you choose a camera source or the camera bubble.</string><key>LSUIElement</key><true/></dict></plist>"
 )
 
 target_sources(DawCastRecorder
@@ -102,13 +103,13 @@ target_sources(DawCastRecorder
         Source/Recorder/Main.cpp
         Source/Recorder/RecorderApp.cpp
         Source/Recorder/ScreenRecorder.mm
+        Source/Recorder/CameraRecorder.mm
         Source/Recorder/RegionSelectorWindow.mm
         Source/Recorder/RecordingBorderWindow.mm
         Source/Recorder/AudioReceiver.cpp
         Source/Recorder/FFmpegMuxer.cpp
         Source/Recorder/IPCServer.cpp
         Source/Recorder/OutputManager.cpp
-        Source/Recorder/ProjectExporter.cpp
 )
 
 target_compile_definitions(DawCastRecorder
@@ -132,6 +133,8 @@ target_include_directories(DawCastRecorder
 
 # ScreenRecorder.mm は ARC（自動参照カウント）が必要
 set_source_files_properties(Source/Recorder/ScreenRecorder.mm
+    PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(Source/Recorder/CameraRecorder.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_source_files_properties(Source/Recorder/RegionSelectorWindow.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
@@ -271,6 +274,7 @@ target_sources(DawCastTests PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/UI/Widgets.cpp
+    Source/UI/TextStylePanel.cpp
     # Tests/TestAudioRingBuffer.cpp  # 追加予定
 )
 target_compile_definitions(DawCastTests PRIVATE

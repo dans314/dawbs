@@ -88,6 +88,11 @@ void IPCClient::sendPreviewStart(const juce::String &captureMode,
   sendJsonMessage(impl->connection, juce::var(obj));
 }
 
+void IPCClient::sendCommand(const juce::var &command) {
+  if (impl->connection.isConnected())
+    sendJsonMessage(impl->connection, command);
+}
+
 void IPCClient::sendPreviewStop() {
   if (!impl->connection.isConnected())
     return;
@@ -137,14 +142,19 @@ void IPCClient::sendStart(const StartParams &params) {
   }
 
   obj->setProperty("framing", juce::var(params.framing));
+  obj->setProperty("windowId", juce::var(params.windowId));
+  obj->setProperty("followMouse", juce::var(params.followMouse));
+  obj->setProperty("cameraId", juce::var(params.cameraId));
+  obj->setProperty("pipEnabled", juce::var(params.pipEnabled));
+  obj->setProperty("pipCorner", juce::var(params.pipCorner));
+  obj->setProperty("pipSize", juce::var(params.pipSize));
+  obj->setProperty("pipCircle", juce::var(params.pipCircle));
   obj->setProperty("cropCentreX", juce::var(params.cropCentreX));
   obj->setProperty("cropCentreY", juce::var(params.cropCentreY));
   obj->setProperty("cropZoom", juce::var(params.cropZoom));
-  obj->setProperty("projectExport", juce::var(params.projectExport));
   if (params.overlayText.trim().isNotEmpty()) {
     obj->setProperty("overlayText", juce::var(params.overlayText));
-    obj->setProperty("overlayPosition", juce::var(params.overlayPosition));
-    obj->setProperty("overlaySize", juce::var(params.overlaySize));
+    obj->setProperty("textStyle", params.textStyle);
   }
 
   sendJsonMessage(impl->connection, juce::var(obj));

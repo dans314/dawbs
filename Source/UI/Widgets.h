@@ -1,27 +1,30 @@
 #pragma once
-// Widgets.h — custom controls for the Edits-style plugin UI.
+// Widgets.h — controls for the DawCast panel UI.
 
-#include "Theme.h"
+#include "../Caption.h"
 #include "../Recorder/Compositor.h"
+#include "Theme.h"
 #include <array>
 #include <functional>
 
 namespace dawcast::ui {
 
-/** Dark rounded text fields + dark popup menus. */
-class EditsLookAndFeel : public juce::LookAndFeel_V4 {
+/** Light text fields and popup menus. */
+class PanelLookAndFeel : public juce::LookAndFeel_V4 {
 public:
-  EditsLookAndFeel();
-
+  PanelLookAndFeel();
   void fillTextEditorBackground(juce::Graphics &, int width, int height,
                                 juce::TextEditor &) override;
   void drawTextEditorOutline(juce::Graphics &, int width, int height,
                              juce::TextEditor &) override;
   juce::Font getPopupMenuFont() override { return fonts::sans(14.0f); }
+  void drawLinearSlider(juce::Graphics &, int x, int y, int width, int height,
+                        float sliderPos, float minSliderPos, float maxSliderPos,
+                        juce::Slider::SliderStyle, juce::Slider &) override;
 };
 
-/** Pill-shaped segmented control; the selected segment is a white pill with
- *  black text (like the zoom selector in Edits). */
+/** Row of tag buttons, one selected: filled haint with white bold italic
+ *  text when on, outlined when off (Goodhertz-style). */
 class SegmentedControl : public juce::Component,
                          public juce::SettableTooltipClient {
 public:
@@ -29,6 +32,7 @@ public:
 
   void setSelectedIndex(int index, bool notify = false);
   int getSelectedIndex() const noexcept { return selected; }
+  void setItemText(int index, const juce::String &text);
   std::function<void(int)> onChange;
 
   void paint(juce::Graphics &) override;
@@ -41,8 +45,7 @@ private:
   juce::Rectangle<float> segmentBounds(int index) const;
 };
 
-/** Output-format tile: a small rectangle drawn at the preset's aspect ratio,
- *  a ratio label and a platform hint. Selected = gradient outline. */
+/** Output-format tile: small aspect rectangle + ratio + platform. */
 class FormatTile : public juce::Button {
 public:
   FormatTile(int aspectW, int aspectH, juce::String title,
@@ -54,7 +57,7 @@ private:
   juce::String title, subtitle;
 };
 
-/** Big round record / stop control with a gradient ring. */
+/** Big round record / stop button for the centre band. */
 class RecordButton : public juce::Button, private juce::Timer {
 public:
   RecordButton();
@@ -68,44 +71,63 @@ private:
   float pulse = 0.0f;
 };
 
-/** Pill with a gradient hairline outline (like the store buttons on the
- *  Edits site). Optional trailing chevron for menus. */
-class GradientPillButton : public juce::Button {
+/** Outlined box button with an optional folder icon and chevron. */
+class OutlineButton : public juce::Button {
 public:
-  explicit GradientPillButton(const juce::String &text, bool chevron = false);
+  explicit OutlineButton(const juce::String &text, bool chevron = false);
   void paintButton(juce::Graphics &, bool highlighted, bool down) override;
-  void setLeadingIcon(bool folder) { showFolder = folder; repaint(); }
+  void setLeadingIcon(bool folder) {
+    showFolder = folder;
+    repaint();
+  }
 
 private:
   bool chevron;
   bool showFolder = false;
 };
 
-/** Live schematic of the output frame: aspect ratio, fill vs. fit, the
- *  platform UI zones and where the caption will land. */
+/** Font chooser: ‹ Name › with the name drawn in its own typeface; arrows
+ *  step through the list, clicking the name opens a menu of all of them. */
+class FontSelector : public juce::Component {
+public:
+  FontSelector();
+  void setFont(const juce::String &family);
+  const juce::String &getFont() const noexcept { return current; }
+  std::function<void(const juce::String &)> onChange;
+
+  void paint(juce::Graphics &) override;
+  void mouseDown(const juce::MouseEvent &) override;
+  void enablementChanged() override { repaint(); }
+
+private:
+  juce::String current;
+  void step(int delta);
+  void showMenu();
+};
+
+/** Small output preview: the real (cropped) capture frame, the camera
+ *  bubble and the caption, laid out exactly as the recorder will. */
 class FramePreview : public juce::Component {
 public:
-  /** Real capture frame + focus box; without a frame a mock DAW is drawn. */
   void setSource(const juce::Image &frame, const dawcast::CropBox &box);
   void setFormat(int width, int height);
   void setFill(bool shouldFill);
-  void setCaption(const juce::String &text, const juce::String &position,
-                  int size);
+  void setCaption(const juce::String &text, const dawcast::TextStyle &style);
+  void setPip(const dawcast::PipSettings &pip, const juce::Image &cameraFrame);
   void paint(juce::Graphics &) override;
 
 private:
   int outW = 1080, outH = 1920;
   bool fill = true;
-  juce::String caption, captionPos{"top"};
-  int captionSize = 2;
-  juce::Image source;
+  juce::String caption;
+  dawcast::TextStyle captionStyle;
+  juce::Image source, pipFrame;
   dawcast::CropBox crop;
+  dawcast::PipSettings pip;
   void drawDawMock(juce::Graphics &, juce::Rectangle<float> area) const;
 };
 
-/** Live view of the capture source with an aspect-locked focus box the user
- *  drags (move), drags by a corner or scrolls (resize), double-clicks (reset).
- *  In Fit mode the whole source is outlined instead. */
+/** Live view of the capture source with the aspect-locked focus box. */
 class LivePreview : public juce::Component {
 public:
   void setFrame(const juce::Image &frame);
@@ -113,8 +135,14 @@ public:
   void setFill(bool shouldFill);
   void setCrop(const dawcast::CropBox &box);
   const dawcast::CropBox &getCrop() const noexcept { return crop; }
-  void setMessage(const juce::String &text); ///< shown when there's no frame
-  void setLocked(bool isLocked);             ///< no editing while recording
+  void setMessage(const juce::String &text);
+  void setLocked(bool isLocked);
+  /** Follow-mouse mode: the box position is driven from outside (only its
+   *  size can be changed by the user). */
+  void setFollow(bool shouldFollow);
+  /** Moves the box without notifying (follow-mouse animation). */
+  void showCropPosition(const dawcast::CropBox &b);
+  const juce::Image &getFrame() const noexcept { return frame; }
   std::function<void(const dawcast::CropBox &)> onCropChanged;
 
   void paint(juce::Graphics &) override;
@@ -129,69 +157,37 @@ public:
 private:
   juce::Image frame;
   int outW = 1080, outH = 1920;
-  bool fill = true, locked = false;
+  bool fill = true, locked = false, follow = false;
   dawcast::CropBox crop;
   juce::String message;
   enum class Drag { None, Move, Resize } drag = Drag::None;
   dawcast::CropBox dragStart;
   juce::Point<float> dragOrigin;
 
-  juce::Rectangle<float> frameArea() const;  ///< where the frame is drawn
-  juce::Rectangle<float> boxArea() const;    ///< focus box on screen
+  juce::Rectangle<float> frameArea() const;
+  juce::Rectangle<float> boxArea() const;
   bool nearCorner(juce::Point<float> p) const;
   void setCropAndNotify(dawcast::CropBox b);
 };
 
-/** Two thin horizontal peak meters (L/R) with smooth decay. */
+/** Two peak meters (L/R) with decay; vertical for the centre band. */
 class LevelMeter : public juce::Component {
 public:
-  void pushLevels(float left, float right); ///< call ~30x per second
+  void pushLevels(float left, float right);
   void paint(juce::Graphics &) override;
 
 private:
   std::array<float, 2> level{}, hold{};
 };
 
-/** Pill that toggles on/off with a tick, for independent options. */
-class ToggleChip : public juce::Button {
-public:
-  explicit ToggleChip(const juce::String &text);
-  void paintButton(juce::Graphics &, bool highlighted, bool down) override;
-};
-
 /** Small text-only button (e.g. "Show in Finder"). */
 class TextLink : public juce::Button {
 public:
-  explicit TextLink(const juce::String &text);
+  explicit TextLink(const juce::String &text, bool onDark = false);
   void paintButton(juce::Graphics &, bool highlighted, bool down) override;
-};
-
-/** Small status pill: Ready / Starting / ● REC / Offline. */
-class StatusChip : public juce::Component, private juce::Timer {
-public:
-  enum class State { Starting, Ready, Recording, Offline };
-  StatusChip();
-  void setState(State s);
-  void paint(juce::Graphics &) override;
 
 private:
-  void timerCallback() override;
-  State state = State::Starting;
-  float pulse = 0.0f;
-};
-
-/** Uppercase eyebrow label used above each section. */
-class Eyebrow : public juce::Component {
-public:
-  explicit Eyebrow(juce::String t) : text(std::move(t)) {}
-  void paint(juce::Graphics &g) override {
-    g.setColour(colours::textSecondary);
-    g.setFont(fonts::eyebrow());
-    g.drawText(text, getLocalBounds(), juce::Justification::centredLeft);
-  }
-
-private:
-  juce::String text;
+  bool onDark;
 };
 
 } // namespace dawcast::ui

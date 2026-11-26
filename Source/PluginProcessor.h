@@ -2,6 +2,7 @@
 #include "DSP/AudioRingBuffer.h"
 #include "DSP/IPCClient.h"
 #include "DSP/RecorderAppLauncher.h"
+#include "Caption.h"
 #include <array>
 #include <atomic>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -62,29 +63,72 @@ public:
   bool getUseProRes() const noexcept { return useProRes; }
   void setUseProRes(bool v) noexcept { useProRes = v; }
 
-  // ── Output format preset ──────────────────────────────────
+  // ── Output format (aspect) + quality ──────────────────────
   enum FormatPreset {
-    kLandscapeHD = 1, ///< 16:9 1920x1080 (YouTube)
-    kLandscape4K = 2, ///< 16:9 3840x2160
-    kVertical = 3,    ///< 9:16 1080x1920 (TikTok / Reels / Shorts)
-    kSquare = 4,      ///< 1:1  1080x1080
-    kPortrait = 5     ///< 4:5  1080x1350 (Instagram feed)
+    kLandscape = 1, ///< 16:9 (YouTube)
+    kVertical = 3,  ///< 9:16 (TikTok / Reels / Shorts)
+    kSquare = 4,    ///< 1:1
+    kPortrait = 5   ///< 4:5 (Instagram feed)
   };
   int getFormatPreset() const noexcept { return formatPreset; }
   void setFormatPreset(int id) noexcept {
-    formatPreset = juce::jlimit(1, 5, id);
+    formatPreset = (id == 2) ? kLandscape : juce::jlimit(1, 5, id);
   }
-  static void presetDimensions(int presetId, int &w, int &h) noexcept;
+  /** Short side in pixels: 720, 1080, 1440 (2K) or 2160 (4K). */
+  int getQuality() const noexcept { return quality; }
+  void setQuality(int q) noexcept {
+    quality = (q == 720 || q == 1440 || q == 2160) ? q : 1080;
+  }
+  static void outputDimensions(int preset, int quality, int &w, int &h) noexcept;
+  void getOutputSize(int &w, int &h) const noexcept {
+    outputDimensions(formatPreset, quality, w, h);
+  }
+
+  // ── Capture source details ────────────────────────────────
+  juce::int64 getWindowId() const noexcept { return windowId; }
+  juce::String getWindowLabel() const { return windowLabel; }
+  void setWindow(juce::int64 id, const juce::String &label) {
+    windowId = id;
+    windowLabel = label;
+  }
+  juce::String getCameraId() const { return cameraId; }
+  juce::String getCameraLabel() const { return cameraLabel; }
+  void setCamera(const juce::String &id, const juce::String &label) {
+    cameraId = id;
+    cameraLabel = label;
+  }
+  /** Ask the recorder for windows + cameras; result arrives via getSources. */
+  void requestSources();
+  /** serial increments each time a new list arrives. */
+  void getSources(juce::Array<juce::var> &windows, juce::Array<juce::var> &cameras,
+                  int &serial) const;
+
+  // ── Camera bubble (picture-in-picture) ────────────────────
+  bool getPipEnabled() const noexcept { return pipEnabled; }
+  void setPipEnabled(bool v) noexcept { pipEnabled = v; }
+  int getPipCorner() const noexcept { return pipCorner; }
+  void setPipCorner(int c) noexcept { pipCorner = juce::jlimit(0, 3, c); }
+  int getPipSize() const noexcept { return pipSize; }   ///< 1 S, 2 M, 3 L
+  void setPipSize(int s) noexcept { pipSize = juce::jlimit(1, 3, s); }
+  bool getPipCircle() const noexcept { return pipCircle; }
+  void setPipCircle(bool v) noexcept { pipCircle = v; }
+  static double pipSizeFraction(int level) noexcept {
+    return level == 1 ? 0.22 : level == 3 ? 0.40 : 0.30;
+  }
+  juce::Image getPipPreviewFrame() const;
+
+  // ── Caption style (font, size, colour, box, outline, shadow, position) ──
+  dawcast::TextStyle getTextStyle() const { return textStyle; }
+  void setTextStyle(const dawcast::TextStyle &s) { textStyle = s; }
+
+  /** Fill only: the focus box follows the mouse while recording. */
+  bool getFollowMouse() const noexcept { return followMouse; }
+  void setFollowMouse(bool v) noexcept { followMouse = v; }
 
   /** true = crop to fill the frame, false = fit with black bars. */
   bool getFramingFill() const noexcept { return framingFill; }
   void setFramingFill(bool v) noexcept { framingFill = v; }
 
-  // ── Editor project files written after each take ─────────
-  bool getExportResolve() const noexcept { return exportResolve; }
-  void setExportResolve(bool v) noexcept { exportResolve = v; }
-  bool getExportPremiere() const noexcept { return exportPremiere; }
-  void setExportPremiere(bool v) noexcept { exportPremiere = v; }
 
   // ── Fill framing focus box (centre 0..1 of capture, zoom 0.1..1) ──
   double getCropCentreX() const noexcept { return cropCentreX; }
@@ -115,10 +159,6 @@ public:
   // ── Text overlay (burned into the video) ──────────────────
   juce::String getOverlayText() const { return overlayText; }
   void setOverlayText(const juce::String &t) { overlayText = t; }
-  juce::String getOverlayPosition() const { return overlayPosition; }
-  void setOverlayPosition(const juce::String &p) { overlayPosition = p; }
-  int getOverlaySize() const noexcept { return overlaySize; }
-  void setOverlaySize(int s) noexcept { overlaySize = juce::jlimit(1, 3, s); }
 
   /** ホストアプリ（DAW）の Bundle ID を返す。取得できない場合は空文字列。 */
   static juce::String getHostBundleID() noexcept;
@@ -136,12 +176,20 @@ private:
   juce::String captureMode{"display"};
   bool useProRes{false};
   int formatPreset{kVertical};
+  int quality{1080};
+  bool followMouse{false};
+  juce::int64 windowId{0};
+  juce::String windowLabel, cameraId, cameraLabel;
+  bool pipEnabled{false};
+  int pipCorner{1};
+  int pipSize{2};
+  bool pipCircle{true};
+  dawcast::TextStyle textStyle;
+  juce::Array<juce::var> sourceWindows, sourceCameras;
+  std::atomic<int> sourcesSerial{0};
+  juce::Image pipPreviewFrame;
   bool framingFill{true};
   juce::String overlayText;
-  juce::String overlayPosition{"top"};
-  int overlaySize{2};
-  bool exportResolve{false};
-  bool exportPremiere{false};
   double cropCentreX{0.5}, cropCentreY{0.5}, cropZoom{1.0};
 
   // UI-facing state written from the IPC thread

@@ -41,5 +41,24 @@ int main(){
     b.centreX=1.0; q=planCrop(3456,2234,1080,1920,b); assert(q.srcCrop.x+q.srcCrop.w<=3456 && q.srcCrop.x%4==0);
     b={0.5,0.5,1.0}; q=planCrop(3456,2234,1920,1080,b); double ar=double(q.srcCrop.w)/q.srcCrop.h; assert(std::abs(ar-16.0/9)<0.01);
     printf("crop ok\n"); }
+  // PiP
+  { PipSettings ps; ps.enabled=true; ps.corner=3; ps.size=0.3;
+    auto r = pipRect(1080,1920,ps); assert(r.w==324 && r.h==324 && r.x+r.w==1080-43 && r.y+r.h<=1920-460);
+    ps.circle=false; ps.corner=0; r = pipRect(1920,1080,ps); assert(r.h==r.w*3/4 || r.h==r.w*3/4-1); assert(r.x==77 && r.y==77);
+    auto c = pipSourceCrop(1920,1080,324,324); assert(c.w==1080 && c.h==1080 && c.x==420);
+    std::vector<uint8_t> canvas(100*100*4,0), pip(40*40*4,200);
+    const uint8_t ring[3]={10,20,30};
+    blendPip(canvas.data(),400,100,100,pip.data(),160,{10,10,40,40},true,3.0f,ring);
+    assert(canvas[(30*100+30)*4]==200);          // centre = camera pixel
+    assert(canvas[(10*100+10)*4]==0);            // corner outside circle untouched
+    assert(canvas[(30*100+11)*4+2]>=20 && canvas[(30*100+11)*4+2]<=60); // left edge = ring colour-ish
+    printf("pip ok\n"); }
+  // follow mouse
+  { CropBox b{0.5,0.5,0.4};
+    auto n = followStep(b, 0.52, 0.5, 1920,1080,1080,1920); assert(std::abs(n.centreX-0.5)<1e-6); // inside dead zone: no move
+    for (int i=0;i<200;++i) b = followStep(b, 0.95, 0.5, 1920,1080,1080,1920);
+    assert(b.centreX > 0.8); // followed right
+    auto r = cropRectFor(1920,1080,1080,1920,b); assert(r.x + r.w <= 1920.0001); // stays on screen
+    printf("follow ok\n"); }
   puts("ALL PASS");
 }

@@ -31,9 +31,13 @@ public:
     dawcast::Framing framing = dawcast::Framing::Fit;
     /** Fill only: the user's focus box (centre + zoom) on the capture. */
     dawcast::CropBox crop;
+    /** Fill only: move the focus box after the mouse (see setFollowTarget). */
+    bool followMouse = false;
     /** Optional full-canvas overlay (caption text), burned into every frame.
      *  Must be width x height; ignored otherwise. */
     std::shared_ptr<const dawcast::Overlay> overlay;
+    /** Camera bubble composited over the main source. */
+    dawcast::PipSettings pip;
   };
 
   bool open(const Settings &settings);
@@ -48,6 +52,15 @@ public:
    */
   void writeVideoFrame(const uint8_t *pixelData, int stride, int srcWidth,
                        int srcHeight, double timestampSeconds);
+
+  /** Cursor position as a fraction of the captured source (0..1). Used when
+   *  Settings::followMouse is on; call before each writeVideoFrame. */
+  void setFollowTarget(double x, double y);
+
+  /** Latest camera frame for the picture-in-picture bubble (BGRA). The
+   *  bubble keeps showing it until the next one arrives. */
+  void updatePipFrame(const uint8_t *pixelData, int stride, int srcWidth,
+                      int srcHeight);
 
   /** 音声サンプルを追加する。 */
   void writeAudioSamples(const juce::AudioBuffer<float> &buffer,

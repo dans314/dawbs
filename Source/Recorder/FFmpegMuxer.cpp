@@ -33,9 +33,18 @@ struct FFmpegMuxer::Impl {
   // output at some scale ratios in testing; the split path is reliable and
   // the extra BGRA pass is cheap on Apple Silicon memory bandwidth.
   dawcast::FramingPlan plan;
+  double followTargetX = -1.0, followTargetY = -1.0; // cursor, fraction of source
   std::vector<uint8_t> canvas; // width * height * 4 BGRA
   int canvasStride = 0;
   SwsContext *swsCanvasToEnc = nullptr;
+
+  // Picture-in-picture bubble (camera), already scaled to its canvas size.
+  std::vector<uint8_t> pipBuf;
+  dawcast::Rect pipDst;
+  bool pipValid = false;
+  SwsContext *pipSws = nullptr;
+  int pipSrcW = 0, pipSrcH = 0;
+  dawcast::Rect pipCrop;
   int64_t videoFrameIdx = 0;
   int64_t maxVideoPts = -1;         // highest video PTS written (in frames)
   double lastDurationSeconds = 0.0; // survives close() for project export
@@ -182,6 +191,15 @@ bool FFmpegMuxer::open(const Settings &settings) {
     } else {
       vc->pix_fmt = AV_PIX_FMT_YUV420P;
       av_opt_set(vc->priv_data, "realtime", "1", 0); // VT: リアルタイムモード
+      // FFmpeg's default bitrate is ~200 kbps, far too low for screen
+      // content. ~0.1 bit per pixel per frame: 1080x1920@60 ≈ 12 Mbps,
+      // 4K@60 ≈ 50 Mbps (social apps re-encode anyway; this keeps text sharp).
+      const double bps = (double)settings.width * settings.height *
+                         settings.fps * 0.10;
+      vc->bit_rate = (int64_t)juce::jlimit(4.0e6, 80.0e6, bps);
+      vc->rc_max_rate = vc->bit_rate * 3 / 2;
+      vc->rc_buffer_size = (int)vc->bit_rate;
+      vc->gop_size = settings.fps * 2;
     }
 
     if (fmt->oformat->flags & AVFMT_GLOBALHEADER)
@@ -385,6 +403,14 @@ void FFmpegMuxer::close() {
   impl->canvas.shrink_to_fit();
   impl->canvasStride = 0;
   impl->plan = {};
+  impl->followTargetX = impl->followTargetY = -1.0;
+  if (impl->pipSws) {
+    sws_freeContext(impl->pipSws);
+    impl->pipSws = nullptr;
+  }
+  impl->pipBuf.clear();
+  impl->pipValid = false;
+  impl->pipSrcW = impl->pipSrcH = 0;
   if (impl->swrCtx) {
     swr_free(&impl->swrCtx);
   }
@@ -446,32 +472,43 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   // 初回 or キャプチャ寸法が変わったときに framing と swscale を作り直す。
   // Fit: capture keeps its aspect ratio, black bars fill the rest.
   // Fill: capture is cropped (around cropAnchorX) to fill the canvas.
-  if (impl->swsCtx == nullptr || impl->swsSrcWidth != srcWidth ||
-      impl->swsSrcHeight != srcHeight) {
-    if (impl->swsCtx) {
-      sws_freeContext(impl->swsCtx);
-      impl->swsCtx = nullptr;
+  const bool fill = impl->settings.framing == dawcast::Framing::Fill;
+  const bool sourceChanged = impl->swsSrcWidth != srcWidth || impl->swsSrcHeight != srcHeight;
+
+  // Follow the mouse: ease the focus box toward the cursor every frame.
+  if (fill && impl->settings.followMouse && impl->followTargetX >= 0.0)
+    impl->settings.crop = dawcast::followStep(impl->settings.crop, impl->followTargetX,
+                                              impl->followTargetY, srcWidth, srcHeight,
+                                              outW, outH);
+
+  if (impl->swsCtx == nullptr || sourceChanged || (fill && impl->settings.followMouse)) {
+    const auto plan = fill ? dawcast::planCrop(srcWidth, srcHeight, outW, outH,
+                                               impl->settings.crop)
+                           : dawcast::planFraming(srcWidth, srcHeight, outW, outH,
+                                                  dawcast::Framing::Fit);
+    if (plan.srcCrop.w <= 0 || plan.dst.w <= 0)
+      return;
+    // The scaler depends only on sizes: a moving crop just shifts the pointer.
+    const bool sizeChanged = impl->swsCtx == nullptr || sourceChanged ||
+                             plan.srcCrop.w != impl->plan.srcCrop.w ||
+                             plan.srcCrop.h != impl->plan.srcCrop.h ||
+                             !(plan.dst == impl->plan.dst);
+    impl->plan = plan;
+    if (sizeChanged) {
+      if (impl->swsCtx)
+        sws_freeContext(impl->swsCtx);
+      impl->swsCtx = sws_getContext(plan.srcCrop.w, plan.srcCrop.h, AV_PIX_FMT_BGRA,
+                                    plan.dst.w, plan.dst.h, AV_PIX_FMT_BGRA,
+                                    SWS_BICUBIC, nullptr, nullptr, nullptr);
+      if (!impl->swsCtx)
+        return;
+      impl->swsSrcWidth = srcWidth;
+      impl->swsSrcHeight = srcHeight;
+      // Bars are black; clear once (the capture area is overwritten per frame).
+      std::fill(impl->canvas.begin(), impl->canvas.end(), uint8_t{0});
+      for (size_t i = 3; i < impl->canvas.size(); i += 4)
+        impl->canvas[i] = 255;
     }
-    impl->plan =
-        impl->settings.framing == dawcast::Framing::Fill
-            ? dawcast::planCrop(srcWidth, srcHeight, outW, outH,
-                                impl->settings.crop)
-            : dawcast::planFraming(srcWidth, srcHeight, outW, outH,
-                                   dawcast::Framing::Fit);
-    if (impl->plan.srcCrop.w <= 0 || impl->plan.dst.w <= 0)
-      return;
-    impl->swsCtx = sws_getContext(impl->plan.srcCrop.w, impl->plan.srcCrop.h,
-                                  AV_PIX_FMT_BGRA, impl->plan.dst.w,
-                                  impl->plan.dst.h, AV_PIX_FMT_BGRA, SWS_BICUBIC,
-                                  nullptr, nullptr, nullptr);
-    if (!impl->swsCtx)
-      return;
-    impl->swsSrcWidth = srcWidth;
-    impl->swsSrcHeight = srcHeight;
-    // Bars are black; clear once (the capture area is overwritten per frame).
-    std::fill(impl->canvas.begin(), impl->canvas.end(), uint8_t{0});
-    for (size_t i = 3; i < impl->canvas.size(); i += 4)
-      impl->canvas[i] = 255;
   }
 
   if (av_frame_make_writable(impl->videoFrame) < 0)
@@ -496,7 +533,14 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   sws_scale(impl->swsCtx, srcData.data(), srcLinesize.data(), 0, crop.h,
             dstData.data(), dstLinesize.data());
 
-  // 2) burn in caption overlay
+  // 2) camera bubble, then caption on top
+  if (impl->settings.pip.enabled && impl->pipValid) {
+    static const uint8_t ring[3] = {0xd4, 0xd8, 0xa7}; // haint blue (BGR)
+    dawcast::blendPip(impl->canvas.data(), impl->canvasStride, outW, outH,
+                      impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
+                      impl->settings.pip.circle,
+                      juce::jmax(2.0f, (float)outW * 0.004f), ring);
+  }
   if (hasOverlay)
     dawcast::blendOverlay(impl->canvas.data(), impl->canvasStride, *overlay);
 
@@ -523,6 +567,47 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
 
   drainEncoder(impl->videoCtx, impl->videoStream, impl->fmtCtx,
                impl->videoFrame);
+}
+
+void FFmpegMuxer::setFollowTarget(double x, double y) {
+  impl->followTargetX = juce::jlimit(0.0, 1.0, x);
+  impl->followTargetY = juce::jlimit(0.0, 1.0, y);
+}
+
+void FFmpegMuxer::updatePipFrame(const uint8_t *pixelData, int stride,
+                                 int srcWidth, int srcHeight) {
+  if (!impl->opened || !impl->settings.pip.enabled || pixelData == nullptr ||
+      srcWidth <= 0 || srcHeight <= 0)
+    return;
+  const auto dst = dawcast::pipRect(impl->settings.width, impl->settings.height,
+                                    impl->settings.pip);
+  if (dst.w <= 0 || dst.h <= 0)
+    return;
+  if (impl->pipSws == nullptr || srcWidth != impl->pipSrcW ||
+      srcHeight != impl->pipSrcH || !(dst == impl->pipDst)) {
+    if (impl->pipSws)
+      sws_freeContext(impl->pipSws);
+    impl->pipCrop = dawcast::pipSourceCrop(srcWidth, srcHeight, dst.w, dst.h);
+    impl->pipSws = sws_getContext(impl->pipCrop.w, impl->pipCrop.h,
+                                  AV_PIX_FMT_BGRA, dst.w, dst.h, AV_PIX_FMT_BGRA,
+                                  SWS_BILINEAR, nullptr, nullptr, nullptr);
+    impl->pipSrcW = srcWidth;
+    impl->pipSrcH = srcHeight;
+    impl->pipDst = dst;
+    impl->pipBuf.assign(static_cast<size_t>(dst.w) * static_cast<size_t>(dst.h) * 4, 0);
+    if (impl->pipSws == nullptr)
+      return;
+  }
+  const uint8_t *src = pixelData +
+                       static_cast<ptrdiff_t>(impl->pipCrop.y) * stride +
+                       static_cast<ptrdiff_t>(impl->pipCrop.x) * 4;
+  const std::array<const uint8_t *, 4> sd = {src, nullptr, nullptr, nullptr};
+  const std::array<int, 4> sl = {stride, 0, 0, 0};
+  std::array<uint8_t *, 4> dd = {impl->pipBuf.data(), nullptr, nullptr, nullptr};
+  const std::array<int, 4> dl = {dst.w * 4, 0, 0, 0};
+  sws_scale(impl->pipSws, sd.data(), sl.data(), 0, impl->pipCrop.h, dd.data(),
+            dl.data());
+  impl->pipValid = true;
 }
 
 void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
