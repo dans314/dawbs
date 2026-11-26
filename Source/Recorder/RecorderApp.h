@@ -121,6 +121,14 @@ private:
   juce::File fullFile;
   int fullLongSide = 1920, fullFps = 60;
   dawcast::SourceCrop fullSourceCrop;
+
+  // ── DAW project name (SessionDetect), looked up off the message thread ──
+  juce::CriticalSection sessionLock;
+  juce::String cachedSession, cachedSessionBundle;
+  juce::uint32 cachedSessionMs = 0;
+  std::atomic<bool> sessionLookupRunning{false};
+  void lookupSessionAsync(const juce::String &bundleId);
+  juce::String sessionNameNow(const juce::String &bundleId);
   void writeFullFile(const uint8_t *bgra, int stride, int w, int h, double ts);
   bool writeWavSection(const juce::File &source, const juce::File &dest, double start,
                        double length);

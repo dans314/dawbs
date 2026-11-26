@@ -1,4 +1,11 @@
-# DawBS v0.5.9 — test list
+# DawBS v0.5.10 — test list
+
+## New in v0.5.10: check first
+
+1. **File names use your project's name, including in Bitwig.** Open a **saved** project, open DawBS and wait about 5 s. The NAME field's grey placeholder should read "<Project> <BPM>BPM - DAWBS". Record a short take and check the file name.
+   - The recorder tries the DAW's window title first, then the files the DAW has open inside its project folder, then the newest project file of that DAW type saved since the DAW was launched.
+   - A project that has never been saved is still "Untitled Session".
+   - If the name is wrong or missing, run "Collect DawBS Logs.command". recorder.log has a "session name ... from ..." line that shows what was found and where.
 
 ## New in v0.5.9: check first
 

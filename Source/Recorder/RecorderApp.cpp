@@ -1,5 +1,6 @@
 #include "RecorderApp.h"
 #include "../ExportOptions.h"
+#include "SessionDetect.h"
 #include "../SharedAudio.h"
 #include "AudioReceiver.h"
 #include "CameraRecorder.h"
@@ -541,16 +542,53 @@ void RecorderApp::handleCommand(const juce::String &jsonStr) {
     HotKeys::playSound(parsed["name"].toString().toRawUTF8());
   else if (cmd == "set_hotkeys")
     HotKeys::setPreset(static_cast<int>(parsed["preset"]));
-  else if (cmd == "session_info") {
-    const auto title = ScreenRecorder::mainWindowTitle(parsed["bundleId"].toString().toStdString());
-    juce::DynamicObject::Ptr o(new juce::DynamicObject());
-    o->setProperty("status", "session");
-    o->setProperty("title", juce::String::fromUTF8(title.c_str()));
-    o->setProperty("name", dawcast::sessionNameFromTitle(juce::String::fromUTF8(title.c_str())));
-    ipcServer->sendStatus(juce::JSON::toString(juce::var(o.get()), true));
-  }
+  else if (cmd == "session_info")
+    lookupSessionAsync(parsed["bundleId"].toString()); // replies with {"status":"session"}
   else if (cmd == "quit")
     quit(); // プラグイン(DAW)が終了する際にプロセスを正常終了させる
+}
+
+void RecorderApp::lookupSessionAsync(const juce::String &bundleId) {
+  if (bundleId.isEmpty() || sessionLookupRunning.exchange(true))
+    return;
+  juce::Thread::launch([this, bundleId] {
+    const auto r = SessionDetect::detect(bundleId.toStdString(), true);
+    bool changed;
+    {
+      const juce::ScopedLock sl(sessionLock);
+      changed = r.name != cachedSession || bundleId != cachedSessionBundle;
+      cachedSession = r.name;
+      cachedSessionBundle = bundleId;
+      cachedSessionMs = juce::Time::getMillisecondCounter();
+    }
+    if (changed)
+      juce::Logger::writeToLog("DawBSRecorder: session name '" + r.name + "'" +
+                               (r.source.isNotEmpty() ? " from " + r.source : juce::String(" (not found)")) +
+                               (r.path.isNotEmpty() ? " " + r.path : juce::String()));
+    juce::MessageManager::callAsync([this, name = r.name] {
+      sessionLookupRunning = false;
+      if (ipcServer) {
+        juce::DynamicObject::Ptr o(new juce::DynamicObject());
+        o->setProperty("status", "session");
+        o->setProperty("name", name);
+        ipcServer->sendStatus(juce::JSON::toString(juce::var(o.get()), true));
+      }
+    });
+  });
+}
+
+juce::String RecorderApp::sessionNameNow(const juce::String &bundleId) {
+  {
+    const juce::ScopedLock sl(sessionLock);
+    if (bundleId == cachedSessionBundle && cachedSession.isNotEmpty() &&
+        juce::Time::getMillisecondCounter() - cachedSessionMs < 60000)
+      return cachedSession;
+  }
+  // No fresh answer: the quick sources only (title + open files), no Spotlight wait.
+  const auto r = SessionDetect::detect(bundleId.toStdString(), false);
+  juce::Logger::writeToLog("DawBSRecorder: session name at record '" + r.name + "'" +
+                           (r.source.isNotEmpty() ? " from " + r.source : juce::String(" (not found)")));
+  return r.name;
 }
 
 void RecorderApp::startCapture(const juce::var &json) {
@@ -636,8 +674,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   if (static_cast<bool>(json["fileBaseAuto"])) {
     // The recorder can read the DAW's window title (the plug-in can't when
     // the DAW runs plug-ins in a helper process, as Bitwig does).
-    juce::String session = dawcast::sessionNameFromTitle(juce::String::fromUTF8(
-        ScreenRecorder::mainWindowTitle(json["applicationBundleId"].toString().toStdString()).c_str()));
+    juce::String session = sessionNameNow(json["applicationBundleId"].toString());
     if (session.isEmpty())
       session = json["sessionHint"].toString();
     fileBase = OutputManager::sanitise(

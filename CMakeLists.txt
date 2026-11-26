@@ -116,6 +116,7 @@ target_sources(DawCastRecorder
         Source/Recorder/Reburn.cpp
         Source/Recorder/VideoFileSource.cpp
         Source/Recorder/HotKeys.mm
+        Source/Recorder/SessionDetect.mm
 )
 
 target_compile_definitions(DawCastRecorder
@@ -141,6 +142,8 @@ target_include_directories(DawCastRecorder
 set_source_files_properties(Source/Recorder/ScreenRecorder.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_source_files_properties(Source/Recorder/CameraRecorder.mm
+    PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(Source/Recorder/SessionDetect.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_source_files_properties(Source/Recorder/RegionSelectorWindow.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
