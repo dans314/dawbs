@@ -21,7 +21,7 @@ struct QuickEdits {
   double titleSeconds = 0.0;    ///< 0 = off
   double fadeSeconds = 0.0;     ///< fade in at start / out at stop
   // Automation
-  double bestPartSeconds = 0.0; ///< 0 off, 15 / 30 / 60
+  double trimLeadSeconds = 0.0; ///< trim silence: 0 off, else seconds kept before sound returns
   double replaySeconds = 0.0;   ///< 0 off, 30 / 60 (instant replay buffer)
   bool followDaw = false;       ///< start / stop with the DAW transport
   int countdown = 0;            ///< seconds before recording starts (0 = instant)
@@ -42,7 +42,7 @@ struct QuickEdits {
     o->setProperty("titleText", titleText);
     o->setProperty("titleSeconds", titleSeconds);
     o->setProperty("fadeSeconds", fadeSeconds);
-    o->setProperty("bestPartSeconds", bestPartSeconds);
+    o->setProperty("trimLeadSeconds", trimLeadSeconds);
     o->setProperty("replaySeconds", replaySeconds);
     o->setProperty("followDaw", followDaw);
     o->setProperty("countdown", countdown);
@@ -71,7 +71,7 @@ struct QuickEdits {
     q.titleText = s("titleText");
     q.titleSeconds = juce::jlimit(0.0, 5.0, d("titleSeconds", 0.0));
     q.fadeSeconds = juce::jlimit(0.0, 3.0, d("fadeSeconds", 0.0));
-    q.bestPartSeconds = d("bestPartSeconds", 0.0);
+    q.trimLeadSeconds = juce::jlimit(0.0, 30.0, d("trimLeadSeconds", 0.0));
     q.replaySeconds = d("replaySeconds", 0.0);
     q.followDaw = b("followDaw", false);
     q.countdown = juce::jlimit(0, 10, i("countdown", 0));

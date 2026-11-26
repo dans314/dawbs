@@ -131,7 +131,7 @@ private:
   dawcast::ui::OutlineButton folderButton{"", true};
   dawcast::ui::ToggleTag wavTag{"ALSO SAVE THE AUDIO AS A WAV"};
   dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};
-  dawcast::ui::SegmentedControl bestPartControl{{"Off", "15s", "30s", "60s"}};
+  dawcast::ui::SegmentedControl trimControl{{"Off", "2s", "5s", "10s"}};
 
   std::unique_ptr<juce::FileChooser> fileChooser;
   std::unique_ptr<PreviewWindow> popout;

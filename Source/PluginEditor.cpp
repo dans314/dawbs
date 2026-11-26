@@ -15,7 +15,7 @@ constexpr FormatInfo kFormats[] = {
 };
 constexpr int kQualities[] = {720, 1080, 1440, 2160};
 constexpr double kReplayOptions[] = {0.0, 30.0, 60.0};
-constexpr double kBestOptions[] = {0.0, 15.0, 30.0, 60.0};
+constexpr double kTrimOptions[] = {0.0, 2.0, 5.0, 10.0};
 constexpr double kTitleOptions[] = {0.0, 1.0, 2.0, 3.0};
 constexpr double kFadeOptions[] = {0.0, 0.5, 1.0, 2.0};
 constexpr int kCountdowns[] = {0, 3, 5, 10};
@@ -363,7 +363,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   updateFolderButton();
   wavTag.setToggleState(quick.exportWav, juce::dontSendNotification);
   wavTag.setTooltip("Saves the exact audio of each clip as a 24-bit WAV next to the video "
-                    "(also for replay and best-part clips).");
+                    "(also for replay and trimmed clips).");
   wavTag.onClick = [this] {
     editQuick([this](dawcast::QuickEdits &q) { q.exportWav = wavTag.getToggleState(); });
   };
@@ -377,9 +377,9 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
       processorRef.setReplayArmed(true);
     slowUpdate();
   };
-  bestPartControl.setSelectedIndex(indexOf(kBestOptions, quick.bestPartSeconds));
-  bestPartControl.onChange = [this](int i) {
-    editQuick([i](dawcast::QuickEdits &q) { q.bestPartSeconds = kBestOptions[i]; });
+  trimControl.setSelectedIndex(indexOf(kTrimOptions, quick.trimLeadSeconds));
+  trimControl.onChange = [this](int i) {
+    editQuick([i](dawcast::QuickEdits &q) { q.trimLeadSeconds = kTrimOptions[i]; });
   };
 
   for (juce::Component *c : std::initializer_list<juce::Component *>{
@@ -389,7 +389,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
            &visStyleControl, &visPositionControl, &visSwatches, &watermarkEditor, &logoButton,
            &watermarkCornerControl, &overlayEditor, &fontSelector, &styleButton, &placeControl,
            &titleEditor, &titleSecondsControl, &fadeControl, &appsControl, &nameEditor,
-           &codecControl, &folderButton, &wavTag, &replayControl, &bestPartControl})
+           &codecControl, &folderButton, &wavTag, &replayControl, &trimControl})
     content.addChildComponent(c);
 
   previewSamples.assign(dawcast::AudioVisualizer::kFft, 0.0f);
@@ -448,7 +448,7 @@ void DawCastEditor::setPage(int p) {
     c->setVisible(txt);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &appsControl, &nameEditor, &codecControl, &folderButton, &wavTag, &replayControl,
-           &bestPartControl})
+           &trimControl})
     c->setVisible(exp);
   layoutContent();
   content.repaint();
@@ -989,7 +989,7 @@ void DawCastEditor::slowUpdate() {
     t->setEnabled(!lock);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &captureControl, &codecControl, &folderButton,
-           &bestPartControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
+           &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
            &logoButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
            &titleEditor, &titleSecondsControl, &fadeControl, &countdownControl, &nameEditor,
            &wavTag})
@@ -1355,8 +1355,8 @@ void DawCastEditor::layoutContent() {
     withHint(row("REPLAY", 78), replayControl,
              "Records in the background without saving. Tap the big button whenever "
              "something good happens to save just the last 30 / 60 s.");
-    withHint(row("BEST PART", 78), bestPartControl,
-             "After a normal take, also saves the loudest 15 / 30 / 60 s (usually the drop) "
-             "as a ready-to-post clip.");
+    withHint(row("TRIM", 78), trimControl,
+             "After a take, also saves a copy with the silent stretches cut out, keeping "
+             "2 / 5 / 10 s before each spot where sound comes back.");
   }
 }

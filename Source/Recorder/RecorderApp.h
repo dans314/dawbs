@@ -101,12 +101,15 @@ private:
   std::vector<Reburn::Variant> pendingVariants;
   void finishPerApp(double tookSeconds);
   void reportDone(const juce::File &take, const juce::StringArray &extra);
-  void makeBestPart(const juce::File &take, double tookSeconds,
-                    const std::vector<float> &energy, const juce::File &wavSource);
+  /** Trim silence: saves "<take> - TRIMMED" with silent stretches cut out. */
+  void makeTrimmed(const juce::File &take, const std::vector<float> &energy,
+                   const juce::File &wavSource);
+  bool writeWavParts(const juce::File &source, const juce::File &dest,
+                     const std::vector<std::pair<double, double>> &parts);
 
   // ── Quick edits ───────────────────────────────────────────
   std::unique_ptr<EffectsEngine> effects;
-  double fadeSeconds = 0.0, bestPartSeconds = 0.0;
+  double fadeSeconds = 0.0, trimLeadSeconds = 0.0;
   bool fadingOut = false;
 
   /** Low-res live preview of the capture source for the plugin UI. */

@@ -556,10 +556,17 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     ringBuffer.clearRecordingStart();
     recordingStartMs.store(0);
     setStatusMessage(v["what"].toString(), false);
-  } else if (status == "best_saved") {
+  } else if (status == "trim_saved" || status == "trim_skipped") {
     bool err = false;
     const juce::String prev = getStatusMessage(err);
-    setStatusMessage(prev + "\nBest part: " + juce::File(v["path"].toString()).getFileName(), false);
+    const double cut = (double)v["cutSeconds"];
+    const juce::String line =
+        status == "trim_saved"
+            ? "Trimmed: " + juce::File(v["path"].toString()).getFileName() + " (" +
+                  juce::String::formatted("%d:%02d", (int)cut / 60, (int)cut % 60) +
+                  " of silence cut)"
+            : "Trim: nothing cut (" + v["why"].toString() + ")";
+    setStatusMessage(prev + "\n" + line, false);
   } else if (status == "cancelled") {
     recordingActive.store(false);
     recordingStartMs.store(0);
@@ -711,6 +718,8 @@ juce::String DawCastProcessor::describeError(const juce::String &reason) {
            "Settings > Privacy & Security > Camera, then try again.";
   if (reason == "camera_not_found" || reason == "camera_open_failed")
     return "Couldn't open the camera. Check it's connected and not in use by another app.";
+  if (reason == "trim_failed")
+    return "Couldn't make the trimmed copy. The full take is saved.";
   if (reason == "per_app_failed")
     return "Couldn't make the per-app versions; the clean recording was kept instead.";
   if (reason == "muxer open failed")

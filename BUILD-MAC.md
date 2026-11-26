@@ -21,7 +21,9 @@ DawBS (a nod to OBS) is a personal fork of [DawCast](https://github.com/auditive
 - **Files:**
   - Named `<session> <BPM>BPM - DAWBS` automatically, or your own name
   - Optional **24-bit WAV** of the clip's audio
-- **Extras:** instant replay (save the last 30 / 60 s), auto "best part" clip
+- **Extras:**
+  - Instant replay (save the last 30 / 60 s)
+  - **Trim silence**: a second copy with silent stretches cut out, keeping a 2 / 5 / 10 s lead-in
 - **Window:** scalable, plus a pop-out big preview window
 - **Logs:** `~/Library/Logs/DawBS`
 

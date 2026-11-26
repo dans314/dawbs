@@ -630,7 +630,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     }
     muxSettings.fadeInSeconds = static_cast<double>(json["fadeSeconds"]);
     fadeSeconds = muxSettings.fadeInSeconds;
-    bestPartSeconds = static_cast<double>(json["bestPartSeconds"]);
+    trimLeadSeconds = static_cast<double>(json["trimLeadSeconds"]);
 
     // Audio-synced visualizer.
     {
@@ -919,8 +919,8 @@ void RecorderApp::stopCapture() {
   if (currentWavFile.existsAsFile())
     extra.add(currentWavFile.getFileName());
   reportDone(currentOutputFile, extra);
-  makeBestPart(currentOutputFile, tookSeconds, ffmpegMuxer->getLastEnergyLog(),
-               currentWavFile.existsAsFile() ? currentWavFile : juce::File());
+  makeTrimmed(currentOutputFile, ffmpegMuxer->getLastEnergyLog(),
+              currentWavFile.existsAsFile() ? currentWavFile : juce::File());
 }
 
 void RecorderApp::reportDone(const juce::File &take, const juce::StringArray &extra) {
@@ -936,35 +936,82 @@ void RecorderApp::reportDone(const juce::File &take, const juce::StringArray &ex
   ipcServer->sendStatus(juce::JSON::toString(juce::var(obj.get()), true));
 }
 
-// Best part: cut the loudest N seconds into its own clip (no re-encode),
-// plus the matching stretch of the WAV.
-void RecorderApp::makeBestPart(const juce::File &take, double tookSeconds,
-                               const std::vector<float> &energy, const juce::File &wavSource) {
-  if (bestPartSeconds <= 0.0 || tookSeconds <= bestPartSeconds + 2.0)
+// Trim silence: a second copy with the silent stretches cut out, keeping
+// `trimLeadSeconds` before each spot where sound comes back (no re-encode).
+void RecorderApp::makeTrimmed(const juce::File &take, const std::vector<float> &energy,
+                              const juce::File &wavSource) {
+  if (trimLeadSeconds <= 0.0 || energy.empty())
     return;
-  const double start = ClipTools::loudestWindow(energy, 0.5, bestPartSeconds);
-  const double len = bestPartSeconds;
-  const auto out = outputManager->uniqueFile(take.getFileNameWithoutExtension() + " - BEST " +
-                                                 juce::String((int)len) + "s",
+  const double total = energy.size() * 0.5;
+  const auto wanted = ClipTools::soundSegments(energy, 0.5, trimLeadSeconds);
+  double kept = 0.0;
+  for (const auto &w : wanted)
+    kept += w.end - w.start;
+  if (wanted.empty() || total - kept < 3.0) {
+    if (ipcServer)
+      ipcServer->sendStatus(wanted.empty()
+                                ? R"({"status":"trim_skipped","why":"all silence"})"
+                                : R"({"status":"trim_skipped","why":"no silence to cut"})");
+    return;
+  }
+  const auto out = outputManager->uniqueFile(take.getFileNameWithoutExtension() + " - TRIMMED",
                                              take.getFileExtension().substring(1));
-  juce::Thread::launch([this, take, out, start, len, wavSource] {
-    const bool ok = ClipTools::joinAndTrim({take}, out, start, len);
-    if (ok && wavSource.existsAsFile()) {
-      // The clip starts on the keyframe at or before `start`: match its length.
-      const double clipLen = ClipTools::totalDuration({out});
-      const double end = start + len;
-      writeWavSection(wavSource, out.withFileExtension("wav"),
-                      juce::jmax(0.0, end - clipLen), clipLen);
+  juce::Thread::launch([this, take, out, wanted, wavSource, total] {
+    std::vector<ClipTools::Segment> actual;
+    const bool ok = ClipTools::keepSegments(take, out, wanted, &actual);
+    double kept = 0.0;
+    std::vector<std::pair<double, double>> parts;
+    for (const auto &a : actual) {
+      kept += a.end - a.start;
+      parts.push_back({a.start, a.end});
     }
-    juce::MessageManager::callAsync([this, ok, out] {
-      if (!ok || !ipcServer)
+    if (ok && wavSource.existsAsFile())
+      writeWavParts(wavSource, out.withFileExtension("wav"), parts);
+    const double cut = juce::jmax(0.0, total - kept);
+    juce::MessageManager::callAsync([this, ok, out, cut] {
+      if (!ipcServer)
         return;
       juce::DynamicObject::Ptr o(new juce::DynamicObject());
-      o->setProperty("status", "best_saved");
-      o->setProperty("path", out.getFullPathName());
+      o->setProperty("status", ok ? "trim_saved" : "error");
+      if (ok) {
+        o->setProperty("path", out.getFullPathName());
+        o->setProperty("cutSeconds", cut);
+      } else {
+        o->setProperty("reason", "trim_failed");
+      }
       ipcServer->sendStatus(juce::JSON::toString(juce::var(o.get()), true));
     });
   });
+}
+
+bool RecorderApp::writeWavParts(const juce::File &source, const juce::File &dest,
+                                const std::vector<std::pair<double, double>> &parts) {
+  juce::WavAudioFormat wav;
+  std::unique_ptr<juce::AudioFormatReader> r(
+      wav.createReaderFor(new juce::FileInputStream(source), true));
+  if (!r || parts.empty())
+    return false;
+  dest.deleteFile();
+  auto stream = std::make_unique<juce::FileOutputStream>(dest);
+  if (!stream->openedOk())
+    return false;
+  std::unique_ptr<juce::AudioFormatWriter> w(
+      wav.createWriterFor(stream.get(), r->sampleRate, r->numChannels, 24, {}, 0));
+  if (!w)
+    return false;
+  stream.release();
+  juce::AudioBuffer<float> buf((int)r->numChannels, 65536);
+  for (const auto &p : parts) {
+    auto from = (juce::int64)(p.first * r->sampleRate);
+    const auto to = juce::jmin(r->lengthInSamples, (juce::int64)(p.second * r->sampleRate));
+    while (from < to) {
+      const int n = (int)juce::jmin<juce::int64>(buf.getNumSamples(), to - from);
+      r->read(&buf, 0, n, from, true, true);
+      w->writeFromAudioSampleBuffer(buf, 0, n);
+      from += n;
+    }
+  }
+  return true;
 }
 
 // One file per app: burn each app's text layer onto the clean master.
@@ -1008,8 +1055,8 @@ void RecorderApp::finishPerApp(double tookSeconds) {
       reportDone(variants.front().output, extra);
       for (size_t i = 0; i < variants.size(); ++i)
         if (variants[i].output.existsAsFile())
-          makeBestPart(variants[i].output, tookSeconds, energy,
-                       i == 0 && wav.existsAsFile() ? wav : juce::File());
+          makeTrimmed(variants[i].output, energy,
+                      i == 0 && wav.existsAsFile() ? wav : juce::File());
     });
   });
 }

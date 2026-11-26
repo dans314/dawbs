@@ -41,9 +41,14 @@ If something breaks, double-click **Collect DawBS Logs.command** and send me the
     - A second take with the same name should get ` (2)` added.
 16. **Audio WAV:** turn it on and record. A `.wav` with the same name should appear. It should be 24-bit and the same length as the video, with paused parts left out.
 17. **Replay 30 s:** with WAV on, tap to save. You should get `… - REPLAY.mp4` plus a `.wav`.
-18. **Best part 15 s:** you should get `… - BEST 15s.mp4`, plus a `.wav` if WAV is on.
+18. **Trim 5 s:** record about 2 minutes. Play for a bit, stay silent for 30+ s, then play again.
+    - After you stop, you should also get `… - TRIMMED.mp4`, plus a `.wav` if WAV is on. The long silence should be gone, except 5 s before the music comes back in. The full take is still there untouched.
+    - The panel should say how much silence was cut.
+    - A take with no long silences should say "nothing cut".
 
 ## Known limits
+- Trim cuts on video keyframes (every 2 s), so a cut can keep up to 2 s more than the setting.
+- Trim counts anything quieter than about -50 dB as silence.
 - Pause isn't available in replay mode, because replay already records continuously.
 - All 3 always saves H.264 MP4 (no ProRes).
 - A video overlay has no sound in the clip.
