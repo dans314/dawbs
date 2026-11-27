@@ -43,3 +43,7 @@ Builds/
 coverage-report/
 *.profraw
 *.profdata
+
+# macOS AppleDouble files (external drives)
+._*
+.DS_Store
