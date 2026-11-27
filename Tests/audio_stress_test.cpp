@@ -26,7 +26,7 @@ static void decode(const char* path, std::vector<float>& l, std::vector<float>& 
   auto*dc=avcodec_find_decoder(f->streams[ai]->codecpar->codec_id); auto*ctx=avcodec_alloc_context3(dc); avcodec_parameters_to_context(ctx,f->streams[ai]->codecpar); avcodec_open2(ctx,dc,nullptr);
   AVPacket*pk=av_packet_alloc(); AVFrame*fr=av_frame_alloc();
   while(av_read_frame(f,pk)>=0){ if(pk->stream_index==ai){ avcodec_send_packet(ctx,pk); while(avcodec_receive_frame(ctx,fr)>=0) for(int i=0;i<fr->nb_samples;++i){l.push_back(((float*)fr->data[0])[i]); r.push_back(((float*)fr->data[1])[i]);} } av_packet_unref(pk);}
-  avformat_close_input(&f); }
+  av_packet_free(&pk); av_frame_free(&fr); avcodec_free_context(&ctx); avformat_close_input(&f); }
 // Same samples straight into the encoder: no ring, no threads, no video load.
 static void reference(const std::vector<float>& L,const std::vector<float>& Rr,const char* path){
   FFmpegMuxer mux; FFmpegMuxer::Settings s; s.outputFile=juce::File(path); s.width=320; s.height=568; s.fps=30; s.sampleRate=48000; s.numChannels=2; s.testVideoEncoder="mpeg4";
@@ -76,7 +76,7 @@ static Result run(const char* name, double secs, bool doPause, bool heavyVideo){
   auto*dc=avcodec_find_decoder(f->streams[ai]->codecpar->codec_id); auto*ctx=avcodec_alloc_context3(dc); avcodec_parameters_to_context(ctx,f->streams[ai]->codecpar); avcodec_open2(ctx,dc,nullptr);
   AVPacket*pk=av_packet_alloc(); AVFrame*fr=av_frame_alloc(); std::vector<float> dl,dr;
   while(av_read_frame(f,pk)>=0){ if(pk->stream_index==ai){ avcodec_send_packet(ctx,pk); while(avcodec_receive_frame(ctx,fr)>=0) for(int i=0;i<fr->nb_samples;++i){dl.push_back(((float*)fr->data[0])[i]); dr.push_back(((float*)fr->data[1])[i]);} } av_packet_unref(pk);}
-  avformat_close_input(&f);
+  av_packet_free(&pk); av_frame_free(&fr); avcodec_free_context(&ctx); avformat_close_input(&f);
   // align (AAC priming delay) by best lag 0..4096 on first 1s
   int best=0; double bc=-1; for(int lag=0;lag<4096;++lag){ double c=0; for(int i=0;i<48000 && i+lag<(int)dl.size() && i<(int)tapL.size();i+=7) c+=dl[i+lag]*tapL[i]; if(c>bc){bc=c;best=lag;} }
   int win=24000, nw=0; double sum=0;

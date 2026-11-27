@@ -6,6 +6,7 @@
    1. Tap the big button. That **starts** the buffer; it no longer starts by itself.
    2. The band shows "0:12 / 0:30" as it fills.
    3. Tap again whenever something good happens to **save** the last part. Saves in the first 3 s are refused instead of making a tiny file.
+   - Temp disk while buffering (1080×1920 60 fps): High ≈ 95 MB (30 s), 145 MB (60 s), 240 MB (2 min). Max ≈ 430 MB at 2 min, Small ≈ 85 MB. Freed when you stop, and leftovers from a crash are cleaned on the next launch.
    4. "STOP BUFFER" under the button ends it.
    - Your earlier 0.6 s replay file came from the old auto-start: the buffer started when you picked a length, so the next tap saved instead of starting.
 2. **Live preview while recording:** "REC: LIVE ▾" next to BIGGER PREVIEW gives Live / Freeze / Off.

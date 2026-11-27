@@ -238,6 +238,10 @@ RecorderApp::RecorderApp() = default;
 RecorderApp::~RecorderApp() = default;
 
 void RecorderApp::initialise(const juce::String &commandLine) {
+  // Replay buffers left behind by a crash or a force-quit: free that disk space.
+  for (const auto &old : juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .findChildFiles(juce::File::findDirectories, false, "DawBSReplay_*"))
+    old.deleteRecursively();
   // 起動引数 --port <n> をパース。
   // Plugin が空きポートを取得して渡すため、
   // VST3 と AU を同時にロードしてもポートが衝突しない。
