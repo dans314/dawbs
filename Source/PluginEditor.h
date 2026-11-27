@@ -97,6 +97,7 @@ private:
   // Page tabs
   dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Text", "Export"}};
   int page = kRecordPage;
+  bool previewPausedForTake = false; ///< Freeze / Off while recording: skip preview work
   int laidOutW = 0, laidOutH = 0; ///< output size the left column was laid out for
 
   // ── RECORD page
@@ -160,9 +161,11 @@ private:
   dawcast::ui::OutlineButton folderButton{"", true};
   dawcast::ui::ToggleTag wavTag{"AUDIO WAV"};
   dawcast::ui::ToggleTag fullFileTag{"ALSO SAVE THE FULL SCREEN"};
-  dawcast::ui::ToggleTag wordPopTag{"WORDS POP IN ON THE BEAT"};
+  dawcast::ui::ToggleTag groupTag{"PUT A TAKE'S FILES IN ONE FOLDER"};
+  dawcast::ui::TextLink recPreviewLink{""}; ///< live preview while recording: live / freeze / off
+  void showRecPreviewMenu();
   dawcast::ui::ToggleTag cameraFileTag{"CAMERA FILE"};
-  dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s"}};
+  dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s", "2 min"}};
   dawcast::ui::SegmentedControl trimControl{{"Off", "2s", "5s", "10s"}};
 
   std::unique_ptr<juce::FileChooser> fileChooser;

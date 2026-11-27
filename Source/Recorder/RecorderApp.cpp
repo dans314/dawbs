@@ -666,8 +666,11 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                                                 : dawcast::kSizeHigh;
 
   // ── 保存先ディレクトリ（プラグインから指定された場合は上書き） ────────
+  if (takeBaseDir != juce::File()) // undo the last take's own folder first
+    outputManager->setOutputDirectory(takeBaseDir);
   if (const juce::String outputPath = json["outputPath"].toString(); outputPath.isNotEmpty())
     outputManager->setOutputDirectory(juce::File(outputPath));
+  takeBaseDir = outputManager->getOutputDirectory();
 
   // ── 出力ファイルパスを確定 ─────────────────────────────────────
   fileBase = OutputManager::sanitise(json["fileBase"].toString());
@@ -688,6 +691,23 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                  static_cast<double>(json["replaySeconds"]) <= 0.0;
   const bool proResOut = codecSel == dawcast::kCodecProRes && !perAppExport;
   exportHevc = codecSel == dawcast::kCodecHEVC;
+  // A take that will make several files (WAV, camera, full screen, trimmed
+  // copy, per-app versions) can get its own folder, named after the take.
+  {
+    const bool replayTake = static_cast<double>(json["replaySeconds"]) > 0.0;
+    const bool cameraFile = static_cast<bool>(json["exportCamera"]) &&
+                            json["overlaySource"].toString() == "camera" && modeStr != "camera";
+    const bool fullFile = static_cast<bool>(json["exportFullScreen"]) && static_cast<bool>(json["followMouse"]);
+    const bool several = static_cast<bool>(json["exportWav"]) || cameraFile || fullFile || perAppExport ||
+                         static_cast<double>(json["trimLeadSeconds"]) > 0.0;
+    if (static_cast<bool>(json["groupFolder"]) && several && !replayTake) {
+      const auto folder = outputManager->getOutputDirectory().getNonexistentChildFile(fileBase, "", true);
+      if (folder.createDirectory().wasOk()) {
+        outputManager->setOutputDirectory(folder);
+        juce::Logger::writeToLog("DawBSRecorder: take folder " + folder.getFullPathName());
+      }
+    }
+  }
   currentOutputFile = outputManager->uniqueFile(fileBase, proResOut ? "mov" : "mp4");
   masterFile = juce::File();
   pendingVariants.clear();
@@ -806,14 +826,14 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       const juce::String title = json["titleText"].toString();
       const double titleSecs = static_cast<double>(json["titleSeconds"]);
       const bool hasTitle = title.trim().isNotEmpty() && titleSecs > 0.0;
-      auto staticLayer = [&](const dawcast::SafeZone &z) {
-        return renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
+      auto staticLayer = [&](const dawcast::SafeZone &z) { // kept as a band of rows: MBs smaller
+        return renderBandOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
           dawcast::drawWatermark(g, r, W, H, wmText, logo, corner, opacity, z, wmX, wmY);
           dawcast::drawCaption(g, r, W, H, caption, style, z);
         });
       };
       auto titleLayer = [&](const dawcast::SafeZone &z) {
-        return hasTitle ? renderOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
+        return hasTitle ? renderBandOverlay(W, H, [&](juce::Graphics &g, juce::Rectangle<float> r) {
           dawcast::drawTitleCard(g, r, W, H, title, style, z);
         })
                         : nullptr;

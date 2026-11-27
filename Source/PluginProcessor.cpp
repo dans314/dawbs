@@ -554,11 +554,15 @@ void DawCastProcessor::setReplayArmed(bool armed) {
 void DawCastProcessor::saveReplay() {
   if (!replayActive.load())
     return;
+  if (getElapsedMs() < 3000) { // nothing worth saving yet: don't make a tiny file
+    setStatusMessage("Replay buffer is still filling. Tap again in a moment.", false);
+    return;
+  }
   auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
   obj->setProperty("cmd", "replay_save");
   ipcClient.sendCommand(juce::var(obj));
-  setStatusMessage("Saving the last " + juce::String((int)quickEdits.replaySeconds) +
-                       " seconds...", false);
+  const int have = (int)juce::jmin<juce::int64>((juce::int64)quickEdits.replaySeconds, getElapsedMs() / 1000);
+  setStatusMessage("Saving the last " + juce::String(have) + " seconds...", false);
 }
 
 void DawCastProcessor::handleAsyncUpdate() {
@@ -652,6 +656,8 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
       if (action == "record") {
         if (replayActive.load())
           saveReplay();
+        else if (!recordingActive.load() && quickEdits.replaySeconds > 0.0 && recorderReady.load())
+          setReplayArmed(true); // replay on: the shortcut starts the buffer
         else if (recordingActive.load())
           stopRecording();
         else if (recorderReady.load())
@@ -779,8 +785,11 @@ void DawCastProcessor::syncPreview() {
   const juce::String mode = captureMode == "region" ? "display" : captureMode;
   const bool pip = getPipEnabled();
   // Everything the preview depends on; resend only when it changes.
+  // While recording, the preview can be frozen / switched off (Freeze / Off):
+  // the recorder then stops its preview capture entirely, saving CPU + RAM.
+  const bool pausedForTake = recordingActive.load() && quickEdits.recPreview != 0;
   const juce::String want =
-      previewWanted.load()
+      previewWanted.load() && !pausedForTake
           ? mode + "|" + juce::String(windowId) + "|" + juce::String(displayId) + "|" + cameraId + "|" +
                 (pip ? overlaySource + overlayFile : juce::String())
           : juce::String();

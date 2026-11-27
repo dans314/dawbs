@@ -374,6 +374,21 @@ private:
   double sinceKick = 1.0, sinceHit = 1.0;
   bool kickNow = false;
 
+  /** atan2 to within ~0.004 rad (plenty for a 720-entry table), several x faster. */
+  static float fastAtan2(float y, float x) {
+    const float ax = std::abs(x), ay = std::abs(y);
+    const float mx = std::max(ax, ay), mn = std::min(ax, ay);
+    if (mx <= 0.0f)
+      return 0.0f;
+    const float a = mn / mx, s2 = a * a;
+    float r = ((-0.0464964749f * s2 + 0.15931422f) * s2 - 0.327622764f) * s2 * a + a;
+    if (ay > ax)
+      r = 1.57079637f - r;
+    if (x < 0.0f)
+      r = 3.14159274f - r;
+    return y < 0.0f ? -r : r;
+  }
+
   static void blendPixel(uint8_t *p, const uint8_t bgr[3], float a) {
     const int ai = static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 256.0f);
     for (int c = 0; c < 3; ++c)
@@ -389,18 +404,20 @@ private:
     const int x0 = std::max(0, static_cast<int>(cx - R)), x1 = std::min(w, static_cast<int>(cx + R) + 1);
     const int y0 = std::max(0, static_cast<int>(cy - R)), y1 = std::min(h, static_cast<int>(cy + R) + 1);
     const float ringW = std::max(2.0f, R * 0.025f);
+    const float innerSkip = std::max(0.0f, r0 - ringW * 2.0f), innerSkip2 = innerSkip * innerSkip;
     for (int y = y0; y < y1; ++y) {
       uint8_t *row = canvas + static_cast<size_t>(y) * static_cast<size_t>(stride);
       for (int x = x0; x < x1; ++x) {
         const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
-        const float d = std::sqrt(dx * dx + dy * dy);
-        if (d > R || d < r0 - ringW * 2)
-          continue;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 > R * R || d2 < innerSkip2)
+          continue; // cheap reject before sqrt / atan2
+        const float d = std::sqrt(d2);
         float a = 0.0f;
         if (std::abs(d - r0 + ringW) < ringW) // inner circle line
           a = 0.85f * (1.0f - std::abs(d - r0 + ringW) / ringW);
         if (d >= r0) {
-          const float ang = std::atan2(dx, -dy); // 0 at the top, +-pi at the bottom
+          const float ang = fastAtan2(dx, -dy); // 0 at the top, +-pi at the bottom
           const float u = std::abs(ang) / 3.14159265f; // 0..1 top -> bottom (mirrored left/right)
           const float slot = u * (n / 2);
           const int bi = std::min(n / 2 - 1, static_cast<int>(slot));
@@ -453,8 +470,14 @@ private:
       }
       rad[static_cast<size_t>(t)] = r;
     }
-    const int x0 = std::max(0, static_cast<int>(cx - R) - 2), x1 = std::min(w, static_cast<int>(cx + R) + 2);
-    const int y0 = std::max(0, static_cast<int>(cy - R) - 2), y1 = std::min(h, static_cast<int>(dome ? cy : cy + R) + 2);
+    float maxRad = 0.0f; // the liquid never reaches past its tallest spike
+    for (float v : rad)
+      maxRad = std::max(maxRad, v);
+    maxRad = std::min(R, maxRad) + 1.5f;
+    const float maxRad2 = maxRad * maxRad;
+    const int x0 = std::max(0, static_cast<int>(cx - maxRad) - 2), x1 = std::min(w, static_cast<int>(cx + maxRad) + 2);
+    const int y0 = std::max(0, static_cast<int>(cy - maxRad) - 2),
+              y1 = std::min(h, static_cast<int>(dome ? cy : cy + maxRad) + 2);
     const uint8_t ink[3] = {14, 12, 12};
     const uint8_t spec[3] = {255, 255, 255};
     const float rimW = std::max(1.5f, R * 0.018f);
@@ -464,10 +487,11 @@ private:
         const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
         if (dome && dy > 0.0f)
           continue;
-        const float d = std::sqrt(dx * dx + dy * dy);
-        if (d > R + 1.0f)
-          continue;
-        const float ang = std::atan2(dx, -dy);
+        const float d2 = dx * dx + dy * dy;
+        if (d2 > maxRad2)
+          continue; // cheap reject before sqrt / atan2
+        const float d = std::sqrt(d2);
+        const float ang = fastAtan2(dx, -dy);
         const int ti = std::clamp(static_cast<int>((ang / (2.0f * 3.14159265f) + 0.5f) * kTab), 0, kTab - 1);
         const float edge = rad[static_cast<size_t>(ti)] - d; // > 0 inside
         if (edge < -1.0f)

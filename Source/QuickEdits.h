@@ -39,6 +39,8 @@ struct QuickEdits {
   int fps = 60;                 ///< 60 or 30
   bool fxWordPop = false;       ///< caption words appear one per hit
   bool exportFullScreen = true; ///< Follow mode: also save the whole screen (Fit) as its own file
+  int recPreview = 0;           ///< live preview while recording: 0 live, 1 freeze, 2 off (saves CPU)
+  bool groupFolder = true;      ///< a take with several files goes into its own folder
   float wmX = -1.0f, wmY = -1.0f; ///< dragged watermark centre (fractions; < 0 = corner)
   float cropL = 0, cropT = 0, cropR = 0, cropB = 0; ///< real crop: capture edges cut away (0..0.45)
   dawcast::ReactiveFx reactiveFx() const {
@@ -77,6 +79,8 @@ struct QuickEdits {
     o->setProperty("fps", fps);
     o->setProperty("fxWordPop", fxWordPop);
     o->setProperty("exportFullScreen", exportFullScreen);
+    o->setProperty("recPreview", recPreview);
+    o->setProperty("groupFolder", groupFolder);
     o->setProperty("wmX", wmX);
     o->setProperty("wmY", wmY);
     o->setProperty("cropL", cropL);
@@ -111,7 +115,7 @@ struct QuickEdits {
     q.titleSeconds = juce::jlimit(0.0, 5.0, d("titleSeconds", 0.0));
     q.fadeSeconds = juce::jlimit(0.0, 3.0, d("fadeSeconds", 0.0));
     q.trimLeadSeconds = juce::jlimit(0.0, 30.0, d("trimLeadSeconds", 0.0));
-    q.replaySeconds = d("replaySeconds", 0.0);
+    q.replaySeconds = juce::jlimit(0.0, 120.0, d("replaySeconds", 0.0));
     q.followDaw = b("followDaw", false);
     q.countdown = juce::jlimit(0, 10, i("countdown", 0));
     q.hotkeys = juce::jlimit(0, 3, i("hotkeys", 1));
@@ -119,8 +123,10 @@ struct QuickEdits {
     q.codec = juce::jlimit(0, 2, i("codec", 0));
     q.sizeMode = juce::jlimit(0, 3, i("sizeMode", 2));
     q.fps = i("fps", 60) == 30 ? 30 : 60;
-    q.fxWordPop = b("fxWordPop", false);
+    q.fxWordPop = false; // word pop was removed from the Text page (v0.5.11)
     q.exportFullScreen = b("exportFullScreen", true);
+    q.recPreview = juce::jlimit(0, 2, i("recPreview", 0));
+    q.groupFolder = b("groupFolder", true);
     q.wmX = v.hasProperty("wmX") ? (float)(double)v["wmX"] : -1.0f;
     q.wmY = v.hasProperty("wmY") ? (float)(double)v["wmY"] : -1.0f;
     q.cropL = (float)juce::jlimit(0.0, 0.45, d("cropL", 0.0));

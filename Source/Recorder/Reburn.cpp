@@ -237,10 +237,9 @@ bool burnVariants(const juce::File &master, const std::vector<Variant> &variants
         fade = (float)std::max(0.0, t / v.fadeInSeconds);
       if (v.fadeOutSeconds > 0.0 && duration > 0.0 && t > duration - v.fadeOutSeconds)
         fade = std::min(fade, (float)std::max(0.0, (duration - t) / v.fadeOutSeconds));
-      if (v.overlay && v.overlay->width == W && v.overlay->height == H)
+      if (v.overlay && dawcast::overlayFits(*v.overlay, W, H))
         dawcast::blendOverlayAlpha(work.data(), stride, *v.overlay, fade);
-      if (v.titleOverlay && t < v.titleSeconds && v.titleOverlay->width == W &&
-          v.titleOverlay->height == H) {
+      if (v.titleOverlay && t < v.titleSeconds && dawcast::overlayFits(*v.titleOverlay, W, H)) {
         const double fadeStart = std::max(0.0, v.titleSeconds - 0.4);
         const float a = t <= fadeStart ? 1.0f : (float)((v.titleSeconds - t) / 0.4);
         dawcast::blendOverlayAlpha(work.data(), stride, *v.titleOverlay, a * fade);

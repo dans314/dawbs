@@ -121,6 +121,7 @@ private:
   juce::File fullFile;
   int fullLongSide = 1920, fullFps = 60;
   dawcast::SourceCrop fullSourceCrop;
+  juce::File takeBaseDir; ///< the chosen save folder (a take may write into a subfolder of it)
 
   // ── DAW project name (SessionDetect), looked up off the message thread ──
   juce::CriticalSection sessionLock;

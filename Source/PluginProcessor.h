@@ -265,6 +265,8 @@ public:
   // ── Live preview of the capture source ────────────────────
   /** Editor calls this when it opens/closes or the capture mode changes. */
   void setPreviewWanted(bool wanted);
+  /** Re-checks what the preview should show (call when recording starts / stops). */
+  void refreshPreviewStream() { syncPreview(); }
   /** Latest preview frame (may be invalid). serial changes per new frame. */
   juce::Image getPreviewFrame(int &serial) const;
   juce::String getPreviewMessage() const;

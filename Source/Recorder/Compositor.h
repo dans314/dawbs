@@ -226,6 +226,11 @@ struct Overlay {
 };
 
 /** Composite a premultiplied overlay over a BGRA canvas of the same size. */
+/** An overlay (full canvas or a band of rows) that belongs on a w x h canvas. */
+inline bool overlayFits(const Overlay &o, int w, int h) {
+  return !o.empty() && o.width == w && o.originY >= 0 && o.originY + o.height <= h;
+}
+
 inline void blendOverlay(uint8_t *canvas, int canvasStride,
                          const Overlay &ov) {
   if (ov.empty() || canvas == nullptr)

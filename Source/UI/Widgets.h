@@ -145,6 +145,8 @@ public:
   void mouseMove(const juce::MouseEvent &) override;
   void setWatermark(const juce::String &text, const juce::Image &logo, int corner, float opacity,
                     float posX = -1.0f, float posY = -1.0f) {
+    if (logo.getPixelData() != wmLogo.getPixelData())
+      ++wmLogoSerial;
     wmText = text; wmLogo = logo; wmCorner = corner; wmOpacity = opacity; wmX = posX; wmY = posY; repaint();
   }
   void setTitleCard(const juce::String &text, bool show) {
@@ -162,6 +164,9 @@ private:
   dawcast::PipSettings pip;
   const dawcast::AudioVisualizer *visualizer = nullptr;
   dawcast::ReactiveFx fx;
+  juce::Image baseCache, comp, textCache; ///< cached screen picture, scratch, text layer
+  juce::String baseCacheKey, textCacheKey;
+  juce::uint64 sourceSerial = 0, wmLogoSerial = 0;
   int platform = dawcast::kUniversal;
   // Hit areas from the last paint (canvas pixels) + the frame on screen.
   juce::Rectangle<float> lastFrame, captionBox, pipBox, visBox;

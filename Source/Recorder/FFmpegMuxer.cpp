@@ -1,5 +1,7 @@
 #include "FFmpegMuxer.h"
 #include <array>
+#include <atomic>
+#include <cstdlib>
 #include <algorithm>
 #include <map>
 
@@ -15,6 +17,77 @@ extern "C" {
 
 // ─── Impl
 // ─────────────────────────────────────────────────────────────────────
+
+namespace {
+/** Worker threads per swscale pass: half the cores, at most 4 (capture, the
+ *  encoder and the DAW need the rest). DAWBS_SWS_THREADS overrides (tests). */
+int swsThreads() {
+  static const int n = [] {
+    if (const char *env = std::getenv("DAWBS_SWS_THREADS"))
+      return juce::jlimit(1, 16, std::atoi(env));
+    return juce::jlimit(1, 4, juce::SystemStats::getNumCpus() / 2);
+  }();
+  return n;
+}
+
+SwsContext *makeSws(int sw, int sh, AVPixelFormat sf, int dw, int dh, AVPixelFormat df, int flags) {
+  SwsContext *c = sws_alloc_context();
+  if (c == nullptr)
+    return nullptr;
+  av_opt_set_int(c, "srcw", sw, 0);
+  av_opt_set_int(c, "srch", sh, 0);
+  av_opt_set_int(c, "src_format", sf, 0);
+  av_opt_set_int(c, "dstw", dw, 0);
+  av_opt_set_int(c, "dsth", dh, 0);
+  av_opt_set_int(c, "dst_format", df, 0);
+  av_opt_set_int(c, "sws_flags", flags, 0);
+  av_opt_set_int(c, "threads", swsThreads(), 0);
+  if (sws_init_context(c, nullptr, nullptr) < 0) {
+    sws_freeContext(c);
+    return nullptr;
+  }
+  return c;
+}
+
+void keepMemory(void *, uint8_t *) {} // the frames below only borrow our buffers
+
+/** Scales with slice threads (sws_scale_frame) straight into our own memory;
+ *  falls back to the single-threaded sws_scale if that isn't available. */
+void scalePlanes(SwsContext *c, const uint8_t *const src[4], const int srcStride[4], int sw, int sh,
+                 AVPixelFormat sf, uint8_t *const dst[4], const int dstStride[4], int dw, int dh,
+                 AVPixelFormat df) {
+  static std::atomic<bool> threadedOk{true};
+  if (swsThreads() > 1 && threadedOk.load()) {
+    AVFrame *in = av_frame_alloc(), *out = av_frame_alloc();
+    bool ok = in != nullptr && out != nullptr;
+    if (ok) {
+      in->format = sf;
+      in->width = sw;
+      in->height = sh;
+      out->format = df;
+      out->width = dw;
+      out->height = dh;
+      for (int k = 0; k < 4; ++k) {
+        in->data[k] = const_cast<uint8_t *>(src[k]);
+        in->linesize[k] = srcStride[k];
+        out->data[k] = dst[k];
+        out->linesize[k] = dstStride[k];
+      }
+      in->buf[0] = av_buffer_create(const_cast<uint8_t *>(src[0]), 1, keepMemory, nullptr, AV_BUFFER_FLAG_READONLY);
+      out->buf[0] = av_buffer_create(dst[0], 1, keepMemory, nullptr, 0);
+      ok = in->buf[0] != nullptr && out->buf[0] != nullptr && sws_scale_frame(c, out, in) >= 0 &&
+           out->data[0] == dst[0]; // must have written into our memory
+    }
+    av_frame_free(&in);
+    av_frame_free(&out);
+    if (ok)
+      return;
+    threadedOk = false;
+    juce::Logger::writeToLog("FFmpegMuxer: threaded scaling unavailable, single thread");
+  }
+  sws_scale(c, src, srcStride, 0, sh, dst, dstStride);
+}
+} // namespace
 
 struct FFmpegMuxer::Impl {
   AVFormatContext *fmtCtx = nullptr;
@@ -260,9 +333,8 @@ bool FFmpegMuxer::open(const Settings &settings) {
     // Canvas → encoder converter (fixed size, so it can be made now).
     impl->canvasStride = vc->width * 4;
     impl->canvas.assign(static_cast<size_t>(impl->canvasStride) * vc->height, 0);
-    impl->swsCanvasToEnc = sws_getContext(
-        vc->width, vc->height, AV_PIX_FMT_BGRA, vc->width, vc->height,
-        vc->pix_fmt, SWS_POINT, nullptr, nullptr, nullptr);
+    impl->swsCanvasToEnc = makeSws(vc->width, vc->height, AV_PIX_FMT_BGRA, vc->width, vc->height,
+                                   vc->pix_fmt, SWS_POINT);
     if (!impl->swsCanvasToEnc) {
       close();
       return false;
@@ -562,13 +634,12 @@ SwsContext *FFmpegMuxer::Impl::scaler(int sw, int sh, int dw, int dh) {
   const std::array<int, 4> key{sw, sh, dw, dh};
   if (auto it = scalers.find(key); it != scalers.end())
     return it->second;
-  if (scalers.size() > 24) { // a zoom punch uses a handful of sizes
+  if (scalers.size() > 4) { // a take uses one or two sizes; each context holds MBs of filters
     for (auto &kv : scalers)
       sws_freeContext(kv.second);
     scalers.clear();
   }
-  SwsContext *ctx = sws_getContext(sw, sh, AV_PIX_FMT_BGRA, dw, dh, AV_PIX_FMT_BGRA,
-                                   SWS_BICUBIC, nullptr, nullptr, nullptr);
+  SwsContext *ctx = makeSws(sw, sh, AV_PIX_FMT_BGRA, dw, dh, AV_PIX_FMT_BGRA, SWS_BICUBIC);
   if (ctx)
     scalers[key] = ctx;
   return ctx;
@@ -649,8 +720,8 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
                     static_cast<ptrdiff_t>(plan.dst.x) * 4;
   std::array<uint8_t *, 4> dstData = {dstPtr, nullptr, nullptr, nullptr};
   const std::array<int, 4> dstLinesize = {impl->canvasStride, 0, 0, 0};
-  sws_scale(sws, srcData.data(), srcLinesize.data(), 0, crop.h, dstData.data(),
-            dstLinesize.data());
+  scalePlanes(sws, srcData.data(), srcLinesize.data(), crop.w, crop.h, AV_PIX_FMT_BGRA, dstData.data(),
+              dstLinesize.data(), plan.dst.w, plan.dst.h, AV_PIX_FMT_BGRA);
 
   // 1b) audio-reactive state (word pop)
   dawcast::ReactiveFrame rf;
@@ -695,7 +766,7 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
 
   // 4) static overlay: caption + watermark
   const auto &overlay = st.overlay;
-  if (overlay && !overlay->empty() && overlay->width == outW && overlay->height == outH)
+  if (overlay && dawcast::overlayFits(*overlay, outW, outH))
     dawcast::blendOverlay(impl->canvas.data(), impl->canvasStride, *overlay);
   // 4b) word pop: one more caption word per hit
   if (reactive && !st.wordOverlays.empty() && rf.hits > 0) {
@@ -705,8 +776,7 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   }
 
   // 5) title card over the first seconds (fades out over its last 0.4 s)
-  if (st.titleOverlay && t < st.titleSeconds && st.titleOverlay->width == outW &&
-      st.titleOverlay->height == outH) {
+  if (st.titleOverlay && t < st.titleSeconds && dawcast::overlayFits(*st.titleOverlay, outW, outH)) {
     const double fadeStart = juce::jmax(0.0, st.titleSeconds - 0.4);
     const float a = t <= fadeStart ? 1.0f : (float)((st.titleSeconds - t) / 0.4);
     dawcast::blendOverlayAlpha(impl->canvas.data(), impl->canvasStride, *st.titleOverlay, a);
@@ -723,14 +793,17 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
     // Work on a copy so the next frame's background isn't darkened.
     impl->fadeCanvas = impl->canvas;
     dawcast::fadeCanvas(impl->fadeCanvas.data(), impl->canvasStride, outW, outH, fade);
+  } else if (!impl->fadeCanvas.empty()) {
+    std::vector<uint8_t>().swap(impl->fadeCanvas); // fade-in done: give its 8 MB back
   }
   const uint8_t *finalCanvas = fade < 1.0f ? impl->fadeCanvas.data() : impl->canvas.data();
 
   // 7) canvas → encoder pixel format
   const std::array<const uint8_t *, 4> cData = {finalCanvas, nullptr, nullptr, nullptr};
   const std::array<int, 4> cLinesize = {impl->canvasStride, 0, 0, 0};
-  sws_scale(impl->swsCanvasToEnc, cData.data(), cLinesize.data(), 0, outH,
-            impl->videoFrame->data, impl->videoFrame->linesize);
+  scalePlanes(impl->swsCanvasToEnc, cData.data(), cLinesize.data(), outW, outH, AV_PIX_FMT_BGRA,
+              impl->videoFrame->data, impl->videoFrame->linesize, outW, outH,
+              (AVPixelFormat)impl->videoFrame->format);
 
   // PTS from the real capture timestamp (VFR-safe, no drift).
   impl->videoFrame->pts = static_cast<int64_t>(std::round(t * impl->settings.fps));

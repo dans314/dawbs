@@ -1,4 +1,24 @@
-# DawBS v0.5.10 — test list
+# DawBS v0.5.11 — test list
+
+## New in v0.5.11: check first
+
+1. **Replay works differently now, and goes up to 2 min.** Export → REPLAY: pick 30s / 60s / 2 min.
+   1. Tap the big button. That **starts** the buffer; it no longer starts by itself.
+   2. The band shows "0:12 / 0:30" as it fills.
+   3. Tap again whenever something good happens to **save** the last part. Saves in the first 3 s are refused instead of making a tiny file.
+   4. "STOP BUFFER" under the button ends it.
+   - Your earlier 0.6 s replay file came from the old auto-start: the buffer started when you picked a length, so the next tap saved instead of starting.
+2. **Live preview while recording:** "REC: LIVE ▾" next to BIGGER PREVIEW gives Live / Freeze / Off.
+   - Freeze keeps the last picture. Off shows nothing.
+   - Both stop the recorder's preview capture for the take, saving CPU and memory, and it comes back when you stop.
+3. **FOLDER** (Export): "PUT A TAKE'S FILES IN ONE FOLDER" (on by default). A take that makes several files (WAV, camera, full screen, trimmed copy, per-app versions) goes into a folder named after the take.
+4. Renames: **SHORTCUTS** (was KEYS), **ADDITIONAL EXPORTS** (was EXTRAS). **POP** is removed from the Text page.
+5. **Performance** (nothing to click; it should just feel lighter):
+   - Screen scaling and colour conversion run on several cores. The video is identical, and it measured about 33% faster per frame here.
+   - Ferrofluid and Ring draw 2-4x faster.
+   - The output preview caches the screen picture and text, so redraws take about half the time.
+   - The window no longer redraws everything once a second while recording.
+   - The caption and title layers use a fraction of the memory.
 
 ## New in v0.5.10: check first
 

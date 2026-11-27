@@ -508,6 +508,7 @@ void FontSelector::mouseDown(const juce::MouseEvent &e) {
 
 void FramePreview::setSource(const juce::Image &f, const dawcast::CropBox &b) {
   source = f;
+  ++sourceSerial; // a new picture (addresses can be reused, so count instead)
   crop = b;
   repaint();
 }
@@ -614,9 +615,16 @@ void FramePreview::paint(juce::Graphics &g) {
   // exactly like the recorder does into the video canvas).
   const int fw = juce::jmax(2, juce::roundToInt(frame.getWidth()));
   const int fh = juce::jmax(2, juce::roundToInt(frame.getHeight()));
-  juce::Image comp(juce::Image::ARGB, fw, fh, true, juce::SoftwareImageType());
-  {
-    juce::Graphics cg(comp);
+  // The screen picture only changes with a new frame / crop: cache it, so a
+  // repaint for the visualizer (30x a second) doesn't rescale it every time.
+  const juce::String baseKey = juce::String(sourceSerial) + "|" +
+                               juce::String(crop.centreX) + "," + juce::String(crop.centreY) + "," +
+                               juce::String(crop.zoom) + "|" + juce::String((int)fill) + "|" + juce::String(fw) +
+                               "x" + juce::String(fh) + "|" + juce::String(outW) + "x" + juce::String(outH);
+  if (baseKey != baseCacheKey || !baseCache.isValid()) {
+    baseCacheKey = baseKey;
+    baseCache = juce::Image(juce::Image::ARGB, fw, fh, true, juce::SoftwareImageType());
+    juce::Graphics cg(baseCache);
     cg.fillAll(juce::Colour(0xff030607));
     const juce::Rectangle<float> full(0.0f, 0.0f, (float)fw, (float)fh);
     if (source.isValid()) {
@@ -630,13 +638,23 @@ void FramePreview::paint(juce::Graphics &g) {
     } else {
       drawDawMock(cg, fill ? coverAspect(full, 16.0f, 10.0f) : fitAspect(full, 16.0f, 10.0f));
     }
-    if (visualizer != nullptr) {
-      juce::Image::BitmapData bd(comp, juce::Image::BitmapData::readWrite);
-      if (bd.pixelStride == 4)
-        visualizer->render(bd.data, bd.lineStride, fw, fh);
-    }
   }
-  g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
+  if (visualizer != nullptr && visualizer->getSettings().style != 0) {
+    // the visualizer draws into a copy of the cached picture
+    if (!comp.isValid() || comp.getWidth() != fw || comp.getHeight() != fh)
+      comp = juce::Image(juce::Image::ARGB, fw, fh, true, juce::SoftwareImageType());
+    {
+      const juce::Image::BitmapData src(baseCache, juce::Image::BitmapData::readOnly);
+      juce::Image::BitmapData dst(comp, juce::Image::BitmapData::writeOnly);
+      for (int y = 0; y < fh; ++y)
+        std::memcpy(dst.getLinePointer(y), src.getLinePointer(y), (size_t)fw * (size_t)src.pixelStride);
+      if (dst.pixelStride == 4)
+        visualizer->render(dst.data, dst.lineStride, fw, fh);
+    }
+    g.drawImageAt(comp, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
+  } else {
+    g.drawImageAt(baseCache, juce::roundToInt(frame.getX()), juce::roundToInt(frame.getY()));
+  }
   lastFrame = frame;
   visBox = {};
   if (visualizer != nullptr && dawcast::visHasArea(visualizer->getSettings().style)) {
@@ -689,18 +707,33 @@ void FramePreview::paint(juce::Graphics &g) {
     g.strokePath(shape, juce::PathStrokeType(juce::jmax(1.0f, (float)outW * 0.004f * sx)));
   }
 
-  wmBox = {};
-  dawcast::drawWatermark(g, frame, outW, outH, wmText, wmLogo, wmCorner, wmOpacity, zone, wmX, wmY, &wmBox);
-
-  // Caption — the recorder's own renderer, scaled.
-  captionBox = {};
-  if (caption.isNotEmpty()) {
-    int words = -1; // word pop: loops in the preview so you can see it
-    if (fx.wordPop && visualizer != nullptr) {
-      const int n = dawcast::captionWordCount(caption);
-      words = n > 0 ? juce::jmin(n, visualizer->reactive().hits % (n + 4)) : -1;
+  // Watermark + caption (the recorder's own renderers) change rarely but are
+  // costly (text layout, shadow blur): draw them once into a layer at the
+  // screen's real pixel density and reuse it until something changes.
+  {
+    const float scale = juce::jmax(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const juce::String textKey =
+        caption + "|" + juce::JSON::toString(captionStyle.toVar(), true) + "|" + juce::String(outW) + "x" +
+        juce::String(outH) + "|" + juce::String(fw) + "x" + juce::String(fh) + "@" + juce::String(scale) + "|" +
+        juce::String(platform) + "|" + wmText + "|" +
+        juce::String(wmLogoSerial) + "|" + juce::String(wmCorner) +
+        "|" + juce::String(wmOpacity) + "|" + juce::String(wmX) + "," + juce::String(wmY);
+    if (textKey != textCacheKey) {
+      textCacheKey = textKey;
+      const int tw = juce::roundToInt(fw * scale), th = juce::roundToInt(fh * scale);
+      textCache = juce::Image(juce::Image::ARGB, juce::jmax(1, tw), juce::jmax(1, th), true, juce::SoftwareImageType());
+      juce::Graphics tg(textCache);
+      tg.addTransform(juce::AffineTransform::scale(scale));
+      const juce::Rectangle<float> local(0.0f, 0.0f, (float)fw, (float)fh);
+      wmBox = {};
+      dawcast::drawWatermark(tg, local, outW, outH, wmText, wmLogo, wmCorner, wmOpacity, zone, wmX, wmY, &wmBox);
+      captionBox = {};
+      if (caption.isNotEmpty())
+        dawcast::drawCaption(tg, local, outW, outH, caption, captionStyle, zone, &captionBox);
     }
-    dawcast::drawCaption(g, frame, outW, outH, caption, captionStyle, zone, &captionBox, words);
+    g.drawImageTransformed(textCache, juce::AffineTransform::scale(1.0f / scale)
+                                          .translated((float)juce::roundToInt(frame.getX()),
+                                                      (float)juce::roundToInt(frame.getY())));
   }
 
   // While dragging: outline what's being moved.
