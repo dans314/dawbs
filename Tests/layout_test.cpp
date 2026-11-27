@@ -23,5 +23,13 @@ int main() {
   z = safeZoneFor(kIgStory, 1080, 1920); assert(std::abs(z.top * 1920 - 250) < 1 && std::abs(z.bottom * 1920 - 250) < 1);
   assert(!safeZoneFor(kYouTube, 1920, 1080).active());
   assert(platformShape(kIgPost) == 1 && platformShape(kYouTube) == 2 && platformShape(kReels) == 0);
+  // v0.6.1: equal side margins; the button rail only in the lower right
+  for (int pl : {kUniversal, kTikTok, kReels, kShorts}) {
+    const auto sz = safeZoneFor(pl, 1080, 1920);
+    assert(std::abs(sz.left - sz.right) < 1e-9);
+    assert(sz.rail > sz.right && sz.railTop > 0.4 && sz.railTop < 1.0 - sz.bottom);
+    assert(sz.rightFor(0.1, 0.3) == sz.right);          // top right: no buttons there
+    assert(std::abs(sz.rightFor(0.7, 0.8) - sz.rail) < 1e-9); // bottom right: clear of them
+  }
   printf("LAYOUT PASS\n");
 }

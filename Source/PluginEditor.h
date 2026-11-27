@@ -127,6 +127,8 @@ private:
   dawcast::ui::SegmentedControl keysControl{{"Off", "Ctrl+Opt", "Cmd+Opt", "F13/F14"}};
   dawcast::ui::SegmentedControl followSpeedControl{{"Slow", "Medium", "Fast"}};
   juce::Slider gainSlider{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox};
+  juce::Slider micGainSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox}; ///< RECORD > MIC > GAIN
+  juce::Rectangle<int> micGainValueArea;
   dawcast::ui::ToggleTag limitTag{"LIMIT"};
   void updatePipThumbnail();
 

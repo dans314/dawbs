@@ -66,7 +66,7 @@ struct QuickEdits {
   juce::String micDevice;       ///< Core Audio input name
   int micChannel = -1;          ///< input on that device (0-based); -1 = its default inputs mixed
   int micDuck = 2;              ///< 0 off, 1 light (-6 dB), 2 medium (-12), 3 heavy (-18)
-  float micGainDb = 0.0f;       ///< -6 / 0 / +6 / +12
+  float micGainDb = 0.0f;       ///< voice level, -24..+24 dB (RECORD > MIC > GAIN)
   // ── EXTRA tab ──
   bool clickRipples = false;    ///< a ring wherever you click
   int camBg = 0;                ///< camera background: 0 off, 1 blur, 2 remove, 3 replace
@@ -192,7 +192,7 @@ struct QuickEdits {
     q.micChannel = juce::jlimit(-1, 63, i("micChannel", -1));
     q.micSource = juce::jlimit(0, 2, i("micSource", q.micDevice.isNotEmpty() ? 1 : 0));
     q.micDuck = juce::jlimit(0, 3, i("micDuck", 2));
-    q.micGainDb = (float)juce::jlimit(-12.0, 12.0, d("micGainDb", 0.0));
+    q.micGainDb = (float)juce::jlimit(-24.0, 24.0, d("micGainDb", 0.0));
     q.clickRipples = b("clickRipples", false);
     q.camBg = juce::jlimit(0, 3, i("camBg", 0));
     q.camBgImage = s("camBgImage");

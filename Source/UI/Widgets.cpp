@@ -540,38 +540,57 @@ void FramePreview::drawDawMock(juce::Graphics &g, juce::Rectangle<float> a) cons
 }
 
 void FramePreview::drawAppGuides(juce::Graphics &g, juce::Rectangle<float> frame) const {
-  // What the app covers: shaded edges + a sketch of its buttons and caption.
+  // What the app covers: shaded edges + its button rail + a sketch of its
+  // caption; the dashed line is the safe area (centred, with the notch the
+  // like / comment / share buttons take out of its lower right).
   const auto z = dawcast::safeZoneFor(platform == dawcast::kAllApps ? dawcast::kUniversal : platform,
                                       outW, outH);
   if (!z.active())
     return;
   const float W = frame.getWidth(), H = frame.getHeight();
-  const auto safe = juce::Rectangle<float>(frame.getX() + W * (float)z.left, frame.getY() + H * (float)z.top,
-                                           W * (float)(1.0 - z.left - z.right),
-                                           H * (float)(1.0 - z.top - z.bottom));
-  juce::RectangleList<float> covered(frame);
-  covered.subtract(safe);
-  g.setColour(juce::Colours::black.withAlpha(0.28f));
-  g.fillRectList(covered);
-  // right-hand button stack and the bottom caption lines (vertical video apps)
-  g.setColour(juce::Colours::white.withAlpha(0.35f));
-  const float u = W;
+  const float x0 = frame.getX() + W * (float)z.left, x1 = frame.getRight() - W * (float)z.right;
+  const float y0 = frame.getY() + H * (float)z.top, y1 = frame.getBottom() - H * (float)z.bottom;
+  const bool notch = z.rail > z.right && z.railTop < 1.0 - z.bottom;
+  const float railX = frame.getRight() - W * (float)z.rail;
+  const float railY = frame.getY() + H * (float)z.railTop;
+  juce::Path safe;
+  safe.startNewSubPath(x0, y0);
+  safe.lineTo(x1, y0);
+  if (notch) {
+    safe.lineTo(x1, railY);
+    safe.lineTo(railX, railY);
+    safe.lineTo(railX, y1);
+  } else {
+    safe.lineTo(x1, y1);
+  }
+  safe.lineTo(x0, y1);
+  safe.closeSubPath();
+  {
+    juce::Path covered;
+    covered.addRectangle(frame);
+    covered.addPath(safe);
+    covered.setUsingNonZeroWinding(false);
+    g.setColour(juce::Colours::black.withAlpha(0.28f));
+    g.fillPath(covered);
+  }
   const bool videoApp = platform <= dawcast::kAllApps;
-  for (int i = 0; i < (videoApp ? 4 : 0); ++i)
-    g.fillEllipse(frame.getRight() - u * 0.115f,
-                  frame.getY() + H * (0.50f + 0.075f * (float)i), u * 0.075f, u * 0.075f);
+  g.setColour(juce::Colours::white.withAlpha(0.35f));
+  if (videoApp && z.rail > 0.0) { // the button stack, centred in its rail
+    const float d = juce::jmin(W * (float)z.rail * 0.62f, W * 0.075f);
+    const float cx = frame.getRight() - W * (float)z.rail * 0.5f;
+    for (int i = 0; i < 4; ++i)
+      g.fillEllipse(cx - d * 0.5f, railY + H * 0.03f + (d + H * 0.03f) * (float)i, d, d);
+  }
   if (videoApp) {
-    g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.55f,
-                           u * 0.36f, H * 0.016f, 1.0f);
-    g.fillRoundedRectangle(frame.getX() + u * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.42f,
-                           u * 0.55f, H * 0.013f, 1.0f);
+    g.fillRoundedRectangle(frame.getX() + W * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.55f,
+                           W * 0.36f, H * 0.016f, 1.0f);
+    g.fillRoundedRectangle(frame.getX() + W * 0.05f, frame.getBottom() - H * (float)z.bottom * 0.42f,
+                           W * 0.55f, H * 0.013f, 1.0f);
   }
   // safe area outline
   const float dash[] = {4.0f, 3.0f};
-  juce::Path p;
-  p.addRectangle(safe);
   juce::Path dashed;
-  juce::PathStrokeType(1.0f).createDashedStroke(dashed, p, dash, 2);
+  juce::PathStrokeType(1.0f).createDashedStroke(dashed, safe, dash, 2);
   g.setColour(colours::haint.withAlpha(0.9f));
   g.fillPath(dashed);
 }
@@ -653,7 +672,7 @@ void FramePreview::paint(juce::Graphics &g) {
       p.safeTop = bz.top;
       p.safeBottom = bz.bottom;
       p.safeLeft = bz.left;
-      p.safeRight = bz.right;
+      p.safeRight = p.corner >= 2 ? bz.rightFor(1.0, 1.0) : bz.right; // low: clear of the button rail
     }
     const auto r = dawcast::pipRect(outW, outH, p);
     pipBox = {(float)r.x, (float)r.y, (float)r.w, (float)r.h};
@@ -1199,7 +1218,7 @@ TextLink::TextLink(const juce::String &text, bool dark) : juce::Button(text), on
 }
 
 void TextLink::paintButton(juce::Graphics &g, bool highlighted, bool) {
-  const auto font = fonts::label(15.0f);
+  const auto font = fonts::label(fontSize);
   g.setFont(font);
   g.setColour((onDark ? (highlighted ? juce::Colours::white : colours::haint)
                       : (highlighted ? colours::ink : colours::accent))
@@ -1208,7 +1227,7 @@ void TextLink::paintButton(juce::Graphics &g, bool highlighted, bool) {
   g.drawText(getButtonText(), r, juce::Justification::centredLeft, true);
   if (highlighted) {
     const float w = juce::GlyphArrangement::getStringWidth(font, getButtonText());
-    g.fillRect(0.0f, (float)r.getCentreY() + 9.0f, w, 1.0f);
+    g.fillRect(0.0f, (float)r.getCentreY() + fontSize * 0.6f, w, 1.0f);
   }
 }
 

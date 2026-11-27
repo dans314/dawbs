@@ -30,7 +30,7 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.6.0";
+const char *kVersion = "v0.6.1";
 
 int captureIndexFor(const juce::String &mode) {
   // Screen first (it's the default), then DAW, Window, Camera.
@@ -78,13 +78,23 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
     FramePreview out;
     ToggleTag guides{"SHOW APP UI"};
     TextLink closeLink{juce::String::fromUTF8("\xc3\x97 CLOSE")};
+    /** How much of the window the OUTPUT gets (remembered): a third, half, two thirds. */
+    dawcast::ui::SegmentedControl outSize{{"S", "M", "L"}};
     Body() {
       addAndMakeVisible(live);
       addAndMakeVisible(out);
       addAndMakeVisible(guides);
       addAndMakeVisible(closeLink);
+      addAndMakeVisible(outSize);
       guides.setToggleState(true, juce::dontSendNotification);
       guides.onClick = [this] { out.setShowGuides(guides.getToggleState()); };
+      outSize.setSelectedIndex(juce::jlimit(0, 2, dawcast::userPrefs().getIntValue("popoutOutputSize", 1)));
+      outSize.setTooltip("Output size in this window: S, M or L. L gives the output two thirds of the window.");
+      outSize.onChange = [this](int i) {
+        dawcast::userPrefs().setValue("popoutOutputSize", i);
+        dawcast::userPrefs().saveIfNeeded();
+        resized();
+      };
     }
     void paint(juce::Graphics &g) override {
       g.fillAll(colours::paper);
@@ -92,16 +102,23 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
       g.setFont(fonts::label(20.0f));
       g.drawText("LIVE PREVIEW", 16, 8, 300, 28, juce::Justification::centredLeft);
       g.drawText("OUTPUT", live.getRight() + 16, 8, 200, 28, juce::Justification::centredLeft);
+      g.setColour(colours::inkMuted);
+      g.setFont(fonts::label(15.0f));
+      g.drawText("SIZE", outSize.getX() - 44, outSize.getY(), 40, outSize.getHeight(), juce::Justification::centredRight);
     }
     void resized() override {
       auto r = getLocalBounds().reduced(16);
       closeLink.setBounds(r.getRight() - 90, r.getY(), 90, 26);
+      outSize.setBounds(closeLink.getX() - 16 - 120, r.getY(), 120, 26);
       r.removeFromTop(30);
-      auto right = r.removeFromRight(juce::jmax(220, r.getWidth() / 3));
+      static const float share[] = {1.0f / 3.0f, 0.5f, 2.0f / 3.0f};
+      const float f = share[juce::jlimit(0, 2, outSize.getSelectedIndex())];
+      auto right = r.removeFromRight(juce::jmax(220, juce::roundToInt(r.getWidth() * f)));
       guides.setBounds(right.removeFromBottom(28).withSizeKeepingCentre(140, 28));
       out.setBounds(right.withTrimmedBottom(8));
       r.removeFromRight(16);
       live.setBounds(r);
+      repaint();
     }
   };
 
@@ -113,8 +130,9 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
     setContentNonOwned(&body, false);
     setResizable(true, true);
     setResizeLimits(700, 420, 3000, 2000);
-    if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr)
-      centreWithSize(1180, 680);
+    if (const auto *d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+      // Tall outputs (9:16) need height more than width: open as tall as the screen allows.
+      centreWithSize(juce::jmin(1280, d->userArea.getWidth() - 40), juce::jlimit(680, 1000, d->userArea.getHeight() - 60));
     else
       setSize(1180, 680); // no screen info (never on a Mac, but never crash on it)
     setVisible(true);
@@ -166,6 +184,8 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   content.addChildComponent(showTakeLink);
   popoutLink.setTooltip("Open both previews in a big window you can resize.");
   popoutLink.onClick = [this] { togglePopout(); };
+  for (auto *l : {&popoutLink, &recPreviewLink, &showTakeLink})
+    l->setFontSize(17.0f); // the preview column reads bigger (v0.6.1)
   content.addAndMakeVisible(popoutLink);
 
   // ─── Band ─────────────────────────────────────────────────
@@ -665,6 +685,19 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
                                "Heavy: the track drops 18 dB, for talking over loud mixes."});
   duckControl.onChange = [this](int i) { editQuick([i](dawcast::QuickEdits &q) { q.micDuck = i; }); };
   content.addChildComponent(duckControl);
+  // MIC > GAIN: the voice's level in the recording (before ducking).
+  micGainSlider.setRange(-24.0, 24.0, 0.5);
+  micGainSlider.setDoubleClickReturnValue(true, 0.0);
+  micGainSlider.setColour(juce::Slider::trackColourId, colours::accent);
+  micGainSlider.setValue(quick.micGainDb, juce::dontSendNotification);
+  micGainSlider.setTooltip("Voice level in the recording, from -24 to +24 dB. Double-click for 0 dB. "
+                           "Turn it up for a quiet mic, down if your voice is too loud over the track.");
+  micGainSlider.onValueChange = [this] {
+    const float v = (float)micGainSlider.getValue();
+    editQuick([v](dawcast::QuickEdits &q) { q.micGainDb = v; });
+    content.repaint(micGainValueArea);
+  };
+  content.addChildComponent(micGainSlider);
   updateMicButton();
 
   // ── EXTRA tab ──
@@ -832,11 +865,13 @@ void DawCastEditor::setPage(int p) {
   audioFormatControl.setVisible(exp);
   micButton.setVisible(rec);
   duckControl.setVisible(rec);
+  micGainSlider.setVisible(rec);
   layerSnapTag.setVisible(lay);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
-           &sourceDetail, &countdownControl, &followDawTag, &keysControl})
+           &sourceDetail, &countdownControl, &followDawTag})
     c->setVisible(rec);
+  keysControl.setVisible(page == kExtraPage); // SHORTCUTS lives on EXTRA (v0.6.1)
   // SPEED only matters while Follow is on.
   for (auto &sl : edgeSliders)
     sl.setVisible(rec);
@@ -1218,6 +1253,7 @@ void DawCastEditor::syncControlsFromProcessor() {
   containerControl.setSelectedIndex(juce::jlimit(0, 2, q.container));
   audioFormatControl.setSelectedIndex(q.exportWav ? juce::jlimit(1, 3, q.audioFormat) : 0);
   duckControl.setSelectedIndex(juce::jlimit(0, 3, q.micDuck));
+  micGainSlider.setValue(q.micGainDb, juce::dontSendNotification);
   updateMicButton();
   updateExtraControls();
   cameraFileTag.setToggleState(q.exportCamera, juce::dontSendNotification);
@@ -1614,11 +1650,10 @@ void DawCastEditor::updateMicButton() {
   } else {
     t = "MIC OFF";
   }
-  if (q.micSource != 0 && std::abs(q.micGainDb) > 0.01f)
-    t << "  (" << (q.micGainDb > 0 ? "+" : "") << juce::roundToInt(q.micGainDb) << " dB)";
   if (t != micButton.getButtonText())
     micButton.setButtonText(t); // the button draws its own chevron
   duckControl.setAlpha(q.micSource == 0 ? 0.5f : 1.0f);
+  micGainSlider.setAlpha(q.micSource == 0 ? 0.5f : 1.0f);
 }
 
 namespace {
@@ -1845,7 +1880,7 @@ void DawCastEditor::editKit(const juce::String &name) {
 void DawCastEditor::showMicMenu() {
   const auto mics = processorRef.getMics();
   const auto q = processorRef.getQuickEdits();
-  juce::PopupMenu menu, level;
+  juce::PopupMenu menu;
   menu.addSectionHeader("YOUR VOICE IN THE TAKE");
   menu.addItem(1, "Off", true, q.micSource == 0);
   menu.addItem(2, "From a DAW track (sidechain)", true, q.micSource == 2);
@@ -1878,12 +1913,6 @@ void DawCastEditor::showMicMenu() {
     menu.addItem(-1, q.micDevice + "  (not connected)", false, true);
   if (mics.isEmpty())
     menu.addItem(-1, "No audio inputs found", false);
-  static const float gains[] = {-6.0f, 0.0f, 6.0f, 12.0f};
-  for (int i = 0; i < 4; ++i)
-    level.addItem(200 + i, (gains[i] > 0 ? "+" : "") + juce::String((int)gains[i]) + " dB", true,
-                  std::abs(q.micGainDb - gains[i]) < 0.01f);
-  menu.addSeparator();
-  menu.addSubMenu("Voice level", level);
   menu.setLookAndFeel(&getLookAndFeel());
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&micButton),
                      [safe = juce::Component::SafePointer<DawCastEditor>(this), mics](int id) {
@@ -1894,8 +1923,6 @@ void DawCastEditor::showMicMenu() {
                            qq.micSource = 0;
                          } else if (id == 2) {
                            qq.micSource = 2;
-                         } else if (id >= 200 && id < 300) {
-                           qq.micGainDb = gains[id - 200];
                          } else if (id >= 1000) {
                            const int d = (id - 1000) / 100, c = (id - 1000) % 100 - 1;
                            const auto &m = mics.getReference(d);
@@ -2501,7 +2528,7 @@ void DawCastEditor::slowUpdate() {
            &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
            &logoButton, &markSavedButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
            &fadeControl, &countdownControl, &nameEditor,
-           &wavTag, &fullFileTag, &groupTag, &highlightTag, &layerSnapTag, &audioFormatControl, &presetLink, &micButton, &duckControl})
+           &wavTag, &fullFileTag, &groupTag, &highlightTag, &layerSnapTag, &audioFormatControl, &presetLink, &micButton, &duckControl, &micGainSlider})
     c->setEnabled(!lock);
   const bool cropEditable = processorRef.getFramingFill() && !processorRef.getFollowMouse();
   cropXSlider.setEnabled(!lock && cropEditable);
@@ -2563,10 +2590,10 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
 
   // ── Left panel text
   g.setColour(colours::accent);
-  g.setFont(fonts::label(18.0f));
+  g.setFont(fonts::label(21.0f));
   g.drawText("LIVE PREVIEW", previewHeaderArea, juce::Justification::centredLeft);
   g.setColour(colours::inkSoft);
-  g.setFont(fonts::italic(11.0f));
+  g.setFont(fonts::italic(15.5f));
   g.drawText(previewPausedForTake ? juce::String(processorRef.getQuickEdits().recPreview == 1
                                                      ? "Frozen while recording (saves CPU). Live again when you stop."
                                                      : "Off while recording (saves CPU).")
@@ -2576,18 +2603,18 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
              previewHintArea, juce::Justification::centredLeft, true);
 
   g.setColour(colours::accent);
-  g.setFont(fonts::label(18.0f));
+  g.setFont(fonts::label(21.0f));
   g.drawText("OUTPUT", outputHeaderArea, juce::Justification::centredLeft);
   {
     int w = 1080, h = 1920;
     processorRef.getOutputSize(w, h);
     auto r = outputInfoArea;
     g.setColour(colours::ink);
-    g.setFont(fonts::label(17.0f));
-    g.drawText(juce::String(w) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(h), r.removeFromTop(22),
+    g.setFont(fonts::label(22.0f));
+    g.drawText(juce::String(w) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(h), r.removeFromTop(28),
                juce::Justification::centredLeft);
     g.setColour(colours::inkSoft);
-    g.setFont(fonts::label(11.0f));
+    g.setFont(fonts::label(15.5f));
     const auto q = processorRef.getQuickEdits();
     const bool perApp = q.platform == dawcast::kAllApps && dawcast::isTallFormat(w, h);
     g.drawFittedText(juce::String(q.fps) + juce::String::fromUTF8(" FPS \xc2\xb7 ") +
@@ -2595,21 +2622,21 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
                         ? juce::String("PRORES 422 HQ")
                         : juce::String(q.codec == dawcast::kCodecHEVC ? "H.265" : "H.264") +
                               juce::String::fromUTF8(" \xc2\xb7 ") + bitrateText(q, w, h)),
-               r.removeFromTop(30), juce::Justification::topLeft, 2);
+               r.removeFromTop(42), juce::Justification::topLeft, 2);
     {
       static const char *names[] = {"FOR ANY VERTICAL APP", "FOR TIKTOK", "FOR INSTAGRAM REELS",
                                     "FOR YOUTUBE SHORTS", "TIKTOK + REELS + SHORTS FILES",
                                     "FOR AN INSTAGRAM POST", "FOR AN INSTAGRAM STORY",
                                     "FOR YOUTUBE"};
       g.setColour(colours::accent);
-      g.setFont(fonts::label(11.0f));
+      g.setFont(fonts::label(15.5f));
       g.drawFittedText(names[juce::jlimit(0, dawcast::kNumPlatforms - 1, q.platform)],
-                       r.removeFromTop(28), juce::Justification::topLeft, 2);
+                       r.removeFromTop(40), juce::Justification::topLeft, 2);
     }
   }
   if (statusText.isNotEmpty()) {
     g.setColour(statusIsError ? colours::warn : colours::inkSoft);
-    g.setFont(statusIsError ? fonts::sans(11.0f, true) : fonts::italic(11.0f));
+    g.setFont(statusIsError ? fonts::sans(14.0f, true) : fonts::italic(14.0f));
     g.drawFittedText(statusText, statusArea, juce::Justification::topLeft, 9);
   }
 
@@ -2666,6 +2693,12 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
   g.setFont(fonts::label(14.0f));
   for (const auto &l : smallLabels)
     g.drawText(l.first, l.second, juce::Justification::centredLeft);
+  if (micGainSlider.isVisible() && !micGainValueArea.isEmpty()) {
+    const double v = micGainSlider.getValue();
+    g.drawText((v > 0.0 ? "+" : v < 0.0 ? juce::String::fromUTF8("\xe2\x88\x92") : juce::String()) +
+                   juce::String(std::abs(v), 1) + " dB",
+               micGainValueArea, juce::Justification::centredRight);
+  }
   g.setColour(colours::inkSoft);
   g.setFont(fonts::italic(11.5f));
   for (const auto &h : rowHints)
@@ -2734,27 +2767,36 @@ void DawCastEditor::layoutContent() {
   {
     auto r = leftPanel.reduced(kPad, 0);
     r.removeFromTop(8);
-    previewHeaderArea = r.removeFromTop(26);
-    popoutLink.setBounds(previewHeaderArea.withTrimmedLeft(previewHeaderArea.getWidth() - 150));
-    recPreviewLink.setBounds(previewHeaderArea.withTrimmedLeft(130).withWidth(previewHeaderArea.getWidth() - 130 - 154));
-    livePreview.setBounds(r.removeFromTop(168));
-    r.removeFromTop(2);
-    previewHintArea = r.removeFromTop(13);
+    previewHeaderArea = r.removeFromTop(30);
+    { // header: LIVE PREVIEW · REC: LIVE ▾ · ⤢ BIGGER PREVIEW, measured so they never overlap
+      const auto w = [](const juce::String &t, float pt) {
+        return juce::roundToInt(juce::GlyphArrangement::getStringWidth(fonts::label(pt), t)) + 6;
+      };
+      const int titleW = w("LIVE PREVIEW", 21.0f);
+      const int popW = w(popoutLink.getButtonText(), 17.0f);
+      const int recW = w(juce::String::fromUTF8("REC: FREEZE \xe2\x96\xbe"), 17.0f); // widest choice
+      popoutLink.setBounds(previewHeaderArea.withTrimmedLeft(previewHeaderArea.getWidth() - popW));
+      const int recX = juce::jmax(titleW, previewHeaderArea.getWidth() - popW - recW - 2); // next to BIGGER PREVIEW
+      recPreviewLink.setBounds(previewHeaderArea.withTrimmedLeft(recX).withWidth(recW));
+    }
+    livePreview.setBounds(r.removeFromTop(164));
+    r.removeFromTop(3);
+    previewHintArea = r.removeFromTop(20);
     r.removeFromTop(8);
     // Output: the preview takes the section's full height (as big as the
     // live preview); a slim column beside it carries the details.
     auto bottom = r.withTrimmedBottom(8);
     int ow = 1080, oh = 1920;
     processorRef.getOutputSize(ow, oh);
-    const int maxW = bottom.getWidth() - 118;
+    const int maxW = bottom.getWidth() - 150;
     const int pw = juce::jlimit(150, maxW, juce::roundToInt(bottom.getHeight() * (double)ow / juce::jmax(1, oh)));
     const int ph = juce::jmin(bottom.getHeight(), juce::roundToInt(pw * (double)oh / juce::jmax(1, ow)));
     outputPreview.setBounds(bottom.removeFromLeft(pw).withHeight(ph));
     bottom.removeFromLeft(12);
-    outputHeaderArea = bottom.removeFromTop(24);
-    outputInfoArea = bottom.removeFromTop(92);
+    outputHeaderArea = bottom.removeFromTop(30);
+    outputInfoArea = bottom.removeFromTop(112);
     bottom.removeFromTop(4);
-    showTakeLink.setBounds(bottom.removeFromBottom(20).withWidth(juce::jmin(120, bottom.getWidth())));
+    showTakeLink.setBounds(bottom.removeFromBottom(24).withWidth(juce::jmin(150, bottom.getWidth())));
     statusArea = bottom;
   }
 
@@ -2891,23 +2933,17 @@ void DawCastEditor::layoutContent() {
       countdownControl.setBounds(rr);
     }
     {
-      auto rr = row("MIC", 58).reduced(0, 3);
+      auto rr = row("MIC", 86).reduced(0, 3);
       micButton.setBounds(rr.removeFromTop(25));
       rr.removeFromTop(2);
       auto l2 = rr.removeFromTop(25);
       smallLabels.add({"DUCK", l2.removeFromLeft(52)});
       duckControl.setBounds(l2);
-    }
-    {
-      static const char *keyHints[] = {
-          "No global shortcuts.",
-          "Control + Option + R = record / stop.  Control + Option + P = pause.",
-          "Command + Option + R = record / stop.  Command + Option + P = pause.",
-          "F13 = record / stop.  F14 = pause.  (Work when minimised.)"};
-      auto rr = row("SHORTCUTS", 52).reduced(0, 4);
-      keysControl.setBounds(rr.removeFromTop(28));
       rr.removeFromTop(3);
-      rowHints.add({keyHints[juce::jlimit(0, 3, processorRef.getQuickEdits().hotkeys)], rr});
+      auto l3 = rr.removeFromTop(24);
+      smallLabels.add({"GAIN", l3.removeFromLeft(52)});
+      micGainValueArea = l3.removeFromRight(62);
+      micGainSlider.setBounds(l3);
     }
   } else if (page == kLayersPage) { // layers + text on one page
     auto tight = [](juce::Rectangle<int> rr) { return rr.reduced(0, 7); };
@@ -3046,6 +3082,17 @@ void DawCastEditor::layoutContent() {
       rowHints.add({"On: also collects the full screen, camera, voice and mouse path, so you can reframe the take later. "
                     "Presets for long takes and tutorials turn it on.",
                     rr});
+    }
+    {
+      static const char *keyHints[] = {
+          "No global shortcuts.",
+          "Control + Option + R = record / stop.  Control + Option + P = pause.",
+          "Command + Option + R = record / stop.  Command + Option + P = pause.",
+          "F13 = record / stop.  F14 = pause.  (Work when minimised.)"};
+      auto rr = row("SHORTCUTS", 52).reduced(0, 4);
+      keysControl.setBounds(rr.removeFromTop(28));
+      rr.removeFromTop(3);
+      rowHints.add({keyHints[juce::jlimit(0, 3, processorRef.getQuickEdits().hotkeys)], rr});
     }
   }
 }

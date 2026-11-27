@@ -872,7 +872,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       muxSettings.pip.safeTop = bz.top;
       muxSettings.pip.safeBottom = bz.bottom;
       muxSettings.pip.safeLeft = bz.left;
-      muxSettings.pip.safeRight = bz.right;
+      muxSettings.pip.safeRight = muxSettings.pip.corner >= 2 ? bz.rightFor(1.0, 1.0) : bz.right; // low: clear of the button rail
     }
     recordingPip = muxSettings.pip.enabled;
     recordingFromCamera = fromCamera;

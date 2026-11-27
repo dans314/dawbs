@@ -1,4 +1,12 @@
-# DawBS v0.6.0 — test list
+# DawBS v0.6.1 — test list
+
+## New in v0.6.1: check first
+
+1. **MIC → GAIN** (Record page, under DUCK): drag it, record a few words, and check your voice is louder / quieter in the take. Double-click resets to 0 dB. Works for both a DAW track (sidechain) and an audio input.
+2. **SHORTCUTS** is now at the bottom of the EXTRA tab. Pick Ctrl+Opt and check Control + Option + R still starts a take.
+3. **Preview column text** is bigger: the hint under LIVE PREVIEW, OUTPUT's size / FPS / codec / POST TO lines, and the REC / BIGGER PREVIEW links. Nothing should overlap.
+4. **Safe zones:** Export → POST TO → each vertical app. The dashed box should look centred, with a notch at the lower right where the buttons are. Put the camera bubble top-right: it sits as close to the right edge as a top-left bubble does to the left. Bottom-right: it stays clear of the buttons.
+5. **BIGGER PREVIEW → SIZE S / M / L.** L gives the output two thirds of the window. Close and reopen: it remembers. The window should open taller than before.
 
 ## New in v0.6.0: check first
 

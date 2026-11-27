@@ -280,9 +280,11 @@ class TextLink : public juce::Button {
 public:
   explicit TextLink(const juce::String &text, bool onDark = false);
   void paintButton(juce::Graphics &, bool highlighted, bool down) override;
+  void setFontSize(float px) { fontSize = px; repaint(); }
 
 private:
   bool onDark;
+  float fontSize = 15.0f;
 };
 
 } // namespace dawcast::ui

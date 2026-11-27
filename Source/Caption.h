@@ -111,10 +111,12 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
 
   const float W = (float)outW, H = (float)outH;
   const bool safe = zone.active();
+  // Two passes: first with the side margins; if the text then reaches down
+  // into the app's button rail (right edge, lower part), lay out again
+  // clear of it. Centred text stays centred on the frame (same margin both sides).
+  for (int railPass = 0; railPass < 2; ++railPass) {
   float leftM = safe ? W * (float)zone.left : W * 0.07f;
-  float rightM = safe ? W * (float)zone.right : W * 0.07f;
-  // Centred text stays centred on the FRAME (the apps' zones are lopsided:
-  // more is covered on the right), so use the bigger margin on both sides.
+  float rightM = safe ? W * (float)(railPass ? std::max(zone.right, zone.rail) : zone.right) : W * 0.07f;
   if (safe && st.align == 1)
     leftM = rightM = juce::jmax(leftM, rightM);
   const float topM = safe ? H * (float)zone.top : 0.0f;
@@ -161,6 +163,9 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
   // safe zone it is then kept inside it (Top / Bottom = its edges).
   float boxY = safe ? juce::jlimit(topM, juce::jmax(topM, H - bottomM - boxH), st.posY * H - boxH * 0.5f)
                     : juce::jlimit(0.0f, juce::jmax(0.0f, H - boxH), st.posY * H - boxH * 0.5f);
+  if (railPass == 0 && safe && zone.rail > zone.right && (boxY + boxH) / H > zone.railTop &&
+      boxX + boxW > W * (1.0f - (float)zone.rail))
+    continue; // under the buttons: again, clear of the rail
   const float dx = boxX + pad - textBounds.getX();
   const float dy = boxY + pad - textBounds.getY();
   ga.moveRangeOfGlyphs(0, -1, dx, dy);
@@ -219,6 +224,8 @@ inline void drawCaption(juce::Graphics &g, juce::Rectangle<float> area,
   }
   g.setColour(juce::Colour(st.colour));
   g.fillPath(glyphs);
+  return;
+  } // railPass
 }
 
 /** Words in a caption, counted the way drawCaption's word pop counts them. */
@@ -254,8 +261,8 @@ inline void drawWatermark(juce::Graphics &g, juce::Rectangle<float> area, int ou
   const bool right = corner == 1 || corner == 3, low = corner == 2 || corner == 3;
   float x = right ? W - unit * 0.05f - totalW : unit * 0.05f;
   float y = low ? H * (tall ? 0.76f : 0.94f) - rowH : H * (tall ? 0.06f : 0.05f);
-  if (zone.active()) { // inside the app's safe area
-    x = right ? W * (1.0f - (float)zone.right) - totalW : W * (float)zone.left;
+  if (zone.active()) { // inside the app's safe area (low right: clear of the button rail)
+    x = right ? W * (1.0f - (float)(low ? zone.rightFor(1.0, 1.0) : zone.right)) - totalW : W * (float)zone.left;
     y = low ? H * (1.0f - (float)zone.bottom) - rowH : H * (float)zone.top;
   }
   if (posX >= 0.0f && posY >= 0.0f) { // dragged: centred there, kept on the frame

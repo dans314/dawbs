@@ -1,6 +1,6 @@
 # DawBS Manual
 
-**Version 0.6.0** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
+**Version 0.6.1** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
 
 DawBS records your DAW's screen, master audio and (if you want) your voice straight into clips that are ready to post: TikTok, Instagram Reels and posts, YouTube Shorts and regular YouTube. Put it on your master channel, press record, and you get a finished video, with no screen recorder, virtual audio device or routing.
 
@@ -60,7 +60,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 
 1. Rescan plug-ins in your DAW.
 2. Put **DawBS** on the **master channel**, as the last plug-in.
-3. Open its window. The footer should read **v0.6.0** and the dot on the right turns to **READY** once the recorder is running.
+3. Open its window. The footer should read **v0.6.1** and the dot on the right turns to **READY** once the recorder is running.
 4. The first time you record, macOS asks for **Screen Recording** permission for *DawBSRecorder*. Allow it in System Settings → Privacy & Security → Screen Recording, then press record again.
 
 ## 3. Your first clip in one minute
@@ -85,7 +85,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
   - *Freeze* keeps the last picture.
   - *Off* hides it.
   - Freeze and Off stop the preview capture during the take, which saves CPU and memory.
-- **BIGGER PREVIEW** opens both previews in a big window you can resize.
+- **BIGGER PREVIEW** opens both previews in a big window you can resize. **SIZE S / M / L** at the top gives the output a third, half or two thirds of the window (DawBS remembers it). For a 9:16 output, make the window taller too: its height is what limits it.
 - **OUTPUT** is the finished frame: crop, camera bubble, visualizer, text and watermark. You can **drag the bubble, the text, the visual and the watermark** right on it. Next to it are the size, fps, codec and bitrate, where the clip is going, and status notes.
 
 **Middle band**
@@ -155,19 +155,14 @@ Hover over almost any control for a short explanation.
   4. Keep the vocal track out of the master itself, for example by sending its output to an unused output. Otherwise your voice is in the master too, gets ducked along with the music, and is heard twice in the take.
 - **An audio input.** For a mic that's plugged in but has no track. Pick your audio interface, then the exact input your mic is on, for example *Input 2*. Devices with one input show no submenu. *Inputs 1 + 2 mixed* sums the first two. The mic opens only while you record, and the first time macOS asks for **Microphone** permission for *DawBSRecorder*.
 - **Off.**
-- **Voice level:** −6, 0, +6 or +12 dB.
 - **DUCK** is sidechain ducking. While you talk, the master drops so your voice is clear. When you stop, it comes back within about half a second. A short pause between words doesn't bring it back.
   - **Off:** no ducking.
   - **Light:** −6 dB.
   - **Medium:** −12 dB (the default).
   - **Heavy:** −18 dB, for talking over loud mixes.
+- **GAIN** sets your voice's level in the recording, from −24 to +24 dB. Turn it up for a quiet mic, down if your voice is too loud over the track. Double-click for 0 dB.
 - Your voice is in every file the take makes, and only the recording is ducked. What you hear in your DAW doesn't change, and quiet room noise doesn't trigger the ducking.
 - Wear headphones, or the mic picks up your speakers.
-
-**SHORTCUTS:** global keys that work in any app, even with the DawBS window closed.
-- **Ctrl+Opt:** R records or stops, P pauses.
-- **Cmd+Opt:** R records or stops, P pauses.
-- **F13/F14:** F13 records or stops, F14 pauses.
 
 ## 6. LAYERS page
 
@@ -226,6 +221,7 @@ The bubble always stays clear of the app buttons for the platform picked in POST
 **POST TO:** where the clip is going.
 - The choices are TikTok, Instagram Reel, YouTube Shorts, Instagram Story, Instagram post (4:5), YouTube video (16:9), Any vertical app, or **All 3**. All 3 gives one finished file each for TikTok, Reels and Shorts from a single take.
 - Your pick sets the right shape and keeps text, the watermark and the bubble out from under the app's buttons and captions.
+- The dashed line in the output preview is the safe area. The sides are the same on the left and right; the notch in its lower right is the app's like / comment / share buttons. Centred text stays centred and narrows where it would reach the buttons. A bubble in a top corner sits as close to the edge on the right as on the left; in a bottom-right corner it stays clear of the buttons.
 
 **NAME:**
 - Leave it empty and files are named after your DAW project and tempo, for example `Night Drive 140BPM - DAWBS.mp4`. DawBS reads the project name from the DAW's window title, the files it has open, or Spotlight.
@@ -293,6 +289,11 @@ The line under it estimates MB per minute for your settings.
 - Saves the full screen, the camera (if the bubble is on), your voice (if MIC is an audio input) and the mouse path, next to the take. See [Files](#13-files-names-folders-types-and-sizes).
 - Costs about 20–55 MB a minute more, depending on size and quality.
 
+**SHORTCUTS:** global keys that work in any app, even with the DawBS window closed.
+- **Ctrl+Opt:** R records or stops, P pauses.
+- **Cmd+Opt:** R records or stops, P pauses.
+- **F13/F14:** F13 records or stops, F14 pauses.
+
 ## 9. Presets
 
 ![The PRESETS panel: hover a preset to see everything it sets](docs/images/presets.jpg)
@@ -346,7 +347,7 @@ Saved marks and your skin live in `~/Library/Application Support/DawBS/DawBS.set
 
 ## 12. Shortcuts and starting with the DAW
 
-- **Global shortcuts** (RECORD → SHORTCUTS) work in any app, even with DawBS minimised. The count-in applies to them too.
+- **Global shortcuts** (EXTRA → SHORTCUTS) work in any app, even with DawBS minimised. The count-in applies to them too.
 - **DAW SYNC** (RECORD → START) starts a take when you press play and stops it when you stop.
 - Pressing record during a count-in cancels it.
 

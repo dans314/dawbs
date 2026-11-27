@@ -5,10 +5,13 @@
 //
 // Text, watermark and the overlay bubble are kept inside the safe area so
 // nothing important ends up under the app's buttons once it's uploaded.
-// Numbers are fractions of a 1080 x 1920 frame:
-//   TikTok  108 px top, 320 px bottom, 60 px left, 120 px right
-//   Reels   14% top, 35% bottom, 6% each side      (Meta's Reels guide)
-//   Shorts  15% top, 35% bottom, 4% left, 18% right
+// Numbers are fractions of a 1080 x 1920 frame. The sides are the same on
+// both edges; the like / comment / share buttons are a separate "rail" down
+// the right edge that only starts part-way down (v0.6.1: before, the whole
+// right edge got the rail's margin, which put the guide off centre).
+//   TikTok  108 px top, 320 px bottom, 60 px sides, rail 140 px from 44 % down
+//   Reels   14% top, 35% bottom, 6% sides (Meta's Reels guide), rail 13% from 52% down
+//   Shorts  15% top, 35% bottom, 48 px sides, rail 192 px from 45% down
 //   Universal = the strictest edge of all three, so one file works everywhere.
 //   Instagram post: the profile grid previews a centred 3:4 crop.
 //   Instagram Story: ~250 px top and bottom (profile / progress, reply bar).
@@ -39,7 +42,15 @@ inline int platformShape(int p) noexcept {
 
 struct SafeZone {
   double top = 0.0, bottom = 0.0, left = 0.0, right = 0.0; ///< fractions of H / W
+  /** The app's button rail on the right: `rail` wide (fraction of W), from
+   *  `railTop` (fraction of H) down to the bottom. 0 = none. */
+  double rail = 0.0, railTop = 1.0;
   bool active() const noexcept { return top > 0.0 || bottom > 0.0 || left > 0.0 || right > 0.0; }
+  /** Right margin for something spanning y0..y1 (fractions of H). */
+  double rightFor(double y0, double y1) const noexcept {
+    (void)y0;
+    return y1 > railTop ? std::max(right, rail) : right;
+  }
 };
 
 /** 9:16-style formats are the only ones the apps cover with UI. */
@@ -62,13 +73,13 @@ inline SafeZone safeZoneFor(int platform, int w, int h) noexcept {
     return {250.0 / 1920.0, 250.0 / 1920.0, 0.06, 0.06};
   switch (platform) {
   case kTikTok:
-    return {108.0 / 1920.0, 320.0 / 1920.0, 60.0 / 1080.0, 120.0 / 1080.0};
+    return {108.0 / 1920.0, 320.0 / 1920.0, 60.0 / 1080.0, 60.0 / 1080.0, 140.0 / 1080.0, 0.44};
   case kReels:
-    return {0.14, 0.35, 0.06, 0.06};
+    return {0.14, 0.35, 0.06, 0.06, 0.13, 0.52};
   case kShorts:
-    return {0.15, 0.35, 0.04, 0.18};
+    return {0.15, 0.35, 48.0 / 1080.0, 48.0 / 1080.0, 192.0 / 1080.0, 0.45};
   default: // universal (and "all apps" master): strictest edges of the three
-    return {0.15, 0.35, 0.06, 0.18};
+    return {0.15, 0.35, 0.06, 0.06, 192.0 / 1080.0, 0.44};
   }
 }
 

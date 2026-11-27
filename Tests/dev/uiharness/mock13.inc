@@ -250,3 +250,47 @@ static void visMock() {
       f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img.rescaled(W / 3, H / 3), os);
     }
 }
+// v0.6.1 tweaks: mic gain, bigger preview-column text, safe zones
+static void v061Mock() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  juce::File("/tmp/v061").createDirectory();
+  dawcast::BrandKit kit; kit.name = "Otis Kanno"; kit.tagline = "African Electronic Music"; kit.handle = "@otiskanno";
+  dawcast::storeBrandKits({kit});
+  { // the user's setup: Follow, camera TR, Vinyl, lower third, any vertical app, Record page with MIC
+    DawCastProcessor p; prep(p, daw, cam); p.followMouse = true; p.setCrop(0.5, 0.5, 0.6); p.pipCorner = 1;
+    auto q = p.getQuickEdits(); q.micSource = 1; q.micDevice = "Scarlett 4i4 USB"; q.micChannel = 1; q.micGainDb = 4.5f;
+    q.visStyle = dawcast::kVisVinyl; q.brandKit = "Otis Kanno"; q.lowerThird = true; q.cursorHighlight = true; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(4, false); ed.applyTheme(); ed.updateExtraControls(); ed.refreshPreview(); ed.setPage(0);
+    snapAfter(ed, p, "/tmp/v061/1_main_record.png", {});
+  }
+  // safe zones: each vertical app, caption at the bottom, bubble bottom-right, @handle bottom-right
+  const int plats[] = {dawcast::kUniversal, dawcast::kTikTok, dawcast::kReels, dawcast::kShorts};
+  const char *names[] = {"any", "tiktok", "reels", "shorts"};
+  juce::Image sheet(juce::Image::ARGB, 4 * 300 + 50, 560, true);
+  { juce::Graphics sg(sheet); sg.fillAll(juce::Colours::white); }
+  for (int i = 0; i < 4; ++i) {
+    DawCastProcessor p; prep(p, daw, cam); p.followMouse = true; p.setCrop(0.5, 0.5, 0.6); p.pipCorner = 3;
+    auto q = p.getQuickEdits(); q.platform = plats[i];
+    q.watermarkText = "@otiskanno"; q.watermarkCorner = 1; p.setQuickEdits(q);
+    p.setOverlayText("new beat in progress"); { auto ts = p.getTextStyle(); ts.posY = 0.9f; p.setTextStyle(ts); }
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.refreshPreview(); ed.setPage(0);
+    for (int k = 0; k < 40; ++k) ed.timerCallback();
+    ed.slowUpdate();
+    auto &out = ed.outputPreview; out.setSize(290, 516); out.setShowGuides(true);
+    auto img = out.createComponentSnapshot(out.getLocalBounds(), true, 1.0f);
+    juce::Graphics sg(sheet); sg.drawImageAt(img, 10 + i * 300, 10);
+    sg.setColour(juce::Colours::black); sg.setFont(18.0f);
+    sg.drawText(juce::String(names[i]).toUpperCase(), 10 + i * 300, 530, 290, 24, juce::Justification::centred);
+  }
+  { juce::File f("/tmp/v061/2_safe_zones.png"); f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(sheet, os); }
+  dawcast::storeBrandKits({});
+}
+static void v061Extra() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  DawCastProcessor p; prep(p, daw, cam); p.followMouse = true; p.setCrop(0.5, 0.5, 0.6);
+  auto q = p.getQuickEdits(); q.hotkeys = 1; p.setQuickEdits(q);
+  DawCastEditor ed(p); dawcast::ui::applySkin(4, false); ed.applyTheme(); ed.updateExtraControls(); ed.refreshPreview(); ed.setPage(DawCastEditor::kExtraPage);
+  snapAfter(ed, p, "/tmp/v061/4_extra_shortcuts.png", {});
+}
