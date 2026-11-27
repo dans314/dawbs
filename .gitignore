@@ -47,3 +47,5 @@ coverage-report/
 # macOS AppleDouble files (external drives)
 ._*
 .DS_Store
+build-log.txt
+logs/

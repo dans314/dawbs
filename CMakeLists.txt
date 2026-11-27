@@ -203,7 +203,7 @@ endif()
 # 配布ビルド（DAWCAST_EMBED_FFMPEG=ON）は CI で別途署名するため影響なし。
 if(NOT DAWCAST_EMBED_FFMPEG)
     # ビルド時は ad-hoc 署名（パスワード不要）。
-    # TCC が必要な "DawCast Dev" 署名は make install 時に実施する。
+    # The "DawBS Dev" signature that Screen Recording permission needs is applied by mac/Build DawBS.command.
     set_target_properties(DawCastRecorder PROPERTIES
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
         XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Manual"
@@ -216,7 +216,7 @@ add_dependencies(DawCastPlugin_AU DawCastRecorder)
 
 add_custom_command(TARGET DawCastPlugin_VST3 POST_BUILD
     # DawCastRecorder.app を VST3 ビルドアーティファクトに同梱する。
-    # make install がここからコピーするため、インストール・署名は行わない。
+    # mac/Build DawBS.command copies from here, then signs and installs.
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:DawCastPlugin_VST3>/../Resources/DawBSRecorder.app"
     COMMAND /usr/bin/rsync -a --delete --checksum
@@ -253,7 +253,7 @@ add_custom_command(TARGET DawCastPlugin_CLAP POST_BUILD
 # ─── パッケージング: DawCastRecorder.app を AU バンドルに同梱 ────
 add_custom_command(TARGET DawCastPlugin_AU POST_BUILD
     # DawCastRecorder.app を AU ビルドアーティファクトに同梱する。
-    # make install がここからコピーするため、インストール・署名は行わない。
+    # mac/Build DawBS.command copies from here, then signs and installs.
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:DawCastPlugin_AU>/../Resources/DawBSRecorder.app"
     COMMAND /usr/bin/rsync -a --delete --checksum
@@ -262,54 +262,3 @@ add_custom_command(TARGET DawCastPlugin_AU POST_BUILD
     COMMENT "Embedding DawCastRecorder.app into AU build artifact"
     VERBATIM
 )
-
-# ─── Unit Tests ───────────────────────────────────────────────
-
-include(FetchContent)
-FetchContent_Declare(
-    Catch2
-    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-    GIT_TAG        v3.7.1
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(Catch2)
-
-enable_testing()
-include(CTest)
-
-juce_add_console_app(DawCastTests PRODUCT_NAME "DawCastTests")
-target_sources(DawCastTests PRIVATE
-    Source/DSP/AudioRingBuffer.cpp
-    Source/DSP/IPCClient.cpp
-    Source/DSP/RecorderAppLauncher.cpp
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp
-    Source/UI/Widgets.cpp
-    Source/UI/TextStylePanel.cpp
-    Source/HostInfo.mm
-    # Tests/TestAudioRingBuffer.cpp  # 追加予定
-)
-target_compile_definitions(DawCastTests PRIVATE
-    JUCE_USE_CURL=0
-    JUCE_WEB_BROWSER=0
-    JucePlugin_Name="DawBS"
-    JucePlugin_VersionString="0.1.1"
-)
-target_include_directories(DawCastTests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source
-)
-target_link_libraries(DawCastTests
-    PRIVATE
-        Catch2::Catch2WithMain
-        juce::juce_audio_utils
-        juce::juce_recommended_config_flags
-)
-
-# ── Coverage instrumentation (llvm source-based) ──
-target_compile_options(DawCastTests PRIVATE
-    -fprofile-instr-generate -fcoverage-mapping)
-target_link_options(DawCastTests PRIVATE
-    -fprofile-instr-generate -fcoverage-mapping)
-
-include(Catch)
-catch_discover_tests(DawCastTests DISCOVERY_MODE PRE_TEST)

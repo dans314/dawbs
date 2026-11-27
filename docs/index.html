@@ -115,6 +115,14 @@
   .chips li.nocam { border-style: dashed; }
   .legend { font-size: 15px; color: #3d5a59; margin-top: 14px; }
 
+  .built { padding: 40px 0 20px; }
+  .built .cols { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 48px; align-items: start; }
+  .built .cols > p { margin: 0; max-width: var(--measure); font-size: 19px; }
+  .built .label { font: italic 800 22px var(--display); text-transform: uppercase; color: var(--tide); margin: 0 0 8px; }
+  .built ul { margin: 0; padding: 0; list-style: none; }
+  .built li { padding: 6px 0 6px 18px; border-left: 3px solid var(--haint); margin-bottom: 6px; }
+  .built .also { margin: 30px 0 0; font-size: 16px; color: #3d5a59; }
+
   .start { background: var(--haint); padding: 84px 0; margin-top: 60px; }
   .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; margin: 34px 0 0; padding: 0; list-style: none; counter-reset: s; }
   .steps li { counter-increment: s; }
@@ -131,7 +139,7 @@
 
   @media (max-width: 860px) {
     .hero, .how .wrap { grid-template-columns: 1fr; }
-    .grid, .steps { grid-template-columns: 1fr; }
+    .grid, .steps, .built .cols { grid-template-columns: 1fr; }
     .more { columns: 1; }
     nav ul { gap: 16px; }
     nav ul li.opt { display: none; }
@@ -147,6 +155,7 @@
       <li><a href="#get">Get it</a></li>
       <li class="opt"><a href="#features">Features</a></li>
       <li class="opt"><a href="#presets">Presets</a></li>
+      <li class="opt"><a href="#built-on">Built on</a></li>
       <li><a href="DawBS-Manual.pdf">Manual</a></li>
       <li><a href="https://github.com/dans314/dawbs">Source</a></li>
     </ul>
@@ -185,7 +194,7 @@
   <div class="wrap">
     <h2>How it works</h2>
     <div>
-      <p>DawCast showed you could record a DAW from inside the DAW. DawBS builds on it for people who post: framing, layers and files made for the apps.</p>
+      <p>DawBS lives on your master channel and hands the recording to its own little recorder app. You set it up once, press record, and get a clip shaped, framed and layered for the app it's going to.</p>
       <dl>
         <dt>On the master</dt><dd>The plug-in hears exactly what your DAW plays. No virtual audio device, no routing.</dd>
         <dt>Its own recorder</dt><dd>A helper app captures the screen with ScreenCaptureKit and encodes on the Mac's hardware. If it trips, your session doesn't.</dd>
@@ -244,11 +253,32 @@
   </div>
 </section>
 
+<section class="built" id="built-on">
+  <div class="wrap">
+    <h2>Built on DawCast</h2>
+    <div class="cols">
+      <p>DawBS started as a fork of <a href="https://github.com/auditive-tokyo/DawCast">DawCast</a> by auditive-tokyo, a free plug-in that records a DAW's master audio and screen from inside the DAW. Its foundation is still underneath: the plug-in plus a separate recorder app, the shared-memory audio link, ScreenCaptureKit capture, and the FFmpeg muxer.</p>
+      <div>
+        <p class="label">What DawBS adds</p>
+        <ul>
+          <li>Social formats, app safe areas and one file per app</li>
+          <li>Focus, Follow and Fit framing, mouse highlight, crop</li>
+          <li>Camera / image / video bubble, seven visuals, captions, watermark</li>
+          <li>H.265, MKV + MP4, size presets, WAV / FLAC / MP3</li>
+          <li>Presets, instant replay, undo from the DAW, saved marks</li>
+          <li>A redesigned window with ten skins</li>
+        </ul>
+      </div>
+    </div>
+    <p class="also">Also built with <a href="https://juce.com">JUCE</a>, <a href="https://ffmpeg.org">FFmpeg</a> and <a href="https://github.com/free-audio/clap-juce-extensions">clap-juce-extensions</a>, on Apple's ScreenCaptureKit and VideoToolbox.</p>
+  </div>
+</section>
+
 <section class="start" id="start">
   <div class="wrap">
     <h2>Get started</h2>
     <ol class="steps">
-      <li><h3>Build</h3><p>Install the tools once with <code>xcode-select --install</code> and <code>brew install cmake ffmpeg</code>. Then double-click <code>Build DawBS.command</code>.</p></li>
+      <li><h3>Build</h3><p>Install the tools once with <code>xcode-select --install</code> and <code>brew install cmake ffmpeg</code>. Then double-click <code>mac/Build DawBS.command</code> in the source.</p></li>
       <li><h3>Insert</h3><p>Rescan plug-ins and put DawBS last on your <b>master</b> channel. The footer reads v0.5.13 and turns READY.</p></li>
       <li><h3>Record</h3><p>Pick a preset, press the big button, and allow Screen Recording once. Your clip lands in <code>~/Movies/DawBS</code>.</p></li>
     </ol>
@@ -263,7 +293,7 @@
 
 <footer>
   <div class="wrap">
-    <p>DawBS is free software under the GNU GPL v3. It's a fork of <a href="https://github.com/auditive-tokyo/DawCast">DawCast</a> by auditive-tokyo and builds on <a href="https://juce.com">JUCE</a>, <a href="https://ffmpeg.org">FFmpeg</a> and <a href="https://github.com/free-audio/clap-juce-extensions">clap-juce-extensions</a>. Made by Otis Kanno.</p>
+    <p>DawBS is free software under the GNU GPL v3, the same licence as DawCast, which it's built on. Made by Otis Kanno.</p>
     <p>Something off? Send <code>~/Library/Logs/DawBS/plugin.log</code> and <code>recorder.log</code> with what you saw.</p>
   </div>
 </footer>

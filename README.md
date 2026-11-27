@@ -43,7 +43,7 @@ xcode-select --install
 brew install cmake ffmpeg     # FFmpeg 7.1+
 ```
 
-1. Double-click **Build DawBS.command**, or follow [BUILD-MAC.md](BUILD-MAC.md).
+1. Double-click **`mac/Build DawBS.command`**, or follow [BUILD-MAC.md](BUILD-MAC.md).
 2. Rescan plug-ins and put **DawBS** last on your **master** channel.
 3. Pick a preset (footer → PRESETS ▾) and press record. Allow Screen Recording for *DawBSRecorder* the first time.
 
@@ -53,8 +53,26 @@ Requires macOS 12.3+ on Apple Silicon.
 
 - [PROJECT_LOG.md](PROJECT_LOG.md): architecture, history and how everything is tested. Start here.
 - [TESTING.md](TESTING.md): what to check in each version.
-- [AGENT.md](AGENT.md): notes from the upstream DawCast project (in Japanese).
+- [Tests/README.md](Tests/README.md): the test programs.
 
-## Licence and credits
+## Built on
 
-GNU GPL v3. DawBS is a fork of [DawCast](https://github.com/auditive-tokyo/DawCast) by auditive-tokyo (its original README is kept as [README-DawCast.md](README-DawCast.md)). It's built with [JUCE](https://juce.com), [FFmpeg](https://ffmpeg.org) and [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions). Made by Otis Kanno.
+DawBS started as a fork of **[DawCast](https://github.com/auditive-tokyo/DawCast)** by auditive-tokyo, a GPL v3 plug-in that records a DAW's master audio and screen from inside the DAW. DawCast contributed the foundation:
+
+- the two-process design (plug-in plus a separate recorder app);
+- the shared-memory audio link;
+- ScreenCaptureKit capture;
+- the FFmpeg / VideoToolbox muxer.
+
+DawBS adds everything for posting:
+- social formats and app safe areas;
+- Focus / Follow / Fit framing;
+- layers (bubble, visuals, captions, watermark);
+- export options, presets, replay and undo;
+- the redesigned interface.
+
+It's also built with [JUCE](https://juce.com), [FFmpeg](https://ffmpeg.org) and [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions). Some internal names (such as the CMake targets `DawCastPlugin` / `DawCastRecorder`) still carry the original name.
+
+## Licence
+
+GNU GPL v3, the same as DawCast. Made by Otis Kanno.

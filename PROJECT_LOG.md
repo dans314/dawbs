@@ -13,7 +13,8 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 - It is a fork of **DawCast** by auditive-tokyo (GPLv3). The upstream remote is https://github.com/auditive-tokyo/dawcast.
 - The owner is Daniel Sanders (artist name **Otis Kanno**, @otiskanno). It's for personal use on his Mac.
 - **The user builds it himself.** He runs `Build DawBS.command` from `/Volumes/Mementos/DawBS/dawbs`.
-  - He declined computer use. Claude edits code in the cloud workspace, tests it on Linux with a JUCE harness, and ships a source tarball to the drive.
+  - The drive also has its own copy of the build script; the repo version is `mac/Build DawBS.command`, which builds whatever repo it sits in.
+- He declined computer use. Claude edits code in the cloud workspace, tests it on Linux with a JUCE harness, and ships a source tarball to the drive.
 - **His working style:**
   - Asks in batches.
   - Wants a **full mockup and a bug test before every build**.
@@ -29,7 +30,7 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 | Shipped tarballs | `/Volumes/Mementos/DawBS/dawbs-src-v0XYZ.tgz` |
 | Test checklist for the user | `TESTING.md` (repo root, also copied to `/Volumes/Mementos/DawBS/TESTING.md`) |
 | Build notes | `BUILD-MAC.md` |
-| Upstream architecture notes (Japanese) | `AGENT.md` |
+| Build / log scripts (in the repo) | `mac/Build DawBS.command`, `mac/Collect DawBS Logs.command` |
 | Logs on the Mac | `~/Library/Logs/DawBS/plugin.log`, `recorder.log` |
 | User prefs (skin, saved marks) | `~/Library/Application Support/DawBS/DawBS.settings` |
 | Default output folder | `~/Movies/DawBS` |
@@ -227,4 +228,4 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 
 **Manual:** `MANUAL.md` is the source, and `docs/DawBS-Manual.pdf` is rendered from it.
 - To rebuild the PDF: run `pandoc -f gfm` → HTML with the print CSS (cover, haint headings, Inter body), then `google-chrome --headless --print-to-pdf`. The build steps are in the session notes. Update the manual whenever features change.
-- `README.md` is DawBS's own; the original DawCast README is kept as `README-DawCast.md`.
+- `README.md` is DawBS's own, with a "Built on" section that credits DawCast. The upstream-only files (AGENT.md, the old README, Makefile, Sonar/CI configs, docs/compatibility.md, and the unused Catch2 test target in CMake) were removed on 2026-11-26; they're still in the git history.

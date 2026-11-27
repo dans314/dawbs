@@ -52,7 +52,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 ```
 
 **Build:**
-- Double-click **Build DawBS.command**. It builds the plug-in and recorder and installs them into `/Library/Audio/Plug-Ins`; it asks for your password.
+- Double-click **`mac/Build DawBS.command`** in the source folder. It builds the plug-in and recorder and installs them into `/Library/Audio/Plug-Ins`; it asks for your password.
 - The first time, it creates a "DawBS Dev" signing certificate so macOS remembers your Screen Recording permission between builds.
 - To build by hand instead, see `BUILD-MAC.md`.
 
