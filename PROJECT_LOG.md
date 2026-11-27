@@ -2,7 +2,7 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-26 · version v0.5.15 (on GitHub at commit e6226f5, and on the drive)_
+_Last updated: 2026-11-26 · version v0.5.15 (MIC moved to the Record page; drive has it, GitHub after the user runs the push script)_
 
 ---
 
@@ -25,7 +25,7 @@ _Last updated: 2026-11-26 · version v0.5.15 (on GitHub at commit e6226f5, and o
 
 **Backups:**
 - GitHub: https://github.com/dans314/dawbs (main).
-- Drive: `Mementos/DawBS/dawbs-src-v0515.tgz`. The tarball includes `.git`, so the full history is inside.
+- Drive: `Mementos/DawBS/dawbs-src-v0515b.tgz`. The tarball includes `.git`, so the full history is inside.
 - Drive: `Mementos/DawBS/backups/dawbs-v0512-before-v0513`.
 - Loose copies of this file, `TESTING.md` and the manual PDF next to them in `Mementos/DawBS`.
 
