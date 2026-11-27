@@ -25,7 +25,7 @@ _Last updated: 2026-11-26 · version v0.5.15 (MIC moved to the Record page; driv
 
 **Backups:**
 - GitHub: https://github.com/dans314/dawbs (main).
-- Drive: `Mementos/DawBS/dawbs-src-v0515b.tgz`. The tarball includes `.git`, so the full history is inside.
+- Drive: the newest `Mementos/DawBS/dawbs-src-v*.tgz`. The tarball includes `.git`, so the full history is inside.
 - Drive: `Mementos/DawBS/backups/dawbs-v0512-before-v0513`.
 - Loose copies of this file, `TESTING.md` and the manual PDF next to them in `Mementos/DawBS`.
 
