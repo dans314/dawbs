@@ -18,7 +18,6 @@ constexpr FormatInfo kFormats[] = {
     {DawCastProcessor::kLandscape, 16, 9, "16:9", "YouTube"},
 };
 constexpr int kQualities[] = {720, 1080, 1440, 2160};
-constexpr double kReplayOptions[] = {0.0, 30.0, 60.0, 120.0};
 constexpr double kTrimOptions[] = {0.0, 2.0, 5.0, 10.0};
 constexpr double kFadeOptions[] = {0.0, 0.5, 1.0, 2.0};
 constexpr int kCountdowns[] = {0, 3, 5, 10};
@@ -31,7 +30,7 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.5.13";
+const char *kVersion = "v0.5.14";
 
 int captureIndexFor(const juce::String &mode) {
   // Screen first (it's the default), then DAW, Window, Camera.
@@ -168,11 +167,6 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   recordButton.onClick = [this] { onRecordButton(); };
   content.addAndMakeVisible(recordButton);
   pauseLink.onClick = [this] {
-    if (processorRef.isReplayBuffering()) { // replay: this link stops the buffer
-      processorRef.setReplayArmed(false);
-      slowUpdate();
-      return;
-    }
     if (processorRef.isPaused())
       processorRef.resumeRecording();
     else
@@ -585,7 +579,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   updateFolderButton();
   wavTag.setToggleState(quick.exportWav, juce::dontSendNotification);
   wavTag.setTooltip("Saves the exact audio of each clip as a 24-bit WAV next to the video "
-                    "(also for replay and trimmed clips).");
+                    "(also for trimmed clips).");
   fullFileTag.setToggleState(quick.exportFullScreen, juce::dontSendNotification);
   fullFileTag.setTooltip("While Follow records the zoomed-in version, also save the whole screen "
                          "(Fit, no text) as its own file, for editing in post.");
@@ -640,6 +634,21 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
     });
   };
   content.addChildComponent(audioFormatControl);
+  // ── MIC: your voice over the track, with the track ducked while you talk
+  micButton.setTooltip("Record a microphone with the take, mixed over your master. Pick the mic and "
+                       "its level here; macOS asks for Microphone permission the first time.");
+  micButton.onClick = [this] { requestMenu(PendingMenu::Mic); };
+  content.addChildComponent(micButton);
+  duckControl.setSelectedIndex(juce::jlimit(0, 3, quick.micDuck));
+  duckControl.setTooltip("Sidechain ducking: while you talk, the master drops so your voice is clear, "
+                         "then comes back in about half a second when you stop.");
+  duckControl.setItemTooltips({"No ducking: voice and track at full level.",
+                               "Light: the track drops 6 dB while you talk.",
+                               "Medium: the track drops 12 dB while you talk (the usual choice).",
+                               "Heavy: the track drops 18 dB, for talking over loud mixes."});
+  duckControl.onChange = [this](int i) { editQuick([i](dawcast::QuickEdits &q) { q.micDuck = i; }); };
+  content.addChildComponent(duckControl);
+  updateMicButton();
   presetLink.setButtonText(juce::String::fromUTF8("PRESETS \xe2\x96\xbe"));
   presetLink.setTooltip("Ready-made setups for common ways of recording your DAW.");
   presetLink.onClick = [this] { showPresetMenu(); };
@@ -666,16 +675,6 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   cameraFileTag.onClick = [this] {
     editQuick([this](dawcast::QuickEdits &q) { q.exportCamera = cameraFileTag.getToggleState(); });
   };
-  replayControl.setSelectedIndex(0); // replay starts off every session
-  replayControl.setTooltip("Instant replay: tap the big button to start a background buffer, then "
-                           "tap it again whenever something good happens to save just the last "
-                           "30 s / 60 s / 2 min. STOP BUFFER under the button ends it.");
-  replayControl.onChange = [this](int i) {
-    if (processorRef.isReplayBuffering())
-      processorRef.setReplayArmed(false); // a new length starts with a fresh buffer
-    editQuick([i](dawcast::QuickEdits &q) { q.replaySeconds = kReplayOptions[juce::jlimit(0, 3, i)]; });
-    slowUpdate();
-  };
   trimControl.setSelectedIndex(indexOf(kTrimOptions, quick.trimLeadSeconds));
   trimControl.onChange = [this](int i) {
     editQuick([i](dawcast::QuickEdits &q) { q.trimLeadSeconds = kTrimOptions[i]; });
@@ -688,7 +687,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
            &visStyleControl, &visPositionControl, &visSwatches, &watermarkEditor, &logoButton,
            &watermarkCornerControl, &markSavedButton, &overlayEditor, &fontSelector, &styleButton, &placeControl,
            &fadeControl, &appsControl, &nameEditor,
-           &codecControl, &fpsControl, &sizeModeControl, &folderButton, &wavTag, &replayControl, &trimControl, &freeTag,
+           &codecControl, &fpsControl, &sizeModeControl, &folderButton, &wavTag, &trimControl, &freeTag,
            &freeWEditor, &freeHEditor, &drawLink, &cameraFileTag})
     content.addChildComponent(c);
   syncFormatButtons();
@@ -743,6 +742,8 @@ void DawCastEditor::setPage(int p) {
   groupTag.setVisible(exp);
   containerControl.setVisible(exp);
   audioFormatControl.setVisible(exp);
+  micButton.setVisible(exp);
+  duckControl.setVisible(exp);
   layerSnapTag.setVisible(lay);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
@@ -764,7 +765,7 @@ void DawCastEditor::setPage(int p) {
     c->setVisible(txt);
   fadeControl.setVisible(false); // fade in / out removed
   for (juce::Component *c : std::initializer_list<juce::Component *>{
-           &appsControl, &nameEditor, &codecControl, &fpsControl, &sizeModeControl, &folderButton, &replayControl,
+           &appsControl, &nameEditor, &codecControl, &fpsControl, &sizeModeControl, &folderButton,
            &trimControl})
     c->setVisible(exp);
   wavTag.setVisible(false); // replaced by the AUDIO format row
@@ -940,8 +941,9 @@ private:
   void layoutRows() {
     int y = 6;
     for (size_t i = 0; i < entries.size(); ++i) {
-      if (i == 0 || i == 1 || i == 11) {
-        headers.push_back({i == 0 ? "START HERE" : i == 1 ? "MORE SETUPS" : "NO CAMERA", y});
+      const bool noCamStart = entries[i].name.startsWith("Tutorial / bug report");
+      if (i == 0 || i == 1 || noCamStart) {
+        headers.push_back({i == 0 ? "START HERE" : noCamStart ? "NO CAMERA" : "MORE SETUPS", y});
         y += kHeadH + 2;
       }
       rows.push_back({0, y, kListW, kRowH});
@@ -1015,10 +1017,6 @@ juce::String DawCastEditor::presetDetails(int index) {
   l.add(juce::String::fromUTF8("\xe2\x80\xa2 Post to: ") + platformName(p.platform));
   l.add(juce::String::fromUTF8("\xe2\x80\xa2 Camera bubble: ") +
         (p.cameraBubble ? "on (pick a camera on Layers)" : "off"));
-  if (p.replay > 0)
-    l.add(juce::String::fromUTF8("\xe2\x80\xa2 Instant replay: last ") +
-          (p.replay >= 120 ? juce::String("2 min") : juce::String((int)p.replay) + " s") +
-          ". Tap to start the buffer, tap again to save");
   if (p.recPreview > 0)
     l.add(juce::String::fromUTF8("\xe2\x80\xa2 Live preview while recording: ") +
           (p.recPreview == 1 ? "frozen" : "off") + " (saves CPU)");
@@ -1076,7 +1074,7 @@ void DawCastEditor::applyPreset(int index) {
     q.exportCamera = p.cameraFile;
     q.groupFolder = p.folder;
     q.trimLeadSeconds = p.trim;
-    q.replaySeconds = p.replay;
+    q.replaySeconds = 0.0;
     q.visStyle = p.visStyle;
     q.platform = p.platform;
     q.recPreview = p.recPreview;
@@ -1123,9 +1121,10 @@ void DawCastEditor::syncControlsFromProcessor() {
   fpsControl.setSelectedIndex(q.fps == 30 ? 1 : 0);
   containerControl.setSelectedIndex(juce::jlimit(0, 2, q.container));
   audioFormatControl.setSelectedIndex(q.exportWav ? juce::jlimit(1, 3, q.audioFormat) : 0);
+  duckControl.setSelectedIndex(juce::jlimit(0, 3, q.micDuck));
+  updateMicButton();
   cameraFileTag.setToggleState(q.exportCamera, juce::dontSendNotification);
   groupTag.setToggleState(q.groupFolder, juce::dontSendNotification);
-  replayControl.setSelectedIndex(indexOf(kReplayOptions, q.replaySeconds));
   trimControl.setSelectedIndex(indexOf(kTrimOptions, q.trimLeadSeconds));
   layerSnapTag.setToggleState(q.layerSnap, juce::dontSendNotification);
   setPage(page); // shows / hides SPEED etc. and re-lays out
@@ -1313,16 +1312,6 @@ void DawCastEditor::onRecordButton() {
     slowUpdate();
     return;
   }
-  if (processorRef.isReplayBuffering()) {
-    processorRef.saveReplay();
-    slowUpdate();
-    return;
-  }
-  if (!processorRef.isRecording() && processorRef.getQuickEdits().replaySeconds > 0.0) {
-    processorRef.setReplayArmed(true); // replay on: this tap starts the buffer
-    slowUpdate();
-    return;
-  }
   if (processorRef.isRecording()) {
     processorRef.stopRecording();
     return;
@@ -1504,7 +1493,55 @@ void DawCastEditor::requestMenu(PendingMenu which) {
   processorRef.requestSources();
 }
 
+void DawCastEditor::updateMicButton() {
+  const auto q = processorRef.getQuickEdits();
+  juce::String t = q.micDevice.isEmpty() ? juce::String("MIC OFF") : q.micDevice.toUpperCase();
+  if (q.micDevice.isNotEmpty() && std::abs(q.micGainDb) > 0.01f)
+    t << "  (" << (q.micGainDb > 0 ? "+" : "") << juce::roundToInt(q.micGainDb) << " dB)";
+  micButton.setButtonText(t); // the button draws its own chevron
+  duckControl.setAlpha(q.micDevice.isEmpty() ? 0.5f : 1.0f);
+}
+
+void DawCastEditor::showMicMenu() {
+  const auto mics = processorRef.getMics();
+  const auto q = processorRef.getQuickEdits();
+  juce::PopupMenu menu, level;
+  menu.addSectionHeader("RECORD A MIC WITH THE TAKE");
+  menu.addItem(1, "Off", true, q.micDevice.isEmpty());
+  for (int i = 0; i < mics.size(); ++i)
+    menu.addItem(100 + i, mics[i], true, mics[i] == q.micDevice);
+  if (q.micDevice.isNotEmpty() && !mics.contains(q.micDevice))
+    menu.addItem(-1, q.micDevice + "  (not connected)", false, true);
+  if (mics.isEmpty())
+    menu.addItem(-1, "No microphones found", false);
+  static const float gains[] = {-6.0f, 0.0f, 6.0f, 12.0f};
+  for (int i = 0; i < 4; ++i)
+    level.addItem(200 + i, (gains[i] > 0 ? "+" : "") + juce::String((int)gains[i]) + " dB", true,
+                  std::abs(q.micGainDb - gains[i]) < 0.01f);
+  menu.addSeparator();
+  menu.addSubMenu("Mic level", level);
+  menu.setLookAndFeel(&getLookAndFeel());
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&micButton),
+                     [safe = juce::Component::SafePointer<DawCastEditor>(this), mics](int id) {
+                       if (safe == nullptr || id <= 0)
+                         return;
+                       safe->editQuick([&](dawcast::QuickEdits &qq) {
+                         if (id == 1)
+                           qq.micDevice = {};
+                         else if (id >= 100 && id < 200)
+                           qq.micDevice = mics[id - 100];
+                         else if (id >= 200)
+                           qq.micGainDb = gains[id - 200];
+                       });
+                       safe->updateMicButton();
+                     });
+}
+
 void DawCastEditor::showSourceMenu(PendingMenu which) {
+  if (which == PendingMenu::Mic) {
+    showMicMenu();
+    return;
+  }
   juce::Array<juce::var> windows, cameras;
   int serial = 0;
   processorRef.getSources(windows, cameras, serial);
@@ -1906,7 +1943,9 @@ void DawCastEditor::timerCallback() {
         followCrop.zoom = livePreview.getCrop().zoom;
         double ease = 0.09, dead = 0.2;
         dawcast::followParams(processorRef.getQuickEdits().followSpeed, ease, dead);
-        ease = 1.0 - (1.0 - ease) * (1.0 - ease); // preview steps at 30 fps, video at 60
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        ease = dawcast::followEaseFor(ease, lastFollowMs > 0.0 ? (nowMs - lastFollowMs) / 1000.0 : 1.0 / 30.0);
+        lastFollowMs = nowMs; // eased by real time, like the recorder
         const auto qc = processorRef.getQuickEdits();
         const dawcast::SourceCrop sc{qc.cropL, qc.cropT, qc.cropR, qc.cropB};
         followCrop = dawcast::followStep(followCrop, sc.mapX((m.x - area.getX()) / area.getWidth()),
@@ -1915,7 +1954,8 @@ void DawCastEditor::timerCallback() {
         livePreview.showCropPosition(followCrop);
         outputPreview.setSource(frame, followCrop);
         outputPreview.setCursor(qc.cursorHighlight, sc.mapX((m.x - area.getX()) / area.getWidth()),
-                                sc.mapY((m.y - area.getY()) / area.getHeight()));
+                                sc.mapY((m.y - area.getY()) / area.getHeight()),
+                                f.getWidth() / juce::jmax(1.0f, area.getWidth()));
         if (popout != nullptr) {
           popout->body.live.showCropPosition(followCrop);
           popout->body.out.setSource(frame, followCrop);
@@ -1964,7 +2004,6 @@ void DawCastEditor::timerCallback() {
 
 void DawCastEditor::slowUpdate() {
   const bool rec = processorRef.isRecording();
-  const bool replay = processorRef.isReplayBuffering();
   const bool stopping = processorRef.isStopping();
   const bool ready = processorRef.isRecorderReady();
   const bool pausedNow = processorRef.isPaused();
@@ -1973,13 +2012,11 @@ void DawCastEditor::slowUpdate() {
   const auto q = processorRef.getQuickEdits();
 
 
-  recordButton.setReplayMode(replay);
-  recordButton.setRecording((rec && !replay) || counting);
+  recordButton.setRecording(rec || counting);
   recordButton.setLiveState(rec && !stopping && !pausedNow && !counting, rec && pausedNow && !stopping);
   recordButton.setEnabled((rec && !stopping) || (ready && !rec));
   pauseLink.setVisible(rec && !stopping);
-  pauseLink.setButtonText(replay      ? juce::String::fromUTF8("\xe2\x96\xa0 STOP BUFFER")
-                          : pausedNow ? juce::String::fromUTF8("\xe2\x96\xb6 RESUME")
+  pauseLink.setButtonText(pausedNow ? juce::String::fromUTF8("\xe2\x96\xb6 RESUME")
                                       : juce::String::fromUTF8("\xe2\x9d\x9a\xe2\x9d\x9a PAUSE"));
 
   // Live preview while recording: Live / Freeze / Off (Freeze + Off stop the
@@ -2017,25 +2054,10 @@ void DawCastEditor::slowUpdate() {
     const auto left = (processorRef.getCountdownEndMs() - juce::Time::currentTimeMillis() + 999) / 1000;
     newTime = juce::String(juce::jmax<juce::int64>(1, left));
   } else {
-    if (replay) { // how much is in the buffer: "0:12 / 0:30"
-      auto mmss = [](juce::int64 s) {
-        return juce::String(s / 60) + ":" + juce::String(s % 60).paddedLeft('0', 2);
-      };
-      const auto cap = (juce::int64)q.replaySeconds;
-      newTime = mmss(juce::jmin(cap, processorRef.getElapsedMs() / 1000)) + " / " + mmss(cap);
-    } else {
-      newTime = rec ? formatElapsed(processorRef.getElapsedMs()) : juce::String("00:00:00");
-    }
+    newTime = rec ? formatElapsed(processorRef.getElapsedMs()) : juce::String("00:00:00");
   }
   const juce::String newHint = counting   ? juce::String("GET READY / TAP TO CANCEL")
                                : stopping ? juce::String("FINISHING...")
-                               : replay   ? (processorRef.getElapsedMs() < 3000
-                                                 ? juce::String("BUFFER FILLING...")
-                                                 : "TAP TO SAVE THE LAST " +
-                                                       juce::String((int)juce::jmin<juce::int64>(
-                                                           (juce::int64)q.replaySeconds,
-                                                           processorRef.getElapsedMs() / 1000)) + "S")
-                               : (!rec && q.replaySeconds > 0.0 && ready) ? juce::String("TAP TO START REPLAY")
                                : pausedNow ? juce::String("PAUSED")
                                : rec       ? juce::String("TAP TO STOP")
                                : ready     ? juce::String(q.followDaw ? "PRESS PLAY OR TAP" : "TAP TO RECORD")
@@ -2057,7 +2079,7 @@ void DawCastEditor::slowUpdate() {
   }
   showTakeLink.setVisible(!rec && !isErr && processorRef.getLastTake().existsAsFile());
 
-  // Settings are locked during a take / while the replay buffer runs.
+  // Settings are locked during a take.
   const bool lock = rec || counting;
   const bool cameraMain = processorRef.getCaptureMode() == "camera";
   int w = 1080, h = 1920;
@@ -2072,7 +2094,7 @@ void DawCastEditor::slowUpdate() {
            &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
            &logoButton, &markSavedButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
            &fadeControl, &countdownControl, &nameEditor,
-           &wavTag, &fullFileTag, &groupTag, &highlightTag, &layerSnapTag, &audioFormatControl, &presetLink})
+           &wavTag, &fullFileTag, &groupTag, &highlightTag, &layerSnapTag, &audioFormatControl, &presetLink, &micButton, &duckControl})
     c->setEnabled(!lock);
   const bool cropEditable = processorRef.getFramingFill() && !processorRef.getFollowMouse();
   cropXSlider.setEnabled(!lock && cropEditable);
@@ -2082,8 +2104,7 @@ void DawCastEditor::slowUpdate() {
   cropYSlider.setEnabled(!lock && cropEditable);
   snapTag.setEnabled(!lock && processorRef.getFramingFill());
   appsControl.setEnabled(!lock);
-  replayControl.setEnabled(!rec || replay);
-  followDawTag.setEnabled(!lock && q.replaySeconds <= 0.0);
+  followDawTag.setEnabled(!lock);
   sourceDetail.setEnabled(!lock && captureControl.getSelectedIndex() != 1); // DAW has no menu
   const bool overlayOn = processorRef.getPipEnabled();
   overlayShapeControl.setEnabled(!lock && overlayOn);
@@ -2259,7 +2280,6 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
     const bool rec = processorRef.isRecording();
     const bool ready = processorRef.isRecorderReady();
     const juce::String state = processorRef.isStopping()          ? "FINISHING"
-                               : processorRef.isReplayBuffering() ? "BUFFERING"
                                : processorRef.isPaused()          ? "PAUSED"
                                : counting                         ? "COUNTDOWN"
                                : rec                              ? "REC"
@@ -2552,17 +2572,19 @@ void DawCastEditor::layoutContent() {
     fpsControl.setBounds(centreRow(row("FPS", 40), 26));
     audioFormatControl.setBounds(centreRow(row("AUDIO", 40), 26));
     {
+      auto rr = row("MIC", 70).reduced(0, 6);
+      micButton.setBounds(rr.removeFromTop(28));
+      rr.removeFromTop(4);
+      auto l2 = rr.removeFromTop(26);
+      smallLabels.add({"DUCK", l2.removeFromLeft(52)});
+      duckControl.setBounds(l2);
+    }
+    {
       auto rr = centreRow(row("ADDITIONAL EXPORTS", 46), 26);
       const int half = (rr.getWidth() - 6) / 2;
       cameraFileTag.setBounds(rr.removeFromLeft(half));
       rr.removeFromLeft(6);
       groupTag.setBounds(rr);
-    }
-    {
-      auto rr = row("REPLAY", 54).reduced(0, 6);
-      replayControl.setBounds(rr.removeFromTop(26));
-      rr.removeFromTop(2);
-      rowHints.add({"Tap record to start, tap again to save.", rr});
     }
     {
       auto rr = row("TRIM", 54).reduced(0, 6);

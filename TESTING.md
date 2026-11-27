@@ -1,4 +1,22 @@
-# DawBS v0.5.13 — test list
+# DawBS v0.5.14 — test list
+
+## New in v0.5.14: check first
+
+1. **Follow keeps up with the mouse.**
+   - **The cause:** the frame used to trail the mouse by about 1.5 s. While the screen was still, macOS sent only about 10 frames a second, and the frame moved one small step per frame.
+   - **The fix:** it now moves by real time, and DawBS keeps frames coming at the full rate while the frame is catching up.
+   - **Speeds:** Slow settles in about 0.75 s, Medium (the default) in about 0.3 s, and Fast in about 0.15 s.
+   - **Dead zone:** the area where small mouse moves don't move the frame is also smaller.
+   - **To check:** record in Follow, flick the mouse across the screen and stop. The frame should land on it right away, in the video and in the output preview.
+2. **HIGHLIGHT MOUSE is cursor-sized.** The ring sits over the arrow and is just a little bigger than it, at any zoom.
+3. **MIC (Export page).**
+   - Pick your mic, record a take while you talk over a loud loop, and check the take: your voice should be on top, and the loop should drop while you talk (Medium is −12 dB) and come back about half a second after you stop.
+   - Try DUCK Off / Light / Heavy, and Mic level +6.
+   - The first take asks for Microphone permission for DawBSRecorder, and the orange mic dot should show only while recording.
+   - The voice is in the video, the WAV/FLAC/MP3, the full-screen file and the trimmed copy.
+   - Undo covers the mic settings too. Rebuild both parts: the recorder needs the new microphone permission.
+4. **Instant replay is removed.** The REPLAY row, the BUFFERING / STOP BUFFER states and the two replay presets are gone, so there are now 17 presets. The record button always records.
+
 
 ## New in v0.5.13: check first
 

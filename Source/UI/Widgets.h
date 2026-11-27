@@ -74,13 +74,11 @@ public:
   /** Live states get colour: red + blinking while recording, yellow +
    *  pulsing while paused. A count-in shows the plain stop icon. */
   void setLiveState(bool isRecordingLive, bool isPaused);
-  /** Instant-replay mode: the button saves the buffer (rewind icon). */
-  void setReplayMode(bool replay);
   void paintButton(juce::Graphics &, bool highlighted, bool down) override;
 
 private:
   void timerCallback() override;
-  bool recording = false, replayMode = false, live = false, paused = false;
+  bool recording = false, live = false, paused = false;
   float pulse = 0.0f;
   void updateTimer();
 };
@@ -134,9 +132,11 @@ public:
   /** Dragged layers snap their centre to a 12 x 12 grid (thirds, quarters, middle). */
   void setSnap(bool s) { snapLayers = s; }
   /** Follow + highlight: where the mouse is, as a fraction of the (cropped) source. */
-  void setCursor(bool show, double fx, double fy) {
-    if (show != cursorShown || std::abs(fx - cursorX) > 1e-4 || std::abs(fy - cursorY) > 1e-4) {
-      cursorShown = show; cursorX = fx; cursorY = fy; repaint();
+  /** `pxPerPt`: source-image pixels per screen point (sizes the ring like the arrow). */
+  void setCursor(bool show, double fx, double fy, double pxPerPt = 1.0) {
+    if (show != cursorShown || std::abs(fx - cursorX) > 1e-4 || std::abs(fy - cursorY) > 1e-4 ||
+        std::abs(pxPerPt - cursorPxPerPt) > 1e-3) {
+      cursorShown = show; cursorX = fx; cursorY = fy; cursorPxPerPt = pxPerPt; repaint();
     }
   }
   /** App template: safe area for text / bubble + the app's UI drawn as guides. */
@@ -173,7 +173,7 @@ private:
   const dawcast::AudioVisualizer *visualizer = nullptr;
   dawcast::ReactiveFx fx;
   bool snapLayers = false, cursorShown = false;
-  double cursorX = 0.5, cursorY = 0.5;
+  double cursorX = 0.5, cursorY = 0.5, cursorPxPerPt = 1.0;
   juce::Image baseCache, comp, textCache; ///< cached screen picture, scratch, text layer
   juce::String baseCacheKey, textCacheKey;
   juce::uint64 sourceSerial = 0, wmLogoSerial = 0;

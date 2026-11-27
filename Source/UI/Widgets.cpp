@@ -271,13 +271,6 @@ void RecordButton::updateTimer() {
   }
 }
 
-void RecordButton::setReplayMode(bool r) {
-  if (r != replayMode) {
-    replayMode = r;
-    repaint();
-  }
-}
-
 void RecordButton::timerCallback() {
   pulse += paused ? 0.1f : live ? 0.209f : 0.07f; // blink ~1 Hz, breathe ~2 s
   if (pulse > juce::MathConstants<float>::twoPi)
@@ -295,7 +288,7 @@ void RecordButton::paintButton(juce::Graphics &g, bool highlighted, bool down) {
   const float shrink = down ? 2.0f : 0.0f;
   const float wave = 0.5f + 0.5f * std::sin(pulse); // 0..1
 
-  if (!replayMode && (live || paused)) {
+  if (live || paused) {
     // Recording: solid red, blinking about once a second.
     // Paused: amber-yellow, slow soft pulse (breathing).
     const auto red = juce::Colour(0xffe5322d), yellow = juce::Colour(0xffffc21a);
@@ -330,23 +323,7 @@ void RecordButton::paintButton(juce::Graphics &g, bool highlighted, bool down) {
   g.setColour(juce::Colours::white.withAlpha(ringAlpha));
   g.drawEllipse(b, 3.5f);
 
-  if (replayMode) {
-    // Rewind / "save the last N seconds" icon.
-    const auto dot = b.reduced(size * 0.12f + shrink);
-    g.setColour(highlighted ? colours::wash : juce::Colours::white);
-    g.fillEllipse(dot);
-    const auto ic = dot.withSizeKeepingCentre(size * 0.34f, size * 0.24f);
-    juce::Path p;
-    const float hw = ic.getWidth() * 0.5f;
-    p.addTriangle(ic.getX() + hw, ic.getY(), ic.getX() + hw, ic.getBottom(), ic.getX(), ic.getCentreY());
-    p.addTriangle(ic.getRight(), ic.getY(), ic.getRight(), ic.getBottom(), ic.getX() + hw, ic.getCentreY());
-    g.setColour(colours::band);
-    g.fillPath(p);
-    if (live) { // replay buffer running: small red dot
-      g.setColour(juce::Colour(0xffe5322d).withAlpha(0.5f + 0.5f * wave));
-      g.fillEllipse(juce::Rectangle<float>(size * 0.14f, size * 0.14f).withCentre({b.getRight() - size * 0.12f, b.getY() + size * 0.12f}));
-    }
-  } else if (recording) {
+  if (recording) {
     const auto sq = juce::Rectangle<float>(size * 0.3f, size * 0.3f)
                         .withCentre(b.getCentre())
                         .reduced(shrink);
@@ -754,12 +731,16 @@ void FramePreview::paint(juce::Graphics &g) {
     const double sw = source.isValid() ? source.getWidth() : 16, sh = source.isValid() ? source.getHeight() : 9;
     const double px = (cursorX * sw - r.x) / juce::jmax(1.0, (double)r.w), py = (cursorY * sh - r.y) / juce::jmax(1.0, (double)r.h);
     if (px >= 0.0 && px <= 1.0 && py >= 0.0 && py <= 1.0) {
-      const float cx = frame.getX() + (float)px * frame.getWidth(), cy = frame.getY() + (float)py * frame.getHeight();
-      const float rad = (float)(dawcast::kCursorRingRadius * juce::jmin(outW, outH)) * frame.getWidth() / (float)outW;
+      // Same size + place as the recorder's ring: over the arrow, a tad bigger.
+      double ccx = 0, ccy = 0, rr = 0;
+      dawcast::cursorRingGeometry(frame.getX() + px * frame.getWidth(), frame.getY() + py * frame.getHeight(),
+                                  cursorPxPerPt * frame.getWidth() / juce::jmax(1.0, (double)r.w), ccx, ccy, rr);
+      const float cx = (float)ccx, cy = (float)ccy;
+      const float rad = juce::jmax(3.0f, (float)rr);
       g.setColour(colours::haint.withAlpha(0.22f));
       g.fillEllipse(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
       g.setColour(colours::haint.withAlpha(0.95f));
-      g.drawEllipse(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f, juce::jmax(1.5f, rad * 0.16f));
+      g.drawEllipse(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f, juce::jmax(1.2f, rad * 0.14f));
     }
   }
   // While dragging: outline what's being moved.

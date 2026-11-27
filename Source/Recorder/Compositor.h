@@ -229,13 +229,32 @@ struct Overlay {
 // ─── Mouse highlight ────────────────────────────────────────────
 
 /** Ring radius as a fraction of the canvas's short side. */
-constexpr double kCursorRingRadius = 0.03;
+/** Easing for a step of `dt` seconds from an easing tuned per 1/60 s, so the
+ *  frame moves at the same speed however often frames arrive. */
+inline double followEaseFor(double ease60, double dt) {
+  dt = std::clamp(dt, 0.0, 0.25);
+  return 1.0 - std::pow(1.0 - std::clamp(ease60, 0.0, 1.0), dt * 60.0);
+}
+
+/** Mouse highlight, sized to the macOS arrow (in screen points): the ring sits
+ *  over the arrow's body, just a little bigger than the arrow itself. */
+constexpr double kCursorRingRadiusPt = 13.5;
+constexpr double kCursorRingOffsetXPt = 4.5, kCursorRingOffsetYPt = 8.5; // from the tip
+/** Ring centre + radius on the output, from the cursor tip (output px) and
+ *  output pixels per screen point. */
+inline void cursorRingGeometry(double tipX, double tipY, double outPxPerPt, double &cx, double &cy,
+                               double &radius) {
+  outPxPerPt = std::max(0.05, outPxPerPt);
+  cx = tipX + kCursorRingOffsetXPt * outPxPerPt;
+  cy = tipY + kCursorRingOffsetYPt * outPxPerPt;
+  radius = std::max(5.0, kCursorRingRadiusPt * outPxPerPt);
+}
 
 /** A soft filled disc + ring around (cx, cy) on a BGRA canvas, anti-aliased. */
 inline void drawCursorRing(uint8_t *canvas, int stride, int w, int h, double cx, double cy,
-                           const uint8_t bgr[3]) {
-  const double r = kCursorRingRadius * std::min(w, h);
-  const double thick = std::max(2.0, r * 0.16);
+                           double r, const uint8_t bgr[3]) {
+  r = std::max(1.0, r);
+  const double thick = std::max(1.5, r * 0.14);
   const int x0 = std::max(0, (int)(cx - r - thick - 1)), x1 = std::min(w - 1, (int)(cx + r + thick + 1));
   const int y0 = std::max(0, (int)(cy - r - thick - 1)), y1 = std::min(h - 1, (int)(cy + r + thick + 1));
   for (int y = y0; y <= y1; ++y) {

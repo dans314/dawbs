@@ -8,9 +8,12 @@
 namespace dawcast {
 
 /** Follow-mouse easing per 60 fps frame + dead zone, for slow / medium / fast. */
+/** Follow speed -> easing per 1/60 s and dead zone (fraction of the half box).
+ *  Settles (95 %) in about 0.75 s slow, 0.3 s medium, 0.15 s fast; applied per
+ *  second of real time (see followEaseFor), not per frame. */
 inline void followParams(int speed, double &ease, double &deadZone) {
-  ease = speed == 0 ? 0.035 : speed == 2 ? 0.2 : 0.09;
-  deadZone = speed == 0 ? 0.3 : speed == 2 ? 0.12 : 0.2;
+  ease = speed == 0 ? 0.065 : speed == 2 ? 0.30 : 0.15;
+  deadZone = speed == 0 ? 0.16 : speed == 2 ? 0.04 : 0.08;
 }
 
 struct QuickEdits {
@@ -30,7 +33,7 @@ struct QuickEdits {
   double fadeSeconds = 0.0;     ///< fade in at start / out at stop
   // Automation
   double trimLeadSeconds = 0.0; ///< trim silence: 0 off, else seconds kept before sound returns
-  double replaySeconds = 0.0;   ///< 0 off, 30 / 60 (instant replay buffer)
+  double replaySeconds = 0.0;   ///< always 0: instant replay was removed (the recorder still understands it)
   bool followDaw = false;       ///< start / stop with the DAW transport
   int countdown = 0;            ///< seconds before recording starts (0 = instant)
   int followSpeed = 1;          ///< follow-mouse speed: 0 slow, 1 medium, 2 fast
@@ -58,6 +61,10 @@ struct QuickEdits {
   bool layerSnap = false;       ///< dragged layers (bubble, text, visual, mark) snap to a grid
   bool cursorHighlight = false; ///< Follow: a ring around the mouse in the video
   bool exportCamera = false;    ///< also save the camera feed as its own video
+  // Voice mic (recorded by the recorder app) + ducking of the master under it
+  juce::String micDevice;       ///< Core Audio input name; empty = no mic
+  int micDuck = 2;              ///< 0 off, 1 light (-6 dB), 2 medium (-12), 3 heavy (-18)
+  float micGainDb = 0.0f;       ///< -6 / 0 / +6 / +12
 
   juce::var toVar() const {
     auto *o = new juce::DynamicObject(); // NOSONAR - owned by juce::var
@@ -99,6 +106,9 @@ struct QuickEdits {
     o->setProperty("layerSnap", layerSnap);
     o->setProperty("cursorHighlight", cursorHighlight);
     o->setProperty("exportCamera", exportCamera);
+    o->setProperty("micDevice", micDevice);
+    o->setProperty("micDuck", micDuck);
+    o->setProperty("micGainDb", micGainDb);
     return juce::var(o);
   }
 
@@ -123,7 +133,7 @@ struct QuickEdits {
     q.titleSeconds = 0.0; // the title card was removed in v0.5.13 (old projects don't burn one in)
     q.fadeSeconds = 0.0; // fade in / out was removed (v0.5.12)
     q.trimLeadSeconds = juce::jlimit(0.0, 30.0, d("trimLeadSeconds", 0.0));
-    q.replaySeconds = juce::jlimit(0.0, 120.0, d("replaySeconds", 0.0));
+    q.replaySeconds = 0.0; // instant replay was removed (v0.5.14)
     q.followDaw = b("followDaw", false);
     q.countdown = juce::jlimit(0, 10, i("countdown", 0));
     q.hotkeys = juce::jlimit(0, 3, i("hotkeys", 1));
@@ -149,6 +159,9 @@ struct QuickEdits {
     q.layerSnap = b("layerSnap", false);
     q.cursorHighlight = b("cursorHighlight", false);
     q.exportCamera = b("exportCamera", false);
+    q.micDevice = s("micDevice");
+    q.micDuck = juce::jlimit(0, 3, i("micDuck", 2));
+    q.micGainDb = (float)juce::jlimit(-12.0, 12.0, d("micGainDb", 0.0));
     return q;
   }
 };

@@ -21,6 +21,7 @@ DawBS is a free macOS plug-in (VST3 / AU / CLAP) for your master channel. Press 
   - Captions in 10 fonts with a full style panel.
   - An @handle or logo watermark, with saved marks.
   - You drag layers on the output preview, with snap to grid.
+- **Voice:** record any mic over the track, with sidechain ducking (the master dips while you talk).
 - **Export:**
   - H.265, H.264 or ProRes.
   - MP4, crash-safe MKV, or MKV + MP4.
@@ -29,11 +30,10 @@ DawBS is a free macOS plug-in (VST3 / AU / CLAP) for your master channel. Press 
   - A silence-trimmed copy and one folder per take.
   - Files named after your project and BPM.
 - **Workflow:**
-  - 19 presets, each with a hover breakdown.
+  - 17 presets, each with a hover breakdown.
   - Undo and redo from your DAW.
   - Count-in, DAW sync and global shortcuts.
   - Pause and resume.
-  - Instant replay (keep the last 30 s, 60 s or 2 min).
   - 10 skins, light and dark.
 
 ## Quick start
@@ -68,7 +68,7 @@ DawBS adds everything for posting:
 - social formats and app safe areas;
 - Focus / Follow / Fit framing;
 - layers (bubble, visuals, captions, watermark);
-- export options, presets, replay and undo;
+- export options, presets and undo;
 - the redesigned interface.
 
 It's also built with [JUCE](https://juce.com), [FFmpeg](https://ffmpeg.org) and [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions). Some internal names (such as the CMake targets `DawCastPlugin` / `DawCastRecorder`) still carry the original name.

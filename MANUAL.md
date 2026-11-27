@@ -1,8 +1,8 @@
 # DawBS Manual
 
-**Version 0.5.13** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
+**Version 0.5.14** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
 
-DawBS records your DAW's screen and master audio straight into clips that are ready to post: TikTok, Instagram Reels and posts, YouTube Shorts and regular YouTube. Put it on your master channel, press record, and you get a finished video, with no screen recorder, virtual audio device or routing.
+DawBS records your DAW's screen, master audio and (if you want) your voice straight into clips that are ready to post: TikTok, Instagram Reels and posts, YouTube Shorts and regular YouTube. Put it on your master channel, press record, and you get a finished video, with no screen recorder, virtual audio device or routing.
 
 It's a free, open-source fork of [DawCast](https://github.com/auditive-tokyo/DawCast) (GPL v3).
 
@@ -20,12 +20,11 @@ It's a free, open-source fork of [DawCast](https://github.com/auditive-tokyo/Daw
 8. [Presets](#8-presets)
 9. [Undo and redo](#9-undo-and-redo)
 10. [Saved marks](#10-saved-marks)
-11. [Instant replay](#11-instant-replay)
-12. [Shortcuts and starting with the DAW](#12-shortcuts-and-starting-with-the-daw)
-13. [Files: names, folders, types and sizes](#13-files-names-folders-types-and-sizes)
-14. [Keeping it light](#14-keeping-it-light)
-15. [Troubleshooting](#15-troubleshooting)
-16. [Credits and licence](#16-credits-and-licence)
+11. [Shortcuts and starting with the DAW](#11-shortcuts-and-starting-with-the-daw)
+12. [Files: names, folders, types and sizes](#12-files-names-folders-types-and-sizes)
+13. [Keeping it light](#13-keeping-it-light)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Credits and licence](#15-credits-and-licence)
 
 ---
 
@@ -60,7 +59,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 
 1. Rescan plug-ins in your DAW.
 2. Put **DawBS** on the **master channel**, as the last plug-in.
-3. Open its window. The footer should read **v0.5.13** and the dot on the right turns to **READY** once the recorder is running.
+3. Open its window. The footer should read **v0.5.14** and the dot on the right turns to **READY** once the recorder is running.
 4. The first time you record, macOS asks for **Screen Recording** permission for *DawBSRecorder*. Allow it in System Settings → Privacy & Security → Screen Recording, then press record again.
 
 ## 3. Your first clip in one minute
@@ -102,7 +101,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 - **PRESETS ▾**: ready-made setups.
 - **SKIN ▾**: 10 colour skins, each in light and dark. Your choice follows you to every project.
 - **SIZE ▾**: window size from 50% to 200%.
-- **The status dot:** STARTING, READY, COUNTDOWN, REC, PAUSED, BUFFERING or FINISHING.
+- **The status dot:** STARTING, READY, COUNTDOWN, REC, PAUSED or FINISHING.
 
 Hover over almost any control for a short explanation.
 
@@ -127,9 +126,9 @@ Hover over almost any control for a short explanation.
 **FRAMING:** how the screen fits into the frame.
 - **Focus.** You place a box (drag it on the live preview, scroll to zoom). Use it for one part of the screen, such as a synth or the piano roll.
 - **Follow.** The box glides after your mouse while you record, like a camera operator. It adds three more options:
-  - **SPEED** (slow, medium, fast) sets how quickly it chases the mouse. Slow feels calmer.
+  - **SPEED** (slow, medium, fast) sets how quickly it catches up with the mouse: about 0.75 s, 0.3 s or 0.15 s. Slow feels calmer.
   - **FULL SCREEN FILE** also saves the whole screen as a second video, so in editing you have both the zoomed take and the overview.
-  - **HIGHLIGHT MOUSE** draws a soft ring around your cursor so viewers can follow it.
+  - **HIGHLIGHT MOUSE** draws a soft ring around your cursor, just a little bigger than the arrow, so viewers can follow it.
 - **Fit.** The whole screen, with bars if the shapes differ.
 
 **POSITION:** X and Y sliders that move the Focus box precisely (double-click to centre). **SNAP** snaps the box to eighths and thirds of the screen and zooms in 5% steps.
@@ -223,7 +222,7 @@ The bubble always stays clear of the app buttons for the platform picked in POST
 
 **SIZE**
 - **Small** is fine on phones.
-- **Balanced** is in between.
+- **Medium** is in between.
 - **High** keeps DAW text sharp.
 - **Max** is for archiving or detailed tutorials.
 
@@ -237,11 +236,21 @@ The line under it estimates MB per minute for your settings.
 - **FLAC:** lossless, about a third of WAV's size.
 - **MP3 320:** small. This needs FFmpeg's LAME encoder, which Homebrew's FFmpeg includes. If it's missing, DawBS keeps the WAV.
 
+**MIC:** talk over your track.
+- Click the mic button and pick any microphone or audio-interface input your Mac sees: built-in, USB, an interface input or AirPods. **Off** turns it off. **Mic level** sets the voice at −6, 0, +6 or +12 dB.
+- Your voice is mixed over the master in every file: the video, the separate audio, the full-screen file and the trimmed copy.
+- The mic opens only while you record, so the orange mic dot in the menu bar shows only during takes. The first time, macOS asks for **Microphone** permission for *DawBSRecorder*.
+- **DUCK** is sidechain ducking. While you talk, the master drops so your voice is clear; when you stop, it comes back in about half a second. A short pause between words doesn't bring it back.
+  - **Off:** no ducking.
+  - **Light:** −6 dB.
+  - **Medium:** −12 dB (the default).
+  - **Heavy:** −18 dB, for talking over loud mixes.
+- Ducking only affects the recording. What you hear in your DAW doesn't change, and quiet room noise doesn't trigger it.
+- Wear headphones, or the mic picks up your speakers.
+
 **ADDITIONAL EXPORTS**
 - **CAMERA FILE:** when the camera bubble is on, also saves the plain camera video with audio, for re-editing.
 - **ONE FOLDER PER TAKE:** a take that makes several files goes into its own folder.
-
-**REPLAY:** Off, 30s, 60s or 2 min (see [Instant replay](#11-instant-replay)).
 
 **TRIM:** also saves a copy with the silence at the start cut, keeping 2, 5 or 10 s of lead-in. The copy isn't re-encoded, and its WAV is trimmed to match.
 
@@ -264,7 +273,6 @@ A preset changes the Record, Layers and Export settings together and sets the so
 | Long cook-up session | 16:9 Fit, H.265 Small at 30 fps in MKV, silence trim, FLAC, preview frozen. |
 | Plugin / sound design close-up | 9:16 tight slow Follow, mouse highlight, Ring. |
 | Mixing walkthrough + face cam | 16:9 Fit, camera bubble, camera file, WAV. |
-| Jam session (instant replay 60 s) | 9:16 Follow, 60 s replay buffer, MP3. |
 | Light mode (older Macs) | 9:16 Follow at 720p / 30 fps, Small, no visual, preview off. |
 | Edit-ready master (ProRes) | 16:9 Fit at 1440p, ProRes, WAV, one folder. |
 | **No camera:** | |
@@ -273,7 +281,6 @@ A preset changes the Record, Layers and Export settings together and sets the so
 | Square loop clip 1:1 (Pulse) | 1:1 Focus box, Pulse, 30 fps, trimmed copy. |
 | Arrangement tour 16:9 (whole screen) | 16:9 Fit at 1440p, Mirror, H.265, WAV. |
 | Ferrofluid vibe clip 9:16 | 9:16 slow Follow, Ferrofluid, H.265. |
-| Long live set (2 min replay, FLAC) | 9:16 Follow, 2 min replay buffer, FLAC, preview frozen. |
 | Mix review 16:9 (lossless audio) | 16:9 Fit, 30 fps, FLAC, one folder. |
 | Quick share (small file) | 16:9 Fit 720p / 30 fps, H.265 Small, MP3 (about 13 MB a minute). |
 
@@ -298,32 +305,13 @@ Each settled change is one step. A drag or a burst of typing counts once. DawBS 
 
 Saved marks and your skin live in `~/Library/Application Support/DawBS/DawBS.settings`.
 
-## 11. Instant replay
-
-Replay records in the background and saves only the moments you want, without filling your drive.
-
-1. On **EXPORT → REPLAY**, pick 30s, 60s or 2 min.
-2. Tap the record button to **start the buffer**. The band shows how full it is, for example "0:12 / 0:30".
-3. Tap it again whenever something good happens. DawBS **saves the last 30 s / 60 s / 2 min** as a normal clip and keeps buffering. A save in the first 3 seconds is refused rather than making a tiny file.
-4. **STOP BUFFER** under the button ends it.
-
-**Temporary disk use** at 1080 × 1920, 60 fps, High quality:
-
-| Length | Disk |
-|---|---|
-| 30 s | about 95 MB |
-| 60 s | about 145 MB |
-| 2 min | about 240 MB (Max quality: about 430 MB) |
-
-The buffer is freed when you stop, and any leftovers from a crash are cleaned up the next time the recorder starts.
-
-## 12. Shortcuts and starting with the DAW
+## 11. Shortcuts and starting with the DAW
 
 - **Global shortcuts** (RECORD → SHORTCUTS) work in any app, even with DawBS minimised. The count-in applies to them too.
-- **DAW SYNC** (RECORD → START) starts a take when you press play and stops it when you stop. It's off while replay is on.
+- **DAW SYNC** (RECORD → START) starts a take when you press play and stops it when you stop.
 - Pressing record during a count-in cancels it.
 
-## 13. Files: names, folders, types and sizes
+## 12. Files: names, folders, types and sizes
 
 **What a take can make:**
 
@@ -335,13 +323,12 @@ The buffer is freed when you stop, and any leftovers from a crash are cleaned up
 | `Name.wav` / `.flac` / `.mp3` | AUDIO is on |
 | `Name - TRIMMED.mp4` (+ matching audio) | TRIM is on |
 | one file per app | POST TO → All 3 |
-| `Name - REPLAY.mp4` | each replay save |
 
 With **ONE FOLDER PER TAKE** on, they all go into a folder named after the take.
 
 **Approximate size per minute** at 1080 × 1920:
 
-| | Small | Balanced | High | Max |
+| | Small | Medium | High | Max |
 |---|---|---|---|---|
 | H.265 60 fps | 23 MB | 38 MB | 63 MB | 112 MB |
 | H.264 60 fps | 34 MB | 58 MB | 95 MB | 170 MB |
@@ -352,11 +339,11 @@ ProRes is about 3.3 GB a minute at 60 fps.
 
 **Which to choose**
 - **Posting straight to an app:** H.265 High, MP4.
-- **Long sessions:** H.265 Small or Balanced at 30 fps, in MKV or MKV + MP4.
+- **Long sessions:** H.265 Small or Medium at 30 fps, in MKV or MKV + MP4.
 - **Editing later:** H.264 Max, or ProRes if your editor likes it.
 - **Tutorials with small text:** 2K, High or Max.
 
-## 14. Keeping it light
+## 13. Keeping it light
 
 DawBS uses the Mac's hardware encoder and spreads scaling across cores, but these settings help on a busy or older Mac:
 
@@ -366,7 +353,7 @@ DawBS uses the Mac's hardware encoder and spreads scaling across cores, but thes
 - **Light mode (older Macs)** preset.
 - The audio link holds about 5 seconds, so a brief stall on a busy Mac doesn't drop sound.
 
-## 15. Troubleshooting
+## 14. Troubleshooting
 
 **The footer says STARTING and never READY.**
 The recorder isn't running. Check `~/Library/Logs/DawBS/recorder.log`. Reopen the plug-in window; DawBS restarts the recorder automatically.
@@ -376,6 +363,12 @@ Allow **DawBSRecorder** in System Settings → Privacy & Security → **Screen R
 
 **There's no sound, or the wrong sound.**
 DawBS has to be on the **master** channel, as the last plug-in. GAIN changes only the recording; check the meter while you play.
+
+**My voice isn't in the take.**
+Check EXPORT → MIC shows your mic, not MIC OFF. If the note under the output preview says the mic couldn't open, allow **DawBSRecorder** in System Settings → Privacy & Security → **Microphone**, then record again. A mic shown as "not connected" was unplugged; pick it again once it's back.
+
+**I hear my track twice, or an echo, in the voice.**
+The mic is picking up your speakers. Use headphones, or set DUCK to Heavy.
 
 **The meter turns red.**
 The recording is clipping. Turn GAIN down or keep LIMIT on.
@@ -395,7 +388,7 @@ Click into the box first. If your DAW still grabs the keys, paste the text with 
 **Where are the logs?**
 `~/Library/Logs/DawBS/plugin.log` and `recorder.log`. Send them along with a description when something goes wrong.
 
-## 16. Credits and licence
+## 15. Credits and licence
 
 DawBS is free software under the **GNU GPL v3**. It's built on:
 - [DawCast](https://github.com/auditive-tokyo/DawCast) by auditive-tokyo.

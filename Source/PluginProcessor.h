@@ -58,17 +58,13 @@ public:
   // ─── Editor から呼ばれる録画制御 ─────────────────────────────
   void startRecording(const IPCClient::StartParams &params);
   /** Builds the start command from the current settings and starts a take
-   *  (or, with replay on, the instant-replay buffer). */
+ */
   void startRecordingFromSettings();
   /** Asks the recorder to stop; audio keeps flowing until it confirms (so a
    *  fade-out has sound). */
   void stopRecording();
   bool isStopping() const noexcept { return stopping.load(); }
 
-  // ── Instant replay ────────────────────────────────────────
-  bool isReplayBuffering() const noexcept { return replayActive.load(); }
-  void setReplayArmed(bool armed);
-  void saveReplay();
 
   // ── Quick edits + export (visualizer, watermark, title, fades, apps, name…) ──
   dawcast::QuickEdits getQuickEdits() const { return quickEdits; }
@@ -212,6 +208,8 @@ public:
   /** serial increments each time a new list arrives. */
   void getSources(juce::Array<juce::var> &windows, juce::Array<juce::var> &cameras,
                   int &serial) const;
+  /** Microphones the recorder can open (arrive with the sources). */
+  juce::StringArray getMics() const;
 
   // ── Camera bubble (picture-in-picture) ────────────────────
   /** Overlay bubble on top of the main source: "off" | "camera" | "image" | "video" */
@@ -360,7 +358,7 @@ private:
   void playSound(const char *name);
   std::atomic<juce::int64> pausedAtMs{0}, pausedTotalMs{0};
   dawcast::QuickEdits quickEdits;
-  std::atomic<bool> stopping{false}, replayActive{false}, autoStarted{false};
+  std::atomic<bool> stopping{false}, autoStarted{false};
   std::atomic<double> hostBpm{0.0}, hostBeat{0.0};
   std::atomic<bool> hostPlaying{false}, lastHostPlaying{false};
   std::atomic<int> hostBeatsPerBar{4};
@@ -373,6 +371,7 @@ private:
   bool pipCircle{true};
   dawcast::TextStyle textStyle;
   juce::Array<juce::var> sourceWindows, sourceCameras;
+  juce::StringArray sourceMics;
   std::atomic<int> sourcesSerial{0};
   juce::Image pipPreviewFrame;
   bool framingFill{true};

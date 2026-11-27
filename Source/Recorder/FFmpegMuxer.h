@@ -91,7 +91,10 @@ public:
 
   /** Cursor position as a fraction of the captured source (0..1). Used when
    *  Settings::followMouse is on; call before each writeVideoFrame. */
-  void setFollowTarget(double x, double y);
+  /** `pixelsPerPoint`: capture pixels per screen point (sizes the mouse highlight). */
+  void setFollowTarget(double x, double y, double pixelsPerPoint = 0.0);
+  /** Follow: the frame is still gliding toward the mouse (needs frames). */
+  bool isFollowMoving() const noexcept;
 
   /** Replay buffer: finish the current file and continue into `nextFile`
    *  without restarting the encoders (next video frame is a keyframe). */

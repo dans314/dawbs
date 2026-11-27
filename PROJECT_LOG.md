@@ -2,7 +2,7 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-26 · version v0.5.13_
+_Last updated: 2026-11-26 · version v0.5.14_
 
 ---
 
@@ -120,11 +120,11 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
     - SAVE TO.
     - VIDEO (H.265 / H.264 / ProRes).
     - FILE TYPE (MP4 / MKV / MKV + MP4).
-    - SIZE (Small / Balanced / High / Max, with MB/min).
+    - SIZE (Small / Medium / High / Max, with MB/min).
     - FPS (60 / 30).
     - AUDIO (Off / WAV / FLAC / MP3 320).
+    - MIC (device + level menu; DUCK Off / Light / Medium / Heavy).
     - ADDITIONAL EXPORTS (camera file, one folder per take).
-    - REPLAY (Off / 30s / 60s / 2 min; tap to start, tap to save).
     - TRIM (silence trim copy: Off / 2 / 5 / 10 s).
 - **Footer:** version | kHz | BPM, ↶ UNDO, REDO ↷, PRESETS ▾ (hover panel), SKIN ▾ (10 skins × light/dark), SIZE ▾, state dot.
 
@@ -167,9 +167,29 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
   - Undo/redo that works from the DAW, plus footer buttons and Cmd+Z.
   - OVERLAY split into labelled SOURCE vs SHAPE/SIZE/CORNER groups.
   - Saved marks (save / load / default for new projects / remove).
-  - 8 new no-camera presets (19 total), including "Tutorial / bug report (max zoom + everything)".
+  - 8 new no-camera presets (19 total, now 17), including "Tutorial / bug report (max zoom + everything)".
   - PRESETS hover panel with full details.
   - SOURCE order is Screen first.
+
+- **v0.5.14:**
+  - **Follow lag fixed.** Easing was applied per captured frame, but ScreenCaptureKit sends about 10 frames a second when the screen is still. So the frame trailed the mouse by roughly 1.5 to 2 s at Medium.
+    - Easing is now per real time: `dawcast::followEaseFor(ease60, dt)` in `Compositor.h`, using frame timestamps in `FFmpegMuxer`.
+    - `FrameRepeater` repeats frames at the full fps while `FFmpegMuxer::isFollowMoving()`.
+    - Speeds are tighter (`followParams`: ease per 1/60 s of 0.065 / 0.15 / 0.30, dead zone 0.16 / 0.08 / 0.04). They settle in about 0.75 / 0.3 / 0.15 s.
+    - The editor's preview uses the same time-based easing.
+  - **Mouse highlight sized to the arrow.** `cursorRingGeometry`: radius 13.5 pt, centred 4.5 / 8.5 pt from the tip. It's converted with capture pixels per point, passed through `setFollowTarget(x, y, pxPerPt)`, and the preview matches.
+  - **Voice mic + sidechain ducking (Export → MIC):**
+    - The recorder opens a Core Audio input with a JUCE `AudioDeviceManager` (`Recorder/MicInput.*`), only during a take.
+    - The mic signal is mono-summed into a lock-free FIFO and resampled to the master rate with `LagrangeInterpolator`. A slow ratio correction (at most 0.5 %) keeps about 50 ms queued, so it stays in sync across clock drift for hours. Simulated: ±120 ppm for 10 min, fill stays at 20–50 ms.
+    - `Recorder/VoiceDuck.h` (`VoiceDucker`) mixes it in the audio pump, after the visualizer has seen the music.
+      - Ducking: envelope follower → 250 ms hold → gain smoothing (40 ms down, 450 ms up), at −6/−12/−18 dB, with a −38 dBFS voice threshold.
+      - A soft clip above about −1 dBFS stops the mix from clipping.
+    - Settings are `QuickEdits::micDevice`, `micDuck` and `micGainDb`. The mic list arrives with `list_sources` (`"mics"`).
+    - CMake has `NSMicrophoneUsageDescription` and the `audio-input` hardened-runtime option.
+    - Test: `Tests/mic_duck_test.cpp`.
+  - **Instant replay removed, by request.**
+    - Gone from the plug-in: UI row, processor logic, record-button replay mode, the two replay presets (now 17), and the docs and site.
+    - `QuickEdits::replaySeconds` is always 0. The recorder's replay code (`RecorderApp` ReplayTimer / `replay_save`, `FFmpegMuxer::rotateOutput`) is still there but nothing reaches it; delete it once a Mac compile can verify.
 
 ## 6. How the trickier features work
 
@@ -191,9 +211,9 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 - A camera bubble turns off when the preset has `cameraBubble=false`.
 - The picker is `PresetPicker` in `PluginEditor.cpp`, opened via a CallOutBox. Its detail text comes from `presetDetails()`.
 
-**Replay:** 10 s MPEG-TS segments via `FFmpegMuxer::rotateOutput`, keeping ceil(L/10)+2 of them. Tapping "save" joins and trims them with ClipTools. Disk use at High: about 95 / 143 / 238 MB for 30 s / 60 s / 2 min.
+**Replay (removed in v0.5.14):** it used 10 s MPEG-TS segments via `FFmpegMuxer::rotateOutput`, keeping ceil(L/10)+2 of them. The recorder code is still there but nothing reaches it.
 
-**Follow mode:** the recorder eases the crop box toward the mouse (`easeForFps`). The cursor ring is drawn by `drawCursorRing`. The second file is the full-screen Fit render from `fullMuxer`.
+**Follow mode:** the recorder eases the crop box toward the mouse by real time (`followEaseFor` with frame timestamps), and repeats frames at the full rate while it's still moving. The cursor ring is drawn by `drawCursorRing`. The second file is the full-screen Fit render from `fullMuxer`.
 
 ## 7. Testing (Linux harness, in the cloud workspace)
 

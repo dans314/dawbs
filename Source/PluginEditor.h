@@ -15,7 +15,7 @@
  *  │ size, status, link   │ ❚❚   │   watermark              │
  *  │                      │ L R  │ TEXT: caption…  EXPORT:  │
  *  │                      │meter │   apps, name, save, wav, │
- *  │                      │      │   replay, best part      │
+ *  │                      │      │   trim                   │
  *  │                      │      │ [REC][LAYERS][TEXT][EXP] │
  *  ├──────────────────────┴──────┴──────────────────────────┤
  *  │ footer: version · sample rate · bpm · status           │
@@ -70,7 +70,7 @@ private:
   void wireDrag(dawcast::ui::FramePreview &out);
   void togglePopout();
 
-  enum class PendingMenu { None, Window, Camera, OverlayCamera, Display };
+  enum class PendingMenu { None, Window, Camera, OverlayCamera, Display, Mic };
   void requestMenu(PendingMenu which);
   void showSourceMenu(PendingMenu which);
 
@@ -174,16 +174,20 @@ private:
   dawcast::ui::ToggleTag layerSnapTag{"SNAP LAYERS TO GRID"};
   dawcast::ui::SegmentedControl containerControl{{"MP4", "MKV", "MKV + MP4"}};
   dawcast::ui::SegmentedControl audioFormatControl{{"Off", "WAV", "FLAC", "MP3 320"}};
+  dawcast::ui::OutlineButton micButton{"MIC OFF", true};
+  dawcast::ui::SegmentedControl duckControl{{"Off", "Light", "Medium", "Heavy"}};
+  void updateMicButton();
+  void showMicMenu();
   dawcast::ui::TextLink presetLink{"", true}; ///< footer: presets
   dawcast::ui::TextLink undoLink{"", true}, redoLink{"", true}; ///< footer: undo / redo
   int lastRestoreSerial = 0;
+  double lastFollowMs = 0.0; ///< follow preview: time of the last easing step
   void showPresetMenu();
   void applyPreset(int index);
   void syncControlsFromProcessor(); ///< after a preset: every control shows the new settings
   dawcast::ui::TextLink recPreviewLink{""}; ///< live preview while recording: live / freeze / off
   void showRecPreviewMenu();
   dawcast::ui::ToggleTag cameraFileTag{"CAMERA FILE"};
-  dawcast::ui::SegmentedControl replayControl{{"Off", "30s", "60s", "2 min"}};
   dawcast::ui::SegmentedControl trimControl{{"Off", "2s", "5s", "10s"}};
 
   std::unique_ptr<juce::FileChooser> fileChooser;

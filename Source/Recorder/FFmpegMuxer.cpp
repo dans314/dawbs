@@ -108,6 +108,9 @@ struct FFmpegMuxer::Impl {
   // the extra BGRA pass is cheap on Apple Silicon memory bandwidth.
   dawcast::FramingPlan plan;
   double followTargetX = -1.0, followTargetY = -1.0; // cursor, fraction of source
+  double followPxPerPt = 2.0;   // capture pixels per screen point (Retina = 2)
+  double followLastTs = -1.0;   // host time of the last follow step
+  std::atomic<bool> followMoving{false}; // the frame is still catching up
   std::map<std::array<int, 4>, SwsContext *> scalers; // (srcW, srcH, dstW, dstH)
   SwsContext *scaler(int sw, int sh, int dw, int dh);
   std::vector<uint8_t> fadeCanvas;
@@ -539,6 +542,8 @@ void FFmpegMuxer::close() {
   impl->canvasStride = 0;
   impl->plan = {};
   impl->followTargetX = impl->followTargetY = -1.0;
+  impl->followLastTs = -1.0;
+  impl->followMoving = false;
   if (impl->pipSws) {
     sws_freeContext(impl->pipSws);
     impl->pipSws = nullptr;
@@ -684,11 +689,20 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
 
   const bool fill = st.framing == dawcast::Framing::Fill;
   const bool sourceChanged = impl->swsSrcWidth != srcWidth || impl->swsSrcHeight != srcHeight;
-  if (fill && st.followMouse && impl->followTargetX >= 0.0)
+  if (fill && st.followMouse && impl->followTargetX >= 0.0) {
+    // Ease by the real time since the last step: frames arrive unevenly
+    // (ScreenCaptureKit sends nothing while the screen is still), so a
+    // per-frame ease made the frame lag the mouse by a second or more.
+    const double dt = impl->followLastTs < 0.0 ? 1.0 / 60.0 : timestampSeconds - impl->followLastTs;
+    impl->followLastTs = timestampSeconds;
+    const auto before = impl->settings.crop;
     impl->settings.crop = dawcast::followStep(impl->settings.crop, st.sourceCrop.mapX(impl->followTargetX),
                                               st.sourceCrop.mapY(impl->followTargetY), srcWidth, srcHeight,
-                                              mainArea.w, mainArea.h, st.followEase,
+                                              mainArea.w, mainArea.h, dawcast::followEaseFor(st.followEase, dt),
                                               st.followDeadZone);
+    impl->followMoving = std::abs(impl->settings.crop.centreX - before.centreX) > 2e-5 ||
+                         std::abs(impl->settings.crop.centreY - before.centreY) > 2e-5;
+  }
 
   auto plan = fill ? dawcast::planCrop(srcWidth, srcHeight, mainArea.w, mainArea.h,
                                        impl->settings.crop)
@@ -774,11 +788,13 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   if (st.cursorHighlight && fill && impl->followTargetX >= 0.0 && plan.srcCrop.w > 0 && plan.srcCrop.h > 0) {
     const double px = st.sourceCrop.mapX(impl->followTargetX) * srcWidth;
     const double py = st.sourceCrop.mapY(impl->followTargetY) * srcHeight;
-    const double cx = plan.dst.x + (px - plan.srcCrop.x) * plan.dst.w / plan.srcCrop.w;
-    const double cy = plan.dst.y + (py - plan.srcCrop.y) * plan.dst.h / plan.srcCrop.h;
-    if (cx >= plan.dst.x && cx < plan.dst.x + plan.dst.w && cy >= plan.dst.y && cy < plan.dst.y + plan.dst.h) {
+    const double tipX = plan.dst.x + (px - plan.srcCrop.x) * plan.dst.w / plan.srcCrop.w;
+    const double tipY = plan.dst.y + (py - plan.srcCrop.y) * plan.dst.h / plan.srcCrop.h;
+    if (tipX >= plan.dst.x && tipX < plan.dst.x + plan.dst.w && tipY >= plan.dst.y && tipY < plan.dst.y + plan.dst.h) {
       static const uint8_t haintBgr[3] = {0xd4, 0xd8, 0xa7};
-      dawcast::drawCursorRing(impl->canvas.data(), impl->canvasStride, outW, outH, cx, cy, haintBgr);
+      double cx = 0, cy = 0, r = 0;
+      dawcast::cursorRingGeometry(tipX, tipY, impl->followPxPerPt * plan.dst.w / plan.srcCrop.w, cx, cy, r);
+      dawcast::drawCursorRing(impl->canvas.data(), impl->canvasStride, outW, outH, cx, cy, r, haintBgr);
     }
   }
 
@@ -878,10 +894,14 @@ void FFmpegMuxer::beginFadeOut(double hostSeconds, double durationSeconds) {
 
 std::vector<float> FFmpegMuxer::getLastEnergyLog() const { return impl->lastEnergy; }
 
-void FFmpegMuxer::setFollowTarget(double x, double y) {
+void FFmpegMuxer::setFollowTarget(double x, double y, double pixelsPerPoint) {
   impl->followTargetX = juce::jlimit(0.0, 1.0, x);
   impl->followTargetY = juce::jlimit(0.0, 1.0, y);
+  if (pixelsPerPoint > 0.0)
+    impl->followPxPerPt = pixelsPerPoint;
 }
+
+bool FFmpegMuxer::isFollowMoving() const noexcept { return impl->followMoving.load(); }
 
 void FFmpegMuxer::updatePipFrame(const uint8_t *pixelData, int stride,
                                  int srcWidth, int srcHeight) {

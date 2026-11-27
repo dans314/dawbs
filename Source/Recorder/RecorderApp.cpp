@@ -7,6 +7,8 @@
 #include "CameraRecorder.h"
 #include "ClipTools.h"
 #include "EffectsEngine.h"
+#include "MicInput.h"
+#include "VoiceDuck.h"
 #include <mach/mach_time.h>
 #include "FFmpegMuxer.h"
 #include "IPCServer.h"
@@ -31,9 +33,16 @@
 
 struct RecorderApp::AudioPumpThread : public juce::Thread {
   AudioPumpThread(AudioReceiver &ar, FFmpegMuxer &fm, EffectsEngine &fx,
-                  juce::CriticalSection &lock, double recStartSecs, double sr)
+                  juce::CriticalSection &lock, double recStartSecs, double sr,
+                  MicInput *micIn = nullptr, float duckDb = 0.0f, float micGainDb = 0.0f)
       : juce::Thread("DawBS Audio Pump"), receiver(ar), muxer(fm), effects(fx),
-        muxerLock(lock), recordingStartSecs(recStartSecs), sampleRate(sr) {}
+        muxerLock(lock), recordingStartSecs(recStartSecs), sampleRate(sr), mic(micIn) {
+    if (mic != nullptr) {
+      ducker.prepare(sr);
+      ducker.setParams(duckDb, micGainDb);
+      micBuf.assign(1024, 0.0f);
+    }
+  }
 
   void run() override {
     juce::AudioBuffer<float> buf(DawCastShm::kNumChannels, 1024);
@@ -51,7 +60,11 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
 
         juce::AudioBuffer<float> chunk(buf.getArrayOfWritePointers(),
                                        DawCastShm::kNumChannels, got);
-        effects.pushAudio(chunk, chunkHostTimeSecs);
+        effects.pushAudio(chunk, chunkHostTimeSecs); // the visual reacts to the music only
+        if (mic != nullptr) { // voice in, track ducked under it
+          mic->pull(micBuf.data(), got, sampleRate);
+          ducker.process(chunk.getArrayOfWritePointers(), chunk.getNumChannels(), micBuf.data(), got);
+        }
         // Never wait for the video thread here: the shared ring only holds
         // ~1.4 s, and blocking while a big frame is encoded made it overflow
         // (audible glitches). Queue the audio and hand it over whenever the
@@ -92,6 +105,9 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
   juce::CriticalSection &muxerLock;
   double recordingStartSecs; // mach_absolute_time を秒変換した録画開始時刻
   double sampleRate;
+  MicInput *mic = nullptr;     // optional voice mic (owned by RecorderApp)
+  dawcast::VoiceDucker ducker;
+  std::vector<float> micBuf;
 };
 
 // ─── Static-screen frame repeat ───────────────────────────────────
@@ -100,11 +116,15 @@ struct RecorderApp::FrameRepeater : public juce::Thread {
                                            periodMs(1000.0 / juce::jmax(1, fps)) {}
   void run() override {
     while (!threadShouldExit()) {
-      wait(50);
+      // Follow: while the frame is still gliding toward the mouse, keep frames
+      // coming at the full rate (ScreenCaptureKit sends nothing once the
+      // screen is still, and the glide would stall or stutter).
+      const bool gliding = app.followMouse.load() && app.ffmpegMuxer != nullptr && app.ffmpegMuxer->isFollowMoving();
+      wait(gliding ? 4 : 50);
       const double now = juce::Time::getMillisecondCounterHiRes();
-      // Only when the screen has been still for a while (ScreenCaptureKit
-      // sends nothing then); 10 repeats a second is plenty for a still image.
-      if (now - app.lastScreenFrameMs.load() < 250.0)
+      // Otherwise only when the screen has been still for a while; 10
+      // repeats a second is plenty for a still image.
+      if (now - app.lastScreenFrameMs.load() < (gliding ? periodMs : 250.0))
         continue;
       CVPixelBufferRef pb = nullptr;
       {
@@ -117,7 +137,7 @@ struct RecorderApp::FrameRepeater : public juce::Thread {
         continue;
       app.writeScreenFrame(pb, RecorderApp::hostNowSeconds());
       CVPixelBufferRelease(pb);
-      app.lastScreenFrameMs = now - 150.0; // next repeat in ~100 ms
+      app.lastScreenFrameMs = gliding ? now : now - 150.0; // next: one frame / ~100 ms
     }
   }
   RecorderApp &app;
@@ -490,7 +510,7 @@ void RecorderApp::writeScreenFrame(void *pixelBuffer, double ts) {
         const double fx = (cursor.x - bx) / bw, fy = (cursor.y - by) / bh;
         // Mouse on another screen: hold the frame where it is.
         if (fx >= 0.0 && fx <= 1.0 && fy >= 0.0 && fy <= 1.0)
-          ffmpegMuxer->setFollowTarget(fx, fy);
+          ffmpegMuxer->setFollowTarget(fx, fy, srcW / bw);
       }
     }
     if (recordingActive.load())
@@ -750,7 +770,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     fullSourceCrop = muxSettings.sourceCrop;
     dawcast::followParams(json.hasProperty("followSpeed") ? static_cast<int>(json["followSpeed"]) : 1, muxSettings.followEase,
                           muxSettings.followDeadZone);
-    muxSettings.followEase = dawcast::easeForFps(muxSettings.followEase, kOutputFps);
+    // (followEase stays per 1/60 s: the muxer scales it by real time)
     followMouse = muxSettings.followMouse && !fromCamera;
     muxSettings.cursorHighlight = static_cast<bool>(json["cursorHighlight"]) && followMouse.load();
     muxSettings.crop.zoom =
@@ -1014,8 +1034,22 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   // Plugin 側が setRecordingStart() を呼んだ後でないと 0.0 になるが、
   // 0.0 の場合は FFmpegMuxer 側で firstTs から相対時刻にフォールバックする。
   const double recStartSecs = audioReceiver->recordingStartSecs();
+  // Optional mic: mixed into the take, with the master ducked while you talk.
+  MicInput *micForTake = nullptr;
+  if (const juce::String micName = json["micDevice"].toString(); micName.isNotEmpty()) {
+    if (!micInput)
+      micInput = std::make_unique<MicInput>();
+    if (micInput->open(micName)) {
+      micInput->startTake();
+      micForTake = micInput.get();
+    } else {
+      ipcServer->sendStatus(R"({"status":"warning","reason":"mic open failed"})");
+    }
+  }
   audioPump = std::make_unique<AudioPumpThread>(
-      *audioReceiver, *ffmpegMuxer, *effects, muxerLock, recStartSecs, sampleRate);
+      *audioReceiver, *ffmpegMuxer, *effects, muxerLock, recStartSecs, sampleRate, micForTake,
+      dawcast::duckDbFor(static_cast<int>(json["micDuck"])),
+      static_cast<float>(static_cast<double>(json["micGainDb"])));
   audioPump->startThread();
 
   // ── ScreenRecorder 起動 ────────────────────────────────────────
@@ -1027,6 +1061,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                                       /*height=*/0, appTarget, region)) {
     audioPump->stopThread(1000);
     audioPump.reset();
+    if (micInput)
+      micInput->close();
     audioReceiver->close();
     {
       juce::ScopedLock sl(muxerLock);
@@ -1157,6 +1193,8 @@ void RecorderApp::stopCapture() {
     audioPump->stopThread(2000);
     audioPump.reset();
   }
+  if (micInput)
+    micInput->close(); // the mic is only open during a take
 
   // AudioReceiver を閉じる
   if (audioReceiver)
@@ -1794,10 +1832,16 @@ void RecorderApp::listSources() {
     reply->setProperty("windows", winList);
     reply->setProperty("cameras", camList);
     reply->setProperty("displays", dispList);
-    const juce::String json = juce::JSON::toString(juce::var(reply.get()), true);
-    juce::MessageManager::callAsync([this, json] {
+    juce::var replyVar(reply.get());
+    juce::MessageManager::callAsync([this, replyVar] {
+      // Microphones (Core Audio inputs), listed on the message thread.
+      juce::Array<juce::var> micList;
+      for (const auto &m : MicInput::listInputs())
+        micList.add(m);
+      if (auto *o = replyVar.getDynamicObject())
+        o->setProperty("mics", micList);
       if (ipcServer)
-        ipcServer->sendStatus(json);
+        ipcServer->sendStatus(juce::JSON::toString(replyVar, true));
     });
   });
 }

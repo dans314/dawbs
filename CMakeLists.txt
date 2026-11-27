@@ -95,8 +95,8 @@ juce_add_gui_app(DawCastRecorder
     BUNDLE_ID "com.auditive.dawbs.recorder"
     PRODUCT_NAME "DawBSRecorder"
     HARDENED_RUNTIME_ENABLED ${DAWCAST_HARDENED_RUNTIME}
-    HARDENED_RUNTIME_OPTIONS "com.apple.security.device.screen-capture" "com.apple.security.device.camera"
-    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSScreenCaptureUsageDescription</key><string>DawBSRecorder needs screen recording permission to capture your DAW while you record.</string><key>NSCameraUsageDescription</key><string>DawBSRecorder uses your camera when you choose a camera source or the camera bubble.</string><key>LSUIElement</key><true/></dict></plist>"
+    HARDENED_RUNTIME_OPTIONS "com.apple.security.device.screen-capture" "com.apple.security.device.camera" "com.apple.security.device.audio-input"
+    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSScreenCaptureUsageDescription</key><string>DawBSRecorder needs screen recording permission to capture your DAW while you record.</string><key>NSCameraUsageDescription</key><string>DawBSRecorder uses your camera when you choose a camera source or the camera bubble.</string><key>NSMicrophoneUsageDescription</key><string>DawBSRecorder records your microphone when you turn on MIC, so your voice is in the video.</string><key>LSUIElement</key><true/></dict></plist>"
 )
 
 target_sources(DawCastRecorder
@@ -118,6 +118,7 @@ target_sources(DawCastRecorder
         Source/Recorder/HotKeys.mm
         Source/Recorder/SessionDetect.mm
         Source/Recorder/AudioExport.cpp
+        Source/Recorder/MicInput.cpp
 )
 
 target_compile_definitions(DawCastRecorder

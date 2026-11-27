@@ -4,6 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <memory>
 #include "Reburn.h"
+#include "MicInput.h"
 
 class IPCServer;
 class ScreenRecorder;
@@ -205,6 +206,7 @@ private:
   std::atomic<bool> previewEncoding{false};
   std::unique_ptr<AudioReceiver> audioReceiver;
   std::unique_ptr<FFmpegMuxer> ffmpegMuxer;
+  std::unique_ptr<MicInput> micInput; ///< voice mic, open only during a take
   std::unique_ptr<OutputManager> outputManager;
   std::unique_ptr<RegionSelectorWindow> regionSelector;
   std::unique_ptr<RecordingBorderWindow> recordingBorder;

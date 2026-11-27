@@ -18,6 +18,6 @@ int main(){
   }
   // direct ring at every edge of a canvas
   std::vector<uint8_t> c(100*80*4,0); const uint8_t col[3]={255,255,255};
-  for(double x: {-20.0,0.0,50.0,99.5,130.0}) for(double y: {-20.0,0.0,40.0,79.5,110.0}) dawcast::drawCursorRing(c.data(),400,100,80,x,y,col);
+  for(double x: {-20.0,0.0,50.0,99.5,130.0}) for(double y: {-20.0,0.0,40.0,79.5,110.0}) dawcast::drawCursorRing(c.data(),400,100,80,x,y,9.0,col);
   printf("CURSOR PASS\n"); return bad;
 }

@@ -81,7 +81,6 @@ DawCastProcessor::DawCastProcessor()
       return;
     recorderReady.store(false);
     stopping.store(false);
-    replayActive.store(false);
     if (recordingActive.exchange(false))
       setStatusMessage("Recorder stopped unexpectedly. The take may be incomplete.", true);
     recordingStartMs.store(0);
@@ -282,7 +281,6 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     snapToGrid = xml->getIntAttribute("snapToGrid", 0) != 0;
     if (xml->hasAttribute("quickEdits"))
       quickEdits = dawcast::QuickEdits::fromVar(juce::JSON::parse(xml->getStringAttribute("quickEdits")));
-    quickEdits.replaySeconds = 0.0; // replay is never re-armed on load
     setPipCorner(xml->getIntAttribute("pipCorner", pipCorner));
     pipPosX = xml->getDoubleAttribute("pipPosX", -1.0);
     pipPosY = xml->getDoubleAttribute("pipPosY", -1.0);
@@ -351,12 +349,8 @@ void DawCastProcessor::publishStep(int step) {
 
 void DawCastProcessor::restoreSnapshot(const juce::MemoryBlock &m) {
   const int width = editorWidth;
-  const bool replayWasOn = quickEdits.replaySeconds > 0.0;
-  const double replay = quickEdits.replaySeconds;
   setStateInformation(m.getData(), (int)m.getSize());
   editorWidth = width;
-  if (replayWasOn || isReplayBuffering())
-    quickEdits.replaySeconds = replay; // don't drop a running replay buffer
   lastSeenState = editSnapshot();
   editPending = false;
   ++restoreSerial;
@@ -625,7 +619,7 @@ void DawCastProcessor::setOverlayFile(const juce::String &path) {
 }
 
 void DawCastProcessor::pauseRecording() {
-  if (!recordingActive.load() || replayActive.load() || stopping.load() || paused.load())
+  if (!recordingActive.load() || stopping.load() || paused.load())
     return;
   paused.store(true);
   pausedAtMs.store(juce::Time::currentTimeMillis());
@@ -666,7 +660,6 @@ void DawCastProcessor::stopRecording() {
     if (aliveFlag->load() && stopping.load()) {
       stopping.store(false);
       recordingActive.store(false);
-      replayActive.store(false);
       recordingStartMs.store(0);
       ringBuffer.clearRecordingStart();
     }
@@ -685,35 +678,11 @@ void DawCastProcessor::startRecordingFromSettings() {
   params.captureMode = captureMode == "region" ? juce::String("display") : captureMode;
   params.applicationBundleId = getHostBundleID(); // also picks the display
   startRecording(params);
-  replayActive.store(quickEdits.replaySeconds > 0.0 && recordingActive.load());
-}
-
-void DawCastProcessor::setReplayArmed(bool armed) {
-  if (armed) {
-    if (!recordingActive.load() && quickEdits.replaySeconds > 0.0)
-      startRecordingFromSettings();
-  } else if (replayActive.load()) {
-    stopRecording();
-  }
-}
-
-void DawCastProcessor::saveReplay() {
-  if (!replayActive.load())
-    return;
-  if (getElapsedMs() < 3000) { // nothing worth saving yet: don't make a tiny file
-    setStatusMessage("Replay buffer is still filling. Tap again in a moment.", false);
-    return;
-  }
-  auto *obj = new juce::DynamicObject(); // NOSONAR - owned by juce::var
-  obj->setProperty("cmd", "replay_save");
-  ipcClient.sendCommand(juce::var(obj));
-  const int have = (int)juce::jmin<juce::int64>((juce::int64)quickEdits.replaySeconds, getElapsedMs() / 1000);
-  setStatusMessage("Saving the last " + juce::String(have) + " seconds...", false);
 }
 
 void DawCastProcessor::handleAsyncUpdate() {
   // Start / stop with the DAW transport.
-  if (!quickEdits.followDaw || quickEdits.replaySeconds > 0.0)
+  if (!quickEdits.followDaw)
     return;
   const bool playing = hostPlaying.load();
   if (playing && !recordingActive.load() && recorderReady.load()) {
@@ -777,19 +746,6 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     previewSentFor = {}; // (re)start preview on the new connection
   } else if (status == "recording") {
     recordingStartMs.store(juce::Time::currentTimeMillis());
-  } else if (status == "replay_saved") {
-    const juce::File clip(v["path"].toString());
-    {
-      const juce::SpinLock::ScopedLockType sl(uiLock);
-      lastTake = clip;
-    }
-    setStatusMessage("Saved replay " + clip.getFileName(), false);
-  } else if (status == "replay_stopped") {
-    recordingActive.store(false);
-    replayActive.store(false);
-    stopping.store(false);
-    recordingStartMs.store(0);
-    ringBuffer.clearRecordingStart();
   } else if (status == "session") {
     const juce::SpinLock::ScopedLockType sl(uiLock);
     recorderSessionName = v["name"].toString();
@@ -800,11 +756,7 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
       if (!aliveFlag->load())
         return;
       if (action == "record") {
-        if (replayActive.load())
-          saveReplay();
-        else if (!recordingActive.load() && quickEdits.replaySeconds > 0.0 && recorderReady.load())
-          setReplayArmed(true); // replay on: the shortcut starts the buffer
-        else if (recordingActive.load())
+        if (recordingActive.load())
           stopRecording();
         else if (recorderReady.load())
           startWithCountdown(); // same count-in as the button (or cancels it)
@@ -848,12 +800,9 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
     recordingActive.store(false);
     recordingStartMs.store(0);
   } else if (status == "error") {
-    if (reason != "replay_save_failed") {
-      recordingActive.store(false);
-      replayActive.store(false);
-      stopping.store(false);
-      ringBuffer.clearRecordingStart();
-    }
+    recordingActive.store(false);
+    stopping.store(false);
+    ringBuffer.clearRecordingStart();
     recordingStartMs.store(0);
     setStatusMessage(describeError(reason), true);
   } else if (status == "sources") {
@@ -868,8 +817,16 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
       sourceDisplays.clear();
       if (auto *d = v["displays"].getArray())
         sourceDisplays = *d;
+      sourceMics.clear();
+      if (auto *m = v["mics"].getArray())
+        for (const auto &e : *m)
+          sourceMics.add(e.toString());
     }
     ++sourcesSerial;
+  } else if (status == "warning") {
+    if (reason == "mic open failed")
+      setStatusMessage("Couldn't open the mic, so this take has no voice. Check System Settings > "
+                       "Privacy & Security > Microphone for DawBSRecorder, or pick another mic.", true);
   } else if (status == "preview_error") {
     const juce::SpinLock::ScopedLockType sl(uiLock);
     previewMessage = describeError(reason);
@@ -989,6 +946,11 @@ void DawCastProcessor::getSources(juce::Array<juce::var> &windows,
   const juce::SpinLock::ScopedLockType sl(uiLock);
   windows = sourceWindows;
   cameras = sourceCameras;
+}
+
+juce::StringArray DawCastProcessor::getMics() const {
+  const juce::SpinLock::ScopedLockType sl(uiLock);
+  return sourceMics;
 }
 
 juce::Image DawCastProcessor::getPipPreviewFrame() const {

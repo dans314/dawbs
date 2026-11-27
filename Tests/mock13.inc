@@ -14,7 +14,7 @@ static void m13() {
     { DawCastProcessor p; prep(p, daw, cam); p.overlaySource = "off";
       DawCastEditor ed(p); dawcast::ui::applySkin(0, dark); ed.applyTheme(); ed.setPage(1);
       shot(ed, p, "/tmp/m13/3_layers_overlay_off_" + m + ".png"); }
-    for (int hv : {-1, 0, 11, 13}) {
+    for (int hv : {-1, 0, 10, 12}) {
       auto pk = DawCastEditor::makePresetPicker([](int) {}, hv);
       dawcast::ui::PanelLookAndFeel lf; pk->setLookAndFeel(&lf);
       auto img = pk->createComponentSnapshot(pk->getLocalBounds(), true, 1.5f);
@@ -43,8 +43,8 @@ static void m13() {
     shot(ed, p, "/tmp/m13/5_after_undo.png");
   }
   { // preset applied
-    DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); ed.applyPreset(11); ed.setPage(0);
-    shot(ed, p, "/tmp/m13/6_preset_tutorial_record.png"); ed.setPage(2); shot(ed, p, "/tmp/m13/7_preset_tutorial_export.png");
+    DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); ed.applyPreset(10); ed.setPage(0);
+    shot(ed, p, "/tmp/m13/6_preset_tutorial_record.png"); ed.setPage(3); shot(ed, p, "/tmp/m13/7_preset_tutorial_export.png");
     printf("PRESET overlay after no-cam preset: %s\n", p.overlaySource.toRawUTF8());
   }
 }
@@ -62,11 +62,11 @@ static void site() {
     DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(0); go(ed, p, "record"); }
   { DawCastProcessor p; prep(p, daw, cam); auto q = p.getQuickEdits(); q.visStyle = 7; q.visPosition = 0; p.setQuickEdits(q);
     DawCastEditor ed(p); dawcast::ui::applySkin(3, true); ed.applyTheme(); ed.setPage(1); go(ed, p, "layers-dark"); }
-  { DawCastProcessor p; prep(p, daw, cam); p.formatPreset = 1; auto q = p.getQuickEdits(); q.container = 2; q.exportWav = true; q.audioFormat = 2; q.trimLeadSeconds = 5; q.platform = 7; p.setQuickEdits(q);
-    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(2); go(ed, p, "export"); }
+  { DawCastProcessor p; prep(p, daw, cam); p.formatPreset = 1; auto q = p.getQuickEdits(); q.container = 2; q.micDevice = "Shure MV7"; q.micDuck = 2; q.exportWav = true; q.audioFormat = 2; q.trimLeadSeconds = 5; q.platform = 7; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(3); go(ed, p, "export"); }
   { DawCastProcessor p; prep(p, daw, cam); auto q = p.getQuickEdits(); q.visStyle = 5; q.visPosition = 1; p.setQuickEdits(q); p.formatPreset = 4;
     DawCastEditor ed(p); dawcast::ui::applySkin(9, false); ed.applyTheme(); ed.setPage(1); go(ed, p, "ring-azalea"); }
-  for (int hv : {11, 0}) {
+  for (int hv : {10, 0}) {
     auto pk = DawCastEditor::makePresetPicker([](int) {}, hv);
     dawcast::ui::applySkin(0, false); dawcast::ui::PanelLookAndFeel lf; pk->setLookAndFeel(&lf);
     auto img = pk->createComponentSnapshot(pk->getLocalBounds(), true, 2.0f);
