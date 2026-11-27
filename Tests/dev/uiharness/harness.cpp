@@ -46,7 +46,7 @@ static void snap(DawCastEditor& ed, const char* path) {
 #include "perf.inc"
 #include "mock13.inc"
 int main(int argc, char** argv) {
-  if (argc > 1) { juce::ScopedJuceInitialiser_GUI init; if (juce::String(argv[1]) == "perf") perfMain(); else if (juce::String(argv[1]) == "m13") m13(); else if (juce::String(argv[1]) == "site") site(); else if (juce::String(argv[1]) == "skinpref") skinPref(); else if (juce::String(argv[1]) == "sidechain") sidechainTest(); else mockMain(); return 0; }
+  if (argc > 1) { juce::ScopedJuceInitialiser_GUI init; if (juce::String(argv[1]) == "perf") perfMain(); else if (juce::String(argv[1]) == "m13") m13(); else if (juce::String(argv[1]) == "site") site(); else if (juce::String(argv[1]) == "skinpref") skinPref(); else if (juce::String(argv[1]) == "sidechain") sidechainTest(); else if (juce::String(argv[1]) == "micrec") micRecordPage(); else mockMain(); return 0; }
   juce::ScopedJuceInitialiser_GUI init;
   sizeMain();
   auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));

@@ -126,3 +126,14 @@ static void sidechainTest() {
   ok &= !p.isSidechainConnected() && !gRecL.empty() && std::abs(gRecL[100] - 0.3f) < 1e-6;
   puts(ok ? "SIDECHAIN PASS" : "SIDECHAIN FAIL");
 }
+static void micRecordPage() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
+  for (int follow = 0; follow < 2; ++follow) {
+    DawCastProcessor p; prep(p, daw, cam); p.followMouse = follow; p.setCrop(0.5, 0.5, 0.6);
+    auto q = p.getQuickEdits(); q.micSource = 1; q.micDevice = "Scarlett 4i4 USB"; q.micChannel = 1; q.cursorHighlight = true; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(0);
+    shot(ed, p, "/tmp/mic_record_" + juce::String(follow) + ".png", 1.25f);
+  }
+  DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); ed.setPage(3); shot(ed, p, "/tmp/mic_export.png", 1.25f);
+}

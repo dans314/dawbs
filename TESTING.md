@@ -2,8 +2,10 @@
 
 ## New in v0.5.15: check first
 
+0. **MIC is on the RECORD page now**, between START and SHORTCUTS. The Export page no longer has it.
+
 1. **MIC from a Bitwig track.**
-   1. Export → MIC → **From a DAW track (sidechain)**.
+   1. Record → MIC → **From a DAW track (sidechain)**.
    2. In Bitwig, on DawBS's device on the master, pick your vocal track in the sidechain chooser.
    3. The MIC button should change from NOT ROUTED to ROUTED, and to SIGNAL when you speak.
    4. Record, talk over a loop, and check the take: your voice is on top and the loop dips while you talk.

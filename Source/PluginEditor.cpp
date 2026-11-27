@@ -749,8 +749,8 @@ void DawCastEditor::setPage(int p) {
   groupTag.setVisible(exp);
   containerControl.setVisible(exp);
   audioFormatControl.setVisible(exp);
-  micButton.setVisible(exp);
-  duckControl.setVisible(exp);
+  micButton.setVisible(rec);
+  duckControl.setVisible(rec);
   layerSnapTag.setVisible(lay);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &cropXSlider, &cropYSlider, &snapTag, &captureControl,
@@ -2067,7 +2067,7 @@ void DawCastEditor::timerCallback() {
 }
 
 void DawCastEditor::slowUpdate() {
-  if (page == kExportPage)
+  if (page == kRecordPage)
     updateMicButton(); // sidechain: not routed / routed / signal
   const bool rec = processorRef.isRecording();
   const bool stopping = processorRef.isStopping();
@@ -2474,7 +2474,7 @@ void DawCastEditor::layoutContent() {
 
   if (page == kRecordPage) {
     {
-      auto rr = row("FORMAT", 108).reduced(0, 6);
+      auto rr = row("FORMAT", 104).reduced(0, 4);
       auto tiles = rr.removeFromTop(62);
       const int gap = 6, n = formatTiles.size();
       const int tileW = (tiles.getWidth() - gap * (n - 1)) / n;
@@ -2492,9 +2492,9 @@ void DawCastEditor::layoutContent() {
       fl.removeFromLeft(6);
       drawLink.setBounds(fl);
     }
-    qualityControl.setBounds(centreRow(row("QUALITY", 46), 28));
+    qualityControl.setBounds(centreRow(row("QUALITY", 40), 28));
     if (processorRef.getFollowMouse() && processorRef.getFramingFill()) {
-      auto rr = lines(row("FRAMING", 104));
+      auto rr = lines(row("FRAMING", 98));
       framingControl.setBounds(rr.removeFromTop(28));
       rr.removeFromTop(5);
       auto sp = rr.removeFromTop(24);
@@ -2507,10 +2507,10 @@ void DawCastEditor::layoutContent() {
       l3.removeFromLeft(6);
       highlightTag.setBounds(l3);
     } else {
-      framingControl.setBounds(centreRow(row("FRAMING", 46), 28));
+      framingControl.setBounds(centreRow(row("FRAMING", 42), 28));
     }
     {
-      auto l1 = centreRow(row("POSITION", 44), 26);
+      auto l1 = centreRow(row("POSITION", 40), 26);
       snapTag.setBounds(l1.removeFromRight(62).withSizeKeepingCentre(62, 24));
       l1.removeFromRight(8);
       const int half = (l1.getWidth() - 8) / 2;
@@ -2522,7 +2522,7 @@ void DawCastEditor::layoutContent() {
       cropYSlider.setBounds(l1);
     }
     {
-      auto rr = row("CROP", 64).reduced(0, 5);
+      auto rr = row("CROP", 60).reduced(0, 3);
       static const char *names[] = {"L", "R", "T", "B"};
       for (int line = 0; line < 2; ++line) {
         auto l = rr.removeFromTop(26);
@@ -2538,16 +2538,24 @@ void DawCastEditor::layoutContent() {
       }
     }
     {
-      auto rr = lines(row("SOURCE", 68));
+      auto rr = row("SOURCE", 62).reduced(0, 5);
       captureControl.setBounds(rr.removeFromTop(28));
       rr.removeFromTop(4);
       sourceDetail.setBounds(rr);
     }
     {
-      auto rr = centreRow(row("START", 46), 28);
+      auto rr = centreRow(row("START", 42), 28);
       followDawTag.setBounds(rr.removeFromRight(juce::jmin(120, rr.getWidth() * 36 / 100)));
       rr.removeFromRight(8);
       countdownControl.setBounds(rr);
+    }
+    {
+      auto rr = row("MIC", 58).reduced(0, 3);
+      micButton.setBounds(rr.removeFromTop(25));
+      rr.removeFromTop(2);
+      auto l2 = rr.removeFromTop(25);
+      smallLabels.add({"DUCK", l2.removeFromLeft(52)});
+      duckControl.setBounds(l2);
     }
     {
       static const char *keyHints[] = {
@@ -2555,8 +2563,10 @@ void DawCastEditor::layoutContent() {
           "Control + Option + R = record / stop.  Control + Option + P = pause.",
           "Command + Option + R = record / stop.  Command + Option + P = pause.",
           "F13 = record / stop.  F14 = pause.  (Work when minimised.)"};
-      withHint(row("SHORTCUTS", 60), keysControl,
-               keyHints[juce::jlimit(0, 3, processorRef.getQuickEdits().hotkeys)]);
+      auto rr = row("SHORTCUTS", 52).reduced(0, 4);
+      keysControl.setBounds(rr.removeFromTop(28));
+      rr.removeFromTop(3);
+      rowHints.add({keyHints[juce::jlimit(0, 3, processorRef.getQuickEdits().hotkeys)], rr});
     }
   } else if (page == kLayersPage) { // layers + text on one page
     auto tight = [](juce::Rectangle<int> rr) { return rr.reduced(0, 7); };
@@ -2637,14 +2647,6 @@ void DawCastEditor::layoutContent() {
     }
     fpsControl.setBounds(centreRow(row("FPS", 40), 26));
     audioFormatControl.setBounds(centreRow(row("AUDIO", 40), 26));
-    {
-      auto rr = row("MIC", 70).reduced(0, 6);
-      micButton.setBounds(rr.removeFromTop(28));
-      rr.removeFromTop(4);
-      auto l2 = rr.removeFromTop(26);
-      smallLabels.add({"DUCK", l2.removeFromLeft(52)});
-      duckControl.setBounds(l2);
-    }
     {
       auto rr = centreRow(row("ADDITIONAL EXPORTS", 46), 26);
       const int half = (rr.getWidth() - 6) / 2;

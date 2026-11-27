@@ -130,6 +130,7 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
     - CROP (L / R / T / B).
     - SOURCE (**Screen** / DAW / Window / Camera).
     - START (Now / 3s / 5s / 10s and DAW SYNC).
+    - MIC (From a DAW track (sidechain) or an audio input + input channel, voice level; DUCK Off / Light / Medium / Heavy). Moved here from Export in v0.5.15; the Record rows were tightened a few px each to fit with Follow on.
     - SHORTCUTS (Off / Ctrl+Opt / Cmd+Opt / F13/F14).
   - **LAYERS:**
     - OVERLAY (SOURCE group; then SHAPE / SIZE / CORNER).
@@ -148,7 +149,6 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
     - SIZE (Small / Medium / High / Max, with MB/min).
     - FPS (60 / 30).
     - AUDIO (Off / WAV / FLAC / MP3 320).
-    - MIC (From a DAW track (sidechain) or an audio input + input channel, voice level; DUCK Off / Light / Medium / Heavy).
     - ADDITIONAL EXPORTS (camera file, one folder per take).
     - TRIM (silence trim copy: Off / 2 / 5 / 10 s).
 - **Footer:** version | kHz | BPM, ↶ UNDO, REDO ↷, PRESETS ▾ (hover panel), SKIN ▾ (10 skins × light/dark), SIZE ▾, state dot.

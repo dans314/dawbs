@@ -145,6 +145,24 @@ Hover over almost any control for a short explanation.
 - **Now / 3s / 5s / 10s** is a count-in after you press record, so you can get your hands on the keys.
 - **DAW SYNC** starts recording when you press play in your DAW and stops when you stop.
 
+**MIC:** talk over your track. Click the mic button and choose where your voice comes from.
+
+- **From a DAW track (sidechain).** Best when your mic already has a track in your DAW, with your own EQ or compression on it.
+  1. Choose **From a DAW track (sidechain)**.
+  2. In your DAW, route the vocal track into DawBS's sidechain input. In **Bitwig**, open DawBS on the master and use the **sidechain chooser** in its device header to pick your vocal track. Most DAWs with VST3 or AU sidechain inputs have a similar chooser.
+  3. The button shows **NOT ROUTED**, **ROUTED** or **SIGNAL** (sound is coming in), so you can check before you record.
+  4. Keep the vocal track out of the master itself, for example by sending its output to an unused output. Otherwise your voice is in the master too, gets ducked along with the music, and is heard twice in the take.
+- **An audio input.** For a mic that's plugged in but has no track. Pick your audio interface, then the exact input your mic is on, for example *Input 2*. Devices with one input show no submenu. *Inputs 1 + 2 mixed* sums the first two. The mic opens only while you record, and the first time macOS asks for **Microphone** permission for *DawBSRecorder*.
+- **Off.**
+- **Voice level:** −6, 0, +6 or +12 dB.
+- **DUCK** is sidechain ducking. While you talk, the master drops so your voice is clear. When you stop, it comes back within about half a second. A short pause between words doesn't bring it back.
+  - **Off:** no ducking.
+  - **Light:** −6 dB.
+  - **Medium:** −12 dB (the default).
+  - **Heavy:** −18 dB, for talking over loud mixes.
+- Your voice is in every file the take makes, and only the recording is ducked. What you hear in your DAW doesn't change, and quiet room noise doesn't trigger the ducking.
+- Wear headphones, or the mic picks up your speakers.
+
 **SHORTCUTS:** global keys that work in any app, even with the DawBS window closed.
 - **Ctrl+Opt:** R records or stops, P pauses.
 - **Cmd+Opt:** R records or stops, P pauses.
@@ -235,24 +253,6 @@ The line under it estimates MB per minute for your settings.
 - **WAV:** 24-bit.
 - **FLAC:** lossless, about a third of WAV's size.
 - **MP3 320:** small. This needs FFmpeg's LAME encoder, which Homebrew's FFmpeg includes. If it's missing, DawBS keeps the WAV.
-
-**MIC:** talk over your track. Click the mic button and choose where your voice comes from.
-
-- **From a DAW track (sidechain).** Best when your mic already has a track in your DAW, with your own EQ or compression on it.
-  1. Choose **From a DAW track (sidechain)**.
-  2. In your DAW, route the vocal track into DawBS's sidechain input. In **Bitwig**, open DawBS on the master and use the **sidechain chooser** in its device header to pick your vocal track. Most DAWs with VST3 or AU sidechain inputs have a similar chooser.
-  3. The button shows **NOT ROUTED**, **ROUTED** or **SIGNAL** (sound is coming in), so you can check before you record.
-  4. Keep the vocal track out of the master itself, for example by sending its output to an unused output. Otherwise your voice is in the master too, gets ducked along with the music, and is heard twice in the take.
-- **An audio input.** For a mic that's plugged in but has no track. Pick your audio interface, then the exact input your mic is on, for example *Input 2*. Devices with one input show no submenu. *Inputs 1 + 2 mixed* sums the first two. The mic opens only while you record, and the first time macOS asks for **Microphone** permission for *DawBSRecorder*.
-- **Off.**
-- **Voice level:** −6, 0, +6 or +12 dB.
-- **DUCK** is sidechain ducking. While you talk, the master drops so your voice is clear. When you stop, it comes back within about half a second. A short pause between words doesn't bring it back.
-  - **Off:** no ducking.
-  - **Light:** −6 dB.
-  - **Medium:** −12 dB (the default).
-  - **Heavy:** −18 dB, for talking over loud mixes.
-- Your voice is in every file the take makes, and only the recording is ducked. What you hear in your DAW doesn't change, and quiet room noise doesn't trigger the ducking.
-- Wear headphones, or the mic picks up your speakers.
 
 **ADDITIONAL EXPORTS**
 - **CAMERA FILE:** when the camera bubble is on, also saves the plain camera video with audio, for re-editing.
@@ -371,7 +371,7 @@ Allow **DawBSRecorder** in System Settings → Privacy & Security → **Screen R
 DawBS has to be on the **master** channel, as the last plug-in. GAIN changes only the recording; check the meter while you play.
 
 **My voice isn't in the take.**
-- **With From a DAW track:** the MIC button must say ROUTED or SIGNAL, not NOT ROUTED. Route the vocal track into DawBS's sidechain (see EXPORT → MIC), and check the track is actually getting signal: arm or monitor it.
+- **With From a DAW track:** the MIC button must say ROUTED or SIGNAL, not NOT ROUTED. Route the vocal track into DawBS's sidechain (see RECORD → MIC), and check the track is actually getting signal: arm or monitor it.
 - **With an audio input:** check you picked the right input on your interface. If the note under the output preview says the mic couldn't open, allow **DawBSRecorder** in System Settings → Privacy & Security → **Microphone**, then record again. A mic shown as "not connected" was unplugged; pick it again once it's back.
 
 **My voice gets quieter along with the music.**
