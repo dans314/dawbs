@@ -120,7 +120,7 @@ struct QuickEdits {
     q.watermarkCorner = juce::jlimit(0, 3, i("watermarkCorner", 3));
     q.watermarkOpacity = (float)juce::jlimit(0.1, 1.0, d("watermarkOpacity", 0.8));
     q.titleText = s("titleText");
-    q.titleSeconds = juce::jlimit(0.0, 5.0, d("titleSeconds", 0.0));
+    q.titleSeconds = 0.0; // the title card was removed in v0.5.13 (old projects don't burn one in)
     q.fadeSeconds = 0.0; // fade in / out was removed (v0.5.12)
     q.trimLeadSeconds = juce::jlimit(0.0, 30.0, d("trimLeadSeconds", 0.0));
     q.replaySeconds = juce::jlimit(0.0, 120.0, d("replaySeconds", 0.0));

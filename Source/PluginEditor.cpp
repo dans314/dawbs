@@ -2,6 +2,7 @@
 #include "ExportOptions.h"
 #include "UI/LogoData.h"
 #include "Presets.h"
+#include "UserPrefs.h"
 
 using namespace dawcast::ui;
 
@@ -19,7 +20,6 @@ constexpr FormatInfo kFormats[] = {
 constexpr int kQualities[] = {720, 1080, 1440, 2160};
 constexpr double kReplayOptions[] = {0.0, 30.0, 60.0, 120.0};
 constexpr double kTrimOptions[] = {0.0, 2.0, 5.0, 10.0};
-constexpr double kTitleOptions[] = {0.0, 1.0, 2.0, 3.0};
 constexpr double kFadeOptions[] = {0.0, 0.5, 1.0, 2.0};
 constexpr int kCountdowns[] = {0, 3, 5, 10};
 
@@ -31,13 +31,14 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.5";
+const char *kVersion = "v0.5.13";
 
 int captureIndexFor(const juce::String &mode) {
-  return mode == "display" ? 1 : mode == "window" ? 2 : mode == "camera" ? 3 : 0;
+  // Screen first (it's the default), then DAW, Window, Camera.
+  return mode == "application" ? 1 : mode == "window" ? 2 : mode == "camera" ? 3 : 0;
 }
 const char *captureModeFor(int index) {
-  return index == 1 ? "display" : index == 2 ? "window" : index == 3 ? "camera" : "application";
+  return index == 1 ? "application" : index == 2 ? "window" : index == 3 ? "camera" : "display";
 }
 int overlayIndexFor(const juce::String &src) {
   return src == "camera" ? 1 : src == "image" ? 2 : src == "video" ? 3 : 0;
@@ -128,18 +129,7 @@ struct DawCastEditor::PreviewWindow : public juce::DocumentWindow {
 };
 
 namespace {
-/** User-wide preferences (the skin follows you across projects). */
-juce::PropertiesFile &userPrefs() {
-  static juce::PropertiesFile file([] {
-    juce::PropertiesFile::Options o;
-    o.applicationName = "DawBS";
-    o.folderName = "DawBS";
-    o.filenameSuffix = "settings";
-    o.osxLibrarySubFolder = "Application Support";
-    return o;
-  }());
-  return file;
-}
+using dawcast::userPrefs; // skin + saved marks follow you across projects
 juce::String skinLabel() {
   return juce::String("SKIN: ") + juce::String(dawcast::ui::skins()[(size_t)dawcast::ui::currentSkin()].name)
                                        .upToFirstOccurrenceOf(" (", false, false)
@@ -357,7 +347,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   captureControl.onChange = [this](int i) { applyCaptureIndex(i); };
   sourceDetail.onClick = [this] {
     const int i = captureControl.getSelectedIndex();
-    if (i == 1)
+    if (i == 0)
       requestMenu(PendingMenu::Display);
     else if (i == 2)
       requestMenu(PendingMenu::Window);
@@ -470,6 +460,9 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   logoButton.setTooltip("Pick a PNG/JPG logo (cancel the picker to remove it).");
   logoButton.onClick = [this] { chooseLogo(); };
   watermarkCornerControl.setSelectedIndex(quick.watermarkCorner);
+  markSavedButton.setTooltip("Save this mark (text, logo, place) to reuse in any project, load a "
+                             "saved one, or pick one that every new project starts with.");
+  markSavedButton.onClick = [this] { showMarkMenu(); };
   watermarkCornerControl.onChange = [this](int i) {
     editQuick([i](dawcast::QuickEdits &q) {
       q.watermarkCorner = i;
@@ -519,14 +512,6 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
     st.posY = dawcast::TextStyle::presetY(i, dawcast::isTallFormat(w, h));
     processorRef.setTextStyle(st);
     refreshPreview();
-  };
-  setupField(titleEditor, "Opening title card", quick.titleText);
-  titleEditor.onTextChange = [this] {
-    editQuick([this](dawcast::QuickEdits &q) { q.titleText = titleEditor.getText(); });
-  };
-  titleSecondsControl.setSelectedIndex(indexOf(kTitleOptions, quick.titleSeconds));
-  titleSecondsControl.onChange = [this](int i) {
-    editQuick([i](dawcast::QuickEdits &q) { q.titleSeconds = kTitleOptions[i]; });
   };
   fadeControl.setSelectedIndex(indexOf(kFadeOptions, quick.fadeSeconds));
   fadeControl.setTooltip("Fade video + audio in at the start and out when you stop.");
@@ -659,6 +644,15 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   presetLink.setTooltip("Ready-made setups for common ways of recording your DAW.");
   presetLink.onClick = [this] { showPresetMenu(); };
   content.addAndMakeVisible(presetLink);
+  undoLink.setButtonText(juce::String::fromUTF8("\xe2\x86\xb6 UNDO"));
+  undoLink.setTooltip("Undo the last settings change (Cmd+Z here, or your DAW's own Undo).");
+  undoLink.onClick = [this] { processorRef.undo(); };
+  content.addAndMakeVisible(undoLink);
+  redoLink.setButtonText(juce::String::fromUTF8("REDO \xe2\x86\xb7"));
+  redoLink.setTooltip("Redo (Shift+Cmd+Z here, or your DAW's own Redo).");
+  redoLink.onClick = [this] { processorRef.redo(); };
+  content.addAndMakeVisible(redoLink);
+  setWantsKeyboardFocus(true);
   recPreviewLink.setTooltip("What the live preview does while you record. Freeze or Off saves CPU "
                             "and memory: the preview capture stops until the take ends.");
   recPreviewLink.onClick = [this] { showRecPreviewMenu(); };
@@ -692,8 +686,8 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
            &sourceDetail, &countdownControl, &followDawTag, &keysControl, &followSpeedControl, &overlaySourceControl,
            &overlayShapeControl, &overlayCornerControl, &overlaySizeControl, &overlayDetail,
            &visStyleControl, &visPositionControl, &visSwatches, &watermarkEditor, &logoButton,
-           &watermarkCornerControl, &overlayEditor, &fontSelector, &styleButton, &placeControl,
-           &titleEditor, &titleSecondsControl, &fadeControl, &appsControl, &nameEditor,
+           &watermarkCornerControl, &markSavedButton, &overlayEditor, &fontSelector, &styleButton, &placeControl,
+           &fadeControl, &appsControl, &nameEditor,
            &codecControl, &fpsControl, &sizeModeControl, &folderButton, &wavTag, &replayControl, &trimControl, &freeTag,
            &freeWEditor, &freeHEditor, &drawLink, &cameraFileTag})
     content.addChildComponent(c);
@@ -763,11 +757,10 @@ void DawCastEditor::setPage(int p) {
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &overlaySourceControl, &overlayShapeControl, &overlayCornerControl,
            &overlaySizeControl, &overlayDetail, &visStyleControl, &visPositionControl,
-           &visSwatches, &watermarkEditor, &logoButton, &watermarkCornerControl})
+           &visSwatches, &watermarkEditor, &logoButton, &watermarkCornerControl, &markSavedButton})
     c->setVisible(lay);
   for (juce::Component *c : std::initializer_list<juce::Component *>{
-           &overlayEditor, &fontSelector, &styleButton, &placeControl, &titleEditor,
-           &titleSecondsControl})
+           &overlayEditor, &fontSelector, &styleButton, &placeControl})
     c->setVisible(txt);
   fadeControl.setVisible(false); // fade in / out removed
   for (juce::Component *c : std::initializer_list<juce::Component *>{
@@ -872,21 +865,185 @@ void DawCastEditor::applyFreeSize(int w, int h) {
   refreshPreview();
 }
 
-void DawCastEditor::showPresetMenu() {
-  juce::PopupMenu menu;
-  menu.addSectionHeader("PRESETS  (they set Record + Layers + Export)");
-  const auto &list = dawcast::presets();
-  for (int i = 0; i < (int)list.size(); ++i) {
-    if (i == 1)
-      menu.addSeparator();
-    menu.addItem(i + 1, list[(size_t)i].name);
+namespace {
+/** The PRESETS picker: a list on the left; hovering a name shows exactly what
+ *  it sets on the right; a click applies it. */
+class PresetPicker : public juce::Component {
+public:
+  struct Entry {
+    juce::String name, about, goodFor, details;
+  };
+  PresetPicker(std::vector<Entry> e, std::function<void(int)> pick)
+      : entries(std::move(e)), onPick(std::move(pick)) {
+    layoutRows();
+    setSize(kListW + kInfoW, juce::jmax(rowsBottom + 10, 420));
   }
-  menu.setLookAndFeel(&getLookAndFeel());
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&presetLink),
-                     [safe = juce::Component::SafePointer<DawCastEditor>(this)](int id) {
-                       if (safe != nullptr && id > 0)
-                         safe->applyPreset(id - 1);
-                     });
+  void paint(juce::Graphics &g) override {
+    g.fillAll(colours::paper);
+    g.setColour(colours::line);
+    g.fillRect(kListW, 8, 1, getHeight() - 16);
+    for (const auto &h : headers) {
+      g.setColour(colours::inkMuted);
+      g.setFont(fonts::label(12.5f));
+      g.drawText(h.first, juce::Rectangle<int>(12, h.second, kListW - 20, kHeadH), juce::Justification::bottomLeft);
+    }
+    for (size_t i = 0; i < entries.size(); ++i) {
+      const auto r = rows[i];
+      if ((int)i == hover) {
+        g.setColour(colours::accent.withAlpha(0.14f));
+        g.fillRoundedRectangle(r.toFloat().reduced(4.0f, 1.0f), 4.0f);
+      }
+      g.setColour((int)i == hover ? colours::accent : colours::ink);
+      g.setFont(fonts::sans(13.5f, (int)i == hover));
+      g.drawText(entries[i].name, r.withTrimmedLeft(12), juce::Justification::centredLeft, true);
+    }
+    auto info = juce::Rectangle<int>(kListW + 16, 14, kInfoW - 30, getHeight() - 26);
+    if (hover < 0) {
+      g.setColour(colours::inkSoft);
+      g.setFont(fonts::italic(13.0f));
+      g.drawFittedText("Hover a preset to see exactly what it sets.\n\nClick to apply it. It changes "
+                       "Record, Layers and Export together, and you can undo it.",
+                       info, juce::Justification::topLeft, 8);
+      return;
+    }
+    const auto &e = entries[(size_t)hover];
+    juce::AttributedString a;
+    a.setWordWrap(juce::AttributedString::byWord);
+    a.append(e.name + "\n", fonts::label(17.0f), colours::accent);
+    a.append("\n", fonts::sans(6.0f), colours::ink);
+    if (e.goodFor.isNotEmpty()) {
+      a.append("GOOD FOR\n", fonts::label(12.0f), colours::inkMuted);
+      a.append(e.goodFor + "\n\n", fonts::italic(13.0f), colours::ink);
+    }
+    a.append("WHAT IT SETS\n", fonts::label(12.0f), colours::inkMuted);
+    a.append(e.details, fonts::sans(12.5f), colours::ink);
+    juce::TextLayout tl;
+    tl.createLayout(a, (float)info.getWidth());
+    tl.draw(g, info.toFloat());
+  }
+  void showHover(int i) { setHover(i); }
+  void mouseMove(const juce::MouseEvent &m) override { setHover(rowAt(m.getPosition())); }
+  void mouseExit(const juce::MouseEvent &) override {} // keep the last one showing
+  void mouseUp(const juce::MouseEvent &m) override {
+    const int i = rowAt(m.getPosition());
+    if (i < 0)
+      return;
+    auto pick = onPick;
+    if (auto *box = findParentComponentOfClass<juce::CallOutBox>())
+      box->dismiss();
+    if (pick)
+      pick(i);
+  }
+
+private:
+  static constexpr int kListW = 300, kInfoW = 330, kRowH = 21, kHeadH = 20;
+  void layoutRows() {
+    int y = 6;
+    for (size_t i = 0; i < entries.size(); ++i) {
+      if (i == 0 || i == 1 || i == 11) {
+        headers.push_back({i == 0 ? "START HERE" : i == 1 ? "MORE SETUPS" : "NO CAMERA", y});
+        y += kHeadH + 2;
+      }
+      rows.push_back({0, y, kListW, kRowH});
+      y += kRowH;
+    }
+    rowsBottom = y;
+  }
+  int rowAt(juce::Point<int> p) const {
+    for (size_t i = 0; i < rows.size(); ++i)
+      if (rows[i].contains(p))
+        return (int)i;
+    return -1;
+  }
+  void setHover(int i) {
+    if (i < 0 || i == hover)
+      return;
+    hover = i;
+    repaint();
+  }
+  std::vector<Entry> entries;
+  std::function<void(int)> onPick;
+  std::vector<juce::Rectangle<int>> rows;
+  std::vector<std::pair<juce::String, int>> headers;
+  int hover = -1, rowsBottom = 0;
+};
+} // namespace
+
+juce::String DawCastEditor::presetDetails(int index) {
+  const auto &p = dawcast::presets()[(size_t)index];
+  int w = 1920, h = 1080;
+  DawCastProcessor::outputDimensions(p.format, p.quality, w, h);
+  const char *shape = p.format == 1 ? "16:9" : p.format == 3 ? "9:16" : p.format == 4 ? "1:1" : "4:5";
+  const char *speeds[] = {"slow", "medium", "fast"};
+  const char *codecs[] = {"H.264", "H.265", "ProRes"};
+  const char *sizes[] = {"Small", "Balanced", "High", "Max"};
+  const char *audio[] = {"", "WAV", "FLAC", "MP3 320"};
+  const char *containers[] = {"MP4", "MKV", "MKV + MP4"};
+  juce::StringArray l;
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Shape: ") + shape + "  " + juce::String(w) +
+        juce::String::fromUTF8("\xc3\x97") + juce::String(h) + ", " + juce::String(p.fps) + " fps");
+  juce::String fr = p.framing == 2 ? juce::String("Fit (the whole screen)")
+                    : p.framing == 1
+                        ? "Follow your mouse, box " + juce::String(juce::roundToInt(p.zoom * 100)) + "% of the screen, " +
+                              speeds[juce::jlimit(0, 2, p.followSpeed)] + " speed"
+                        : "Focus: a fixed box (" + juce::String(juce::roundToInt(p.zoom * 100)) +
+                              "%) you place on the live preview";
+  if (p.highlight)
+    fr << ", mouse highlight";
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Framing: ") + fr);
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Video: ") + codecs[juce::jlimit(0, 2, p.codec)] +
+        (p.codec == dawcast::kCodecProRes ? juce::String() : juce::String(" ") + sizes[juce::jlimit(0, 3, p.sizeMode)]) +
+        ", " + containers[juce::jlimit(0, 2, p.container)] + ", about " +
+        juce::String(juce::roundToInt(dawcast::megabytesPerMinute(p.codec, p.sizeMode, w, h, p.fps))) + " MB a minute");
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Separate audio: ") +
+        (p.audio > 0 ? juce::String(audio[juce::jlimit(1, 3, p.audio)]) : juce::String("none (sound is in the video)")));
+  juce::StringArray extra;
+  if (p.fullScreenFile)
+    extra.add("the full screen as a second video");
+  if (p.cameraFile)
+    extra.add("the camera on its own (when the bubble is on)");
+  if (p.trim > 0)
+    extra.add("a copy with the first " + juce::String((int)p.trim) + " s of silence cut");
+  if (p.container == 2)
+    extra.add("an upload-ready MP4 next to the crash-safe MKV");
+  if (p.platform == dawcast::kAllApps)
+    extra.add("one file each for TikTok, Reels and Shorts");
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Extra files: ") + (extra.isEmpty() ? juce::String("none") : extra.joinIntoString("; ")));
+  if (p.folder)
+    l.add(juce::String::fromUTF8("\xe2\x80\xa2 Each take's files go in one folder"));
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Visual: ") + visStyleName(p.visStyle).upToFirstOccurrenceOf("  (", false, false));
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Post to: ") + platformName(p.platform));
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Camera bubble: ") +
+        (p.cameraBubble ? "on (pick a camera on Layers)" : "off"));
+  if (p.replay > 0)
+    l.add(juce::String::fromUTF8("\xe2\x80\xa2 Instant replay: last ") +
+          (p.replay >= 120 ? juce::String("2 min") : juce::String((int)p.replay) + " s") +
+          ". Tap to start the buffer, tap again to save");
+  if (p.recPreview > 0)
+    l.add(juce::String::fromUTF8("\xe2\x80\xa2 Live preview while recording: ") +
+          (p.recPreview == 1 ? "frozen" : "off") + " (saves CPU)");
+  l.add(juce::String::fromUTF8("\xe2\x80\xa2 Source: the whole screen"));
+  return l.joinIntoString("\n");
+}
+
+std::unique_ptr<juce::Component> DawCastEditor::makePresetPicker(std::function<void(int)> onPick,
+                                                                 int hover) {
+  const auto &list = dawcast::presets();
+  std::vector<PresetPicker::Entry> entries;
+  for (int i = 0; i < (int)list.size(); ++i)
+    entries.push_back({list[(size_t)i].name, list[(size_t)i].about, list[(size_t)i].goodFor, presetDetails(i)});
+  auto picker = std::make_unique<PresetPicker>(std::move(entries), std::move(onPick));
+  picker->showHover(hover);
+  return picker;
+}
+
+void DawCastEditor::showPresetMenu() {
+  auto picker = makePresetPicker([safe = juce::Component::SafePointer<DawCastEditor>(this)](int i) {
+    if (safe != nullptr)
+      safe->applyPreset(i);
+  });
+  picker->setLookAndFeel(&getLookAndFeel());
+  juce::CallOutBox::launchAsynchronously(std::move(picker), presetLink.getScreenBounds(), nullptr);
 }
 
 void DawCastEditor::applyPreset(int index) {
@@ -903,6 +1060,8 @@ void DawCastEditor::applyPreset(int index) {
   processorRef.setUseProRes(p.codec == dawcast::kCodecProRes);
   if (p.cameraBubble && processorRef.getCameraId().isNotEmpty())
     processorRef.setOverlaySource("camera");
+  else if (!p.cameraBubble && processorRef.getOverlaySource() == "camera")
+    processorRef.setOverlaySource("off"); // no-camera presets take the bubble away
   editQuick([&p](dawcast::QuickEdits &q) {
     q.followSpeed = p.followSpeed;
     q.cursorHighlight = p.highlight;
@@ -1177,6 +1336,74 @@ void DawCastEditor::onRecordButton() {
   slowUpdate();
 }
 
+void DawCastEditor::showMarkMenu() {
+  const auto q = processorRef.getQuickEdits();
+  const auto marks = dawcast::savedMarks();
+  const auto def = dawcast::defaultMarkName();
+  const bool hasMark = q.watermarkText.trim().isNotEmpty() || q.watermarkLogo.isNotEmpty();
+  juce::PopupMenu menu, startWith, remove;
+  menu.addItem(1, hasMark ? "Save this mark  (" + dawcast::SavedMark::fromQuick(q).name + ")"
+                          : juce::String("Save this mark  (type text or pick a logo first)"),
+               hasMark);
+  if (!marks.isEmpty()) {
+    menu.addSectionHeader("SAVED MARKS");
+    for (int i = 0; i < marks.size(); ++i)
+      menu.addItem(100 + i, marks[i].name, true, marks[i].sameAs(q));
+    startWith.addItem(300, "None", true, def.isEmpty());
+    for (int i = 0; i < marks.size(); ++i) {
+      startWith.addItem(400 + i, marks[i].name, true, marks[i].name == def);
+      remove.addItem(200 + i, marks[i].name);
+    }
+    menu.addSeparator();
+    menu.addSubMenu("New projects start with", startWith);
+    menu.addSubMenu("Remove", remove);
+  }
+  menu.setLookAndFeel(&getLookAndFeel());
+  menu.showMenuAsync(
+      juce::PopupMenu::Options().withTargetComponent(&markSavedButton),
+      [safe = juce::Component::SafePointer<DawCastEditor>(this), marks, def](int id) {
+        if (safe == nullptr || id <= 0)
+          return;
+        auto &self = *safe;
+        if (id == 1) {
+          const auto name = dawcast::saveMark(self.processorRef.getQuickEdits());
+          self.processorRef.showStatus("Saved mark \"" + name + "\". Load it from SAVED in any project.");
+        } else if (id >= 100 && id < 200) {
+          const auto m = marks[id - 100];
+          self.editQuick([m](dawcast::QuickEdits &qq) { m.applyTo(qq); });
+          self.syncMarkControls();
+        } else if (id >= 200 && id < 300) {
+          auto list = marks;
+          const auto gone = list[id - 200].name;
+          list.remove(id - 200);
+          dawcast::storeSavedMarks(list);
+          if (gone == def)
+            dawcast::setDefaultMarkName({});
+        } else if (id == 300) {
+          dawcast::setDefaultMarkName({});
+        } else if (id >= 400) {
+          dawcast::setDefaultMarkName(marks[id - 400].name);
+          self.processorRef.showStatus("New projects will start with the mark \"" + marks[id - 400].name + "\".");
+        }
+        self.slowUpdate();
+      });
+}
+
+void DawCastEditor::syncMarkControls() {
+  const auto q = processorRef.getQuickEdits();
+  if (!watermarkEditor.hasKeyboardFocus(false) && watermarkEditor.getText() != q.watermarkText)
+    watermarkEditor.setText(q.watermarkText, juce::dontSendNotification);
+  watermarkCornerControl.setSelectedIndex(juce::jlimit(0, 3, q.watermarkCorner));
+  if (logoPath != q.watermarkLogo) {
+    logoPath = q.watermarkLogo;
+    const juce::File f(logoPath);
+    logoImage = f.existsAsFile() ? juce::ImageFileFormat::loadFrom(f) : juce::Image();
+  }
+  logoButton.setButtonText(logoPath.isNotEmpty() ? juce::String::fromUTF8("LOGO \xe2\x9c\x93")
+                                                 : juce::String("LOGO"));
+  refreshPreview();
+}
+
 void DawCastEditor::chooseLogo() {
   fileChooser = std::make_unique<juce::FileChooser>(
       "Choose a logo image", juce::File(logoPath).getParentDirectory(), "*.png;*.jpg;*.jpeg");
@@ -1224,7 +1451,7 @@ void DawCastEditor::chooseOverlayFile(bool video) {
 }
 
 void DawCastEditor::applyCaptureIndex(int i) {
-  if (i == 1 && lastCaptureIndex == 1) { // Screen again: pick which screen
+  if (i == 0 && lastCaptureIndex == 0) { // Screen again: pick which screen
     requestMenu(PendingMenu::Display);
     return;
   }
@@ -1386,9 +1613,9 @@ void DawCastEditor::updateSourceDetail() {
   const auto arrow = juce::String::fromUTF8("  \xe2\x80\xba");
   const int i = captureControl.getSelectedIndex();
   juce::String text;
-  if (i == 0)
+  if (i == 1)
     text = "THIS DAW'S WINDOWS";
-  else if (i == 1)
+  else if (i == 0)
     text = (processorRef.getDisplayId() != 0 ? processorRef.getDisplayLabel().toUpperCase()
                                              : juce::String("THE SCREEN YOUR DAW IS ON")) + arrow;
   else if (i == 2)
@@ -1582,8 +1809,65 @@ void DawCastEditor::updateFolderButton() {
   folderButton.setTooltip(path);
 }
 
+bool DawCastEditor::keyPressed(const juce::KeyPress &key) {
+  // (A text box being edited keeps Cmd+Z for its own typing.)
+  if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'Z') {
+    if (key.getModifiers().isShiftDown())
+      processorRef.redo();
+    else
+      processorRef.undo();
+    return true;
+  }
+  return false;
+}
+
+void DawCastEditor::syncAllFromProcessor() {
+  const auto q = processorRef.getQuickEdits();
+  overlayShapeControl.setSelectedIndex(processorRef.getPipCircle() ? 0 : 1);
+  overlayCornerControl.setSelectedIndex(processorRef.getPipCorner());
+  overlaySizeControl.setSelectedIndex(processorRef.getPipSize() - 1);
+  gainSlider.setValue(processorRef.getInputGainDb(), juce::dontSendNotification);
+  limitTag.setToggleState(processorRef.getLimiter(), juce::dontSendNotification);
+  const float edges[] = {q.cropL, q.cropR, q.cropT, q.cropB};
+  for (int i = 0; i < 4; ++i)
+    edgeSliders[(size_t)i].setValue(edges[i], juce::dontSendNotification);
+  snapTag.setToggleState(processorRef.getSnapToGrid(), juce::dontSendNotification);
+  keysControl.setSelectedIndex(juce::jlimit(0, 3, q.hotkeys));
+  followDawTag.setToggleState(q.followDaw, juce::dontSendNotification);
+  visSwatches.setColour(q.visColour);
+  fontSelector.setFont(processorRef.getTextStyle().font);
+  {
+    int w = 1080, h = 1920;
+    processorRef.getOutputSize(w, h);
+    const bool tall = dawcast::isTallFormat(w, h);
+    const float y = processorRef.getTextStyle().posY;
+    placeControl.setSelectedIndex(std::abs(y - dawcast::TextStyle::presetY(0, tall)) < 0.02f ? 0
+                                  : std::abs(y - 0.5f) < 0.02f                               ? 1
+                                                                                             : 2);
+  }
+  if (overlayEditor.getText() != processorRef.getOverlayText())
+    overlayEditor.setText(processorRef.getOverlayText(), juce::dontSendNotification);
+  if (nameEditor.getText() != q.fileName)
+    nameEditor.setText(q.fileName, juce::dontSendNotification);
+  syncMarkControls();
+  syncControlsFromProcessor();
+  lastPreviewSerial = -1;
+  processorRef.setPreviewWanted(true); // the source may have changed
+  updateSourceDetail();
+  slowUpdate();
+}
+
 void DawCastEditor::timerCallback() {
   ++tick;
+  if (tick % 3 == 0) { // ~10x a second: keep the undo history (and the DAW) up to date
+    processorRef.pollEditHistory();
+    if (processorRef.getRestoreSerial() != lastRestoreSerial) {
+      lastRestoreSerial = processorRef.getRestoreSerial();
+      syncAllFromProcessor();
+    }
+    undoLink.setEnabled(processorRef.canUndo());
+    redoLink.setEnabled(processorRef.canRedo());
+  }
   levelMeter.pushLevels(processorRef.takePeakLevel(0), processorRef.takePeakLevel(1));
 
   // Count-in display (the processor runs the countdown itself).
@@ -1719,7 +2003,6 @@ void DawCastEditor::slowUpdate() {
                          : connected ? juce::String("Starting the preview...")
                                      : juce::String("Starting the recorder..."));
   livePreview.setLocked(rec);
-  outputPreview.setTitleCard(q.titleText, titleEditor.hasKeyboardFocus(true) && q.titleSeconds > 0);
 
   // File name placeholder follows the session + tempo.
   const juce::String autoName = processorRef.autoFileBase();
@@ -1787,8 +2070,8 @@ void DawCastEditor::slowUpdate() {
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &qualityControl, &framingControl, &captureControl, &codecControl, &fpsControl, &sizeModeControl, &folderButton,
            &trimControl, &overlaySourceControl, &visStyleControl, &watermarkEditor,
-           &logoButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
-           &titleEditor, &titleSecondsControl, &fadeControl, &countdownControl, &nameEditor,
+           &logoButton, &markSavedButton, &watermarkCornerControl, &fontSelector, &styleButton, &placeControl,
+           &fadeControl, &countdownControl, &nameEditor,
            &wavTag, &fullFileTag, &groupTag, &highlightTag, &layerSnapTag, &audioFormatControl, &presetLink})
     c->setEnabled(!lock);
   const bool cropEditable = processorRef.getFramingFill() && !processorRef.getFollowMouse();
@@ -1801,7 +2084,7 @@ void DawCastEditor::slowUpdate() {
   appsControl.setEnabled(!lock);
   replayControl.setEnabled(!rec || replay);
   followDawTag.setEnabled(!lock && q.replaySeconds <= 0.0);
-  sourceDetail.setEnabled(!lock && captureControl.getSelectedIndex() >= 1);
+  sourceDetail.setEnabled(!lock && captureControl.getSelectedIndex() != 1); // DAW has no menu
   const bool overlayOn = processorRef.getPipEnabled();
   overlayShapeControl.setEnabled(!lock && overlayOn);
   overlayCornerControl.setEnabled(!lock && overlayOn);
@@ -1843,6 +2126,11 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
   g.fillRect(leftPanel.getX(), outputHeaderArea.getY() - 10, leftPanel.getWidth(), 1);
   for (int y : rowRules)
     g.fillRect(rightPanel.getX(), y, rightPanel.getWidth(), 1);
+  g.setColour(colours::line.withMultipliedAlpha(0.7f));
+  for (const auto &r : subRules) // dashed: a split inside a row, lighter than the row rules
+    for (int x = r.getX(); x < r.getRight(); x += 6)
+      g.fillRect(x, r.getY(), juce::jmin(3, r.getRight() - x), 1);
+  g.setColour(colours::line);
   g.fillRect(rightPanel.getX(), tabsArea.getY() - 1, rightPanel.getWidth(), 1);
 
   // ── Left panel text
@@ -1962,7 +2250,7 @@ void DawCastEditor::paintContent(juce::Graphics &g) {
     auto r = footerArea.reduced(kPad, 0);
     g.setFont(fonts::label(16.0f, false));
     g.setColour(juce::Colours::white);
-    juce::String left = juce::String("DawBS  |  ") + kVersion + "  |  " +
+    juce::String left = juce::String(kVersion) + "  |  " +
                         juce::String(processorRef.getCurrentSampleRate() / 1000.0, 1) + " kHz";
     if (processorRef.getHostBpm() > 0)
       left << "  |  " << juce::roundToInt(processorRef.getHostBpm()) << " BPM";
@@ -2009,6 +2297,8 @@ void DawCastEditor::layoutContent() {
   sizeLink.setBounds(footerArea.getRight() - kPad - 130 - 120, footerArea.getY(), 120, kFooterH);
   skinLink.setBounds(sizeLink.getX() - 200, footerArea.getY(), 190, kFooterH);
   presetLink.setBounds(skinLink.getX() - 120, footerArea.getY(), 110, kFooterH);
+  redoLink.setBounds(presetLink.getX() - 72, footerArea.getY(), 66, kFooterH);
+  undoLink.setBounds(redoLink.getX() - 70, footerArea.getY(), 66, kFooterH);
   leftPanel = all.removeFromLeft(kLeftW);
   bandArea = all.removeFromLeft(kBandW);
   rightPanel = all;
@@ -2074,6 +2364,7 @@ void DawCastEditor::layoutContent() {
   rowHints.clear();
   smallLabels.clear();
   rowRules.clear();
+  subRules.clear();
   auto right = rightPanel.reduced(kPad, 0);
   tabsArea = right.removeFromBottom(kTabsH);
   pageTabs.setBounds(tabsArea.withSizeKeepingCentre(tabsArea.getWidth(), 30));
@@ -2184,17 +2475,28 @@ void DawCastEditor::layoutContent() {
   } else if (page == kLayersPage) { // layers + text on one page
     auto tight = [](juce::Rectangle<int> rr) { return rr.reduced(0, 7); };
     {
-      auto rr = tight(row("OVERLAY", 126));
-      overlaySourceControl.setBounds(rr.removeFromTop(26));
+      // Two groups: WHAT goes in the bubble (source + its device / file),
+      // then HOW the bubble looks (shape, size, corner), split by a rule.
+      auto rr = tight(row("OVERLAY", 158));
+      constexpr int subW = 58;
+      auto l1 = rr.removeFromTop(26);
+      smallLabels.add({"SOURCE", l1.removeFromLeft(subW)});
+      overlaySourceControl.setBounds(l1);
+      overlayDetail.setBounds(rr.removeFromTop(20).withTrimmedLeft(subW));
+      rr.removeFromTop(4);
+      subRules.add(rr.removeFromTop(1));
       rr.removeFromTop(5);
       auto l2 = rr.removeFromTop(26);
-      overlaySizeControl.setBounds(l2.removeFromRight(juce::jmin(130, l2.getWidth() * 2 / 5)));
-      l2.removeFromRight(6);
+      smallLabels.add({"SHAPE", l2.removeFromLeft(subW)});
       overlayShapeControl.setBounds(l2);
       rr.removeFromTop(5);
-      overlayCornerControl.setBounds(rr.removeFromTop(26));
-      rr.removeFromTop(2);
-      overlayDetail.setBounds(rr);
+      auto l3 = rr.removeFromTop(26);
+      smallLabels.add({"SIZE", l3.removeFromLeft(subW)});
+      overlaySizeControl.setBounds(l3);
+      rr.removeFromTop(5);
+      auto l4 = rr.removeFromTop(26);
+      smallLabels.add({"CORNER", l4.removeFromLeft(subW)});
+      overlayCornerControl.setBounds(l4);
     }
     {
       auto rr = tight(row("VISUAL", 104));
@@ -2211,7 +2513,10 @@ void DawCastEditor::layoutContent() {
       l1.removeFromRight(6);
       watermarkEditor.setBounds(l1);
       rr.removeFromTop(4);
-      watermarkCornerControl.setBounds(rr.removeFromTop(26));
+      auto l2 = rr.removeFromTop(26);
+      markSavedButton.setBounds(l2.removeFromRight(70));
+      l2.removeFromRight(6);
+      watermarkCornerControl.setBounds(l2);
     }
     overlayEditor.setBounds(row("TEXT", 60).reduced(0, 6));
     {
@@ -2221,12 +2526,6 @@ void DawCastEditor::layoutContent() {
       fontSelector.setBounds(rr);
     }
     placeControl.setBounds(centreRow(row("PLACE", 42), 26));
-    {
-      auto rr = centreRow(row("TITLE", 42), 28);
-      titleSecondsControl.setBounds(rr.removeFromRight(juce::jmin(160, rr.getWidth() / 2)));
-      rr.removeFromRight(6);
-      titleEditor.setBounds(rr);
-    }
     layerSnapTag.setBounds(centreRow(row("GRID", 40), 26));
   } else {
     withHint(row("POST TO", 66), appsControl, "Sets the shape + keeps text clear of the app's buttons.");

@@ -1,4 +1,32 @@
-# DawBS v0.5.12 — test list
+# DawBS v0.5.13 — test list
+
+## New in v0.5.13: check first
+
+1. **Undo / redo.**
+   - Change a few settings, then:
+     - use your DAW's Undo (Cmd+Z with the DAW focused), or
+     - press **UNDO** / **REDO** in the footer, or
+     - press Cmd+Z / Shift+Cmd+Z with the DAW BS window focused.
+   - Each settled change is one step. A drag or typing burst counts once.
+   - DAWBS shows up in the DAW's parameter list as "Edit step (undo)". Don't automate it; automation playback of it is ignored anyway.
+   - If your DAW's undo doesn't pick it up, the footer UNDO always works. Tell me which DAW and I'll adjust.
+2. **SOURCE order:** Screen / DAW / Window / Camera. Screen is first because it's the default.
+3. **TITLE is removed** from Layers. Old projects no longer burn in a title card.
+4. **OVERLAY** has two labelled groups split by a dashed line:
+   - **SOURCE** (Off / Camera / Image / Video), with the camera or file just under it.
+   - **SHAPE**, **SIZE** and **CORNER**. These dim when the overlay is off.
+5. **MARK → SAVED ▾:**
+   - **Save this mark** stores the text, logo, corner or dragged spot, and opacity. Saving the same name again replaces it.
+   - Load any saved mark in any project.
+   - **New projects start with** picks the mark that new plugin instances get automatically.
+   - **Remove** deletes a saved mark.
+   - Marks live in ~/Library/Application Support/DawBS/DawBS.settings.
+6. **PRESETS** now opens a panel instead of a plain menu.
+   - Hover a preset for "Good for" plus every setting it changes: shape and pixels, framing, codec, file type, MB per minute, audio, extra files, visual, and so on.
+   - Click to apply.
+   - There are 8 new **NO CAMERA** presets: Tutorial / bug report (max zoom + everything), Beat breakdown 9:16 (Spectrogram), Square loop clip 1:1 (Pulse), Arrangement tour 16:9, Ferrofluid vibe clip 9:16, Long live set (2 min replay, FLAC), Mix review 16:9 (lossless audio), Quick share (small file).
+   - Picking a no-camera preset turns a camera bubble off.
+
 
 ## New in v0.5.12: check first
 

@@ -9,6 +9,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 class DawCastProcessor : public juce::AudioProcessor,
+                         private juce::AudioProcessorParameter::Listener,
                          private juce::Timer,
                          private juce::AsyncUpdater {
 public:
@@ -39,6 +40,20 @@ public:
 
   void getStateInformation(juce::MemoryBlock &destData) override;
   void setStateInformation(const void *data, int sizeInBytes) override;
+
+  // ─── Undo (from the DAW, the window's buttons, or Cmd+Z) ───────
+  // Every settled change to the settings is kept as a snapshot and announced
+  // to the DAW as a move of the "Edit step" parameter, inside a gesture. The
+  // DAW puts that on its own undo list; when you undo there it sets the step
+  // back and the matching snapshot is restored here.
+  /** Editor calls this a few times a second (message thread). */
+  void pollEditHistory();
+  bool canUndo() const;
+  bool canRedo() const;
+  void undo();
+  void redo();
+  /** Changes each time a snapshot was restored (the editor re-syncs then). */
+  int getRestoreSerial() const noexcept { return restoreSerial; }
 
   // ─── Editor から呼ばれる録画制御 ─────────────────────────────
   void startRecording(const IPCClient::StartParams &params);
@@ -290,6 +305,26 @@ public:
   static juce::String getHostBundleID() noexcept;
 
 private:
+  // ── Undo history ──
+  void parameterValueChanged(int index, float newValue) override;
+  void parameterGestureChanged(int, bool) override {}
+  juce::MemoryBlock editSnapshot() const; ///< settings only (no window size)
+  void restoreSnapshot(const juce::MemoryBlock &m);
+  void publishStep(int step);
+  struct EditSnap {
+    int step;
+    juce::MemoryBlock data;
+  };
+  static constexpr int kMaxEditStep = 100000, kMaxSnaps = 300;
+  juce::AudioParameterInt *editParam = nullptr;
+  std::vector<EditSnap> editHistory;
+  int currentStep = 0, restoreSerial = 0;
+  juce::MemoryBlock lastSeenState;
+  bool editPending = false;
+  juce::uint32 editChangedMs = 0;
+  std::atomic<int> requestedStep{-1};
+  std::atomic<bool> publishingStep{false};
+
   AudioRingBuffer ringBuffer;
   IPCClient ipcClient;
   RecorderAppLauncher launcher;

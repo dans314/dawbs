@@ -1,0 +1,219 @@
+# DawBS — Project Log & Context
+
+Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
+
+_Last updated: 2026-11-26 · version v0.5.13_
+
+---
+
+## 1. What DawBS is
+
+DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **DawBSRecorder**. It records your DAW screen and the master audio into clips ready for social media: TikTok, Reels, Shorts, YouTube and Instagram posts.
+
+- It is a fork of **DawCast** by auditive-tokyo (GPLv3). The upstream remote is https://github.com/auditive-tokyo/dawcast.
+- The owner is Daniel Sanders (artist name **Otis Kanno**, @otiskanno). It's for personal use on his Mac.
+- **The user builds it himself.** He runs `Build DawBS.command` from `/Volumes/Mementos/DawBS/dawbs`.
+  - He declined computer use. Claude edits code in the cloud workspace, tests it on Linux with a JUCE harness, and ships a source tarball to the drive.
+- **His working style:**
+  - Asks in batches.
+  - Wants a **full mockup and a bug test before every build**.
+  - Wants short, plain reports.
+  - Prefers features that are *simple to use*, and labels that never truncate.
+
+## 2. Where things live
+
+| What | Where |
+|---|---|
+| Source of truth (dev) | cloud workspace `/home/claude/auditive-tokyo/dawcast` (git, local commits) |
+| User's copy (builds from it) | `/Volumes/Mementos/DawBS/dawbs/` (Mac external drive "Mementos") |
+| Shipped tarballs | `/Volumes/Mementos/DawBS/dawbs-src-v0XYZ.tgz` |
+| Test checklist for the user | `TESTING.md` (repo root, also copied to `/Volumes/Mementos/DawBS/TESTING.md`) |
+| Build notes | `BUILD-MAC.md` |
+| Upstream architecture notes (Japanese) | `AGENT.md` |
+| Logs on the Mac | `~/Library/Logs/DawBS/plugin.log`, `recorder.log` |
+| User prefs (skin, saved marks) | `~/Library/Application Support/DawBS/DawBS.settings` |
+| Default output folder | `~/Movies/DawBS` |
+
+### Shipping a version
+1. Run the tests (section 7). Send the user mockups first.
+2. `git commit`, bump `kVersion` in `PluginEditor.cpp`, and add a "New in vX" section at the top of `TESTING.md`.
+3. Make the tarball: `tar czf /mnt/user-data/outputs/dawbs-src-v0XYZ.tgz --exclude=.git --exclude=build dawcast`.
+4. Copy it to the drive with `device_commit_files` to `/Volumes/Mementos/DawBS/`.
+   - If a file name is reused, the md5 can be stale, so use a new name each time.
+5. On the device: check the md5, then extract to `/tmp/x` and run `cp -R /tmp/x/dawcast/. $HOME/mnt/Mementos/DawBS/dawbs/`. Also copy `TESTING.md` beside it.
+
+## 3. Architecture
+
+**Two processes:**
+- **Plug-in** (`Source/PluginProcessor.*`, `PluginEditor.*`):
+  - The UI and settings.
+  - Writes the master audio into a POSIX shared-memory ring (`SharedAudio.h`; name `dawbs_audio_shm_v2`, 262144 samples ≈ 5.5 s at 48 kHz).
+  - Talks to the recorder over TCP IPC: JSON commands plus preview frames (`DSP/IPCClient`, `PreviewProtocol.h`).
+  - Launches and watches the recorder (`DSP/RecorderAppLauncher`).
+- **Recorder app** (`Source/Recorder/`):
+  - ScreenCaptureKit capture (`ScreenRecorder.mm`) and the camera (`CameraRecorder.mm`).
+  - Audio comes from shared memory (`AudioReceiver`) and the pump thread in `RecorderApp`.
+  - Encoding goes through `FFmpegMuxer` (FFmpeg plus VideoToolbox H.264/HEVC, or ProRes), and it composites everything.
+  - Global hotkeys (`HotKeys.mm`), and session-name detection (`SessionDetect.mm`: DAW window title → open files via libproc → Spotlight).
+  - Post-processing (`ClipTools`: trim silence, join, MKV→MP4 remux, MP3/AAC encode), per-app reburns (`Reburn`), and audio export (`AudioExport`: WAV→FLAC/MP3).
+
+**Settings model:**
+- `QuickEdits` (`QuickEdits.h`) is one struct for the export and layer settings. It's serialised with `toVar`/`fromVar` and merged into the IPC start JSON.
+- Other settings are fields on the processor: format, quality, framing, crop, overlay, text style.
+- State is saved as XML in `getStateInformation`.
+
+**Compositing order in FFmpegMuxer, per frame:**
+1. Source crop/scale (threaded swscale).
+2. Bubble (PiP: camera, image or video).
+3. Visualizer.
+4. Cursor ring.
+5. Band overlays (caption).
+6. Word overlays.
+7. Title (unused since v0.5.13).
+8. Fades (unused).
+9. BGRA→YUV.
+
+**A/V sync:**
+- Audio PTS comes from samples counted since the recording start (mach time).
+- Video PTS comes from capture timestamps.
+- Audio that arrives before the first video frame is **dropped** (since v0.5.12), not shifted.
+
+**Other key headers:**
+- `ExportOptions.h`: codecs, size modes, bitrates, MB/min estimate.
+- `SafeZones.h`: per-app safe areas.
+- `Caption.h`: TextStyle and the caption/watermark drawing.
+- `Recorder/Effects.h`: visualizer styles.
+- `Recorder/Compositor.h`: SourceCrop and cursor ring.
+- `Presets.h`: the presets.
+- `UserPrefs.h`: skin and saved marks.
+- `UI/Theme.h`: skins.
+- `UI/Widgets.*`: the controls.
+- `UI/LogoData.h`: the embedded camera logo.
+
+## 4. The UI today (v0.5.13)
+
+**Window:** 960×640 base, scalable (SIZE ▾, 125% default). It has three areas:
+- **Left:** LIVE PREVIEW (drag the focus box, scroll to zoom), a "REC: LIVE ▾" menu (Live / Freeze / Off while recording), and BIGGER PREVIEW (pop-out). Below them, the OUTPUT preview with its size, fps, codec and status notes.
+- **Band (middle):** the DAW BS wordmark, camera logo, timer, record button (red blink when recording, yellow pulse when paused), pause link, level meter (red on clip), GAIN knob and LIMIT.
+- **Right, three tabs:**
+  - **RECORD:**
+    - FORMAT (9:16 / 4:5 / 1:1 / 16:9, plus FREE W×H or draw).
+    - QUALITY (720p / 1080p / 2K / 4K).
+    - FRAMING (Focus / Follow / Fit). With Follow on, it adds SPEED, FULL SCREEN FILE and HIGHLIGHT MOUSE.
+    - POSITION (X / Y and SNAP).
+    - CROP (L / R / T / B).
+    - SOURCE (**Screen** / DAW / Window / Camera).
+    - START (Now / 3s / 5s / 10s and DAW SYNC).
+    - SHORTCUTS (Off / Ctrl+Opt / Cmd+Opt / F13/F14).
+  - **LAYERS:**
+    - OVERLAY (SOURCE group; then SHAPE / SIZE / CORNER).
+    - VISUAL (style ▾: Off, Bars, Mirror, Wave, Pulse, Ring, Ferrofluid, Spectrogram; position; colours).
+    - MARK (text, LOGO, corner, SAVED ▾; it's draggable on the output preview).
+    - TEXT (the caption).
+    - FONT (and STYLE panel).
+    - PLACE (Top / Center / Bottom).
+    - GRID (snap layers to a 12×12 grid).
+  - **EXPORT:**
+    - POST TO (app safe areas, All 3 apps).
+    - NAME (empty = session name + BPM).
+    - SAVE TO.
+    - VIDEO (H.265 / H.264 / ProRes).
+    - FILE TYPE (MP4 / MKV / MKV + MP4).
+    - SIZE (Small / Balanced / High / Max, with MB/min).
+    - FPS (60 / 30).
+    - AUDIO (Off / WAV / FLAC / MP3 320).
+    - ADDITIONAL EXPORTS (camera file, one folder per take).
+    - REPLAY (Off / 30s / 60s / 2 min; tap to start, tap to save).
+    - TRIM (silence trim copy: Off / 2 / 5 / 10 s).
+- **Footer:** version | kHz | BPM, ↶ UNDO, REDO ↷, PRESETS ▾ (hover panel), SKIN ▾ (10 skins × light/dark), SIZE ▾, state dot.
+
+**Things removed on purpose (don't bring back unless asked):**
+- Title card and fade in/out.
+- The REACT section (bounce, punch, tint), Sparks, and Word pop.
+- Window/screen as an overlay source.
+- The Resolve/Premiere project export, and "Best Part".
+
+## 5. Version history (what was asked → what was done)
+
+- **v0.5:** Renamed DawCast → DawBS. Scalable UI, pop-out preview, Export tab (app safe areas, per-app files, session names, WAV), pause/resume, count-in, X/Y crop, image/video overlay.
+- **Multi-display capture,** follow fixes, snap to grid. Records the DAW app rather than its plug-in host (Bitwig). Fixed garbled audio, FREE format, and camera as its own file.
+- **Global shortcuts** (Carbon, work minimised), Apple AAC 256k, and the first audio stress test.
+- **v0.5.6:** Shortcut count-in, draggable layers, input gain + limiter, follow speed, POST TO placements.
+- **v0.5.7:**
+  - Record button states and a rotary gain knob; SPEED shows only with Follow.
+  - HEVC, size and fps export options; bubble safe zone.
+  - Pulse rework, plus Mirror, Ring and Ferrofluid visuals.
+  - Bigger output preview, light popup menus, captions without a box (shadow instead).
+- **v0.5.8:** Audio-reactive extras (bounce, punch, tint, sparks, word pop) and the spectrogram. Most of these were later removed.
+- **v0.5.9:**
+  - Full-screen second file in Follow mode; real CROP (the old one renamed POSITION); draggable watermark.
+  - REACT and Sparks removed; output preview as big as the live preview.
+  - 10 skins with light/dark; red clip meter; file types ordered small→large with H.265; hover tooltips on file types.
+  - Camera logo under the wordmark.
+- **Session name detection** (fixes Bitwig "Untitled Session").
+- **v0.5.11:**
+  - Replay made to work: tap to start, fill indicator, up to 2 min, 3 s minimum, stale temp dirs cleaned on launch.
+  - Live preview Live/Freeze/Off while recording; one folder per take.
+  - KEYS → SHORTCUTS, EXTRAS → ADDITIONAL EXPORTS; Pop removed.
+  - Performance pass: threaded swscale ≈33% faster, Ferro/Ring 2–4× faster, cached output preview, smaller caches.
+- **v0.5.12:**
+  - 11 presets; Screen as the default source; mouse highlight in Follow; snap layers to grid; Text merged into Layers; fade removed.
+  - MKV and MKV+MP4. MKV is crash-safe, but IG, TikTok, X, QuickTime and Premiere don't take it natively, hence the MP4 copy.
+  - FLAC (24-bit) and MP3 320 audio export.
+  - A/V fix: lead-in audio before the first frame is trimmed; FIFO-head timestamp. Shared-memory ring grown to 5.5 s, with a new name.
+- **v0.5.13 (this version):**
+  - Title section removed.
+  - Undo/redo that works from the DAW, plus footer buttons and Cmd+Z.
+  - OVERLAY split into labelled SOURCE vs SHAPE/SIZE/CORNER groups.
+  - Saved marks (save / load / default for new projects / remove).
+  - 8 new no-camera presets (19 total), including "Tutorial / bug report (max zoom + everything)".
+  - PRESETS hover panel with full details.
+  - SOURCE order is Screen first.
+
+## 6. How the trickier features work
+
+**DAW undo (v0.5.13)** lives in `PluginProcessor`: `pollEditHistory`, `undo`, `redo`, `parameterValueChanged`.
+- There's one hidden-ish host parameter, `editStep` ("Edit step (undo)", int 0..100000).
+- The editor calls `pollEditHistory()` about 10× a second.
+  - When the saved state (minus `editorWidth`) has changed and then stayed the same for 400 ms, a snapshot is pushed. The step parameter then moves inside a begin/end gesture, so the DAW records an undoable parameter change.
+- When the DAW undoes, it sets the parameter back on the message thread. The listener stores the requested step, and the next poll restores that snapshot via `setStateInformation`. The editor sees `restoreSerial` change and calls `syncAllFromProcessor()`.
+- Changes on the audio thread (automation playback) are ignored.
+- An unknown step (a reopened project) is adopted as the new base.
+- History holds up to 300 snapshots; new edits after an undo drop the redo branch.
+- Footer UNDO/REDO and Cmd+Z use the same history.
+- **Unverified on real hosts.** If a DAW doesn't add plug-in parameter changes to its undo list, the footer buttons still work.
+
+**Saved marks** (`UserPrefs.h`): a JSON list `savedMarks` and a name `defaultMark` in DawBS.settings. The processor constructor applies the default mark to fresh instances; a saved project's state replaces it.
+
+**Presets** (`Presets.h`): `Preset{name, about, format, quality, framing, zoom, followSpeed, highlight, fullScreenFile, codec, sizeMode, fps, container, audio, cameraFile, folder, trim, replay, visStyle, platform, recPreview, cameraBubble, goodFor}`.
+- `DawCastEditor::applyPreset` sets the capture mode to display, then applies everything.
+- A camera bubble turns off when the preset has `cameraBubble=false`.
+- The picker is `PresetPicker` in `PluginEditor.cpp`, opened via a CallOutBox. Its detail text comes from `presetDetails()`.
+
+**Replay:** 10 s MPEG-TS segments via `FFmpegMuxer::rotateOutput`, keeping ceil(L/10)+2 of them. Tapping "save" joins and trims them with ClipTools. Disk use at High: about 95 / 143 / 238 MB for 30 s / 60 s / 2 min.
+
+**Follow mode:** the recorder eases the crop box toward the mouse (`easeForFps`). The cursor ring is drawn by `drawCursorRing`. The second file is the full-screen Fit render from `fullMuxer`.
+
+## 7. Testing (Linux harness, in the cloud workspace)
+
+- **UI harness:** `/home/claude/uiharness`. ASan build in `/home/claude/uiasan`.
+  - `harness.cpp` uses `#define private public` and stubs the macOS bits.
+  - `./harness` renders the default scenes; `./harness mock` renders the full mockup set to `/tmp/mock`; `./harness m13` renders the v0.5.13 mockups to `/tmp/m13` and runs the undo self-test; `./harness perf` runs the performance checks.
+  - Flags: `uiharness/flags.txt`.
+  - **After any header change, rebuild every non-JUCE object:** editor, processor, harness, widgets, stylepanel, ipc. Stale .o files have caused fake crashes twice.
+  - Link: `g++ -o harness *.o -lfreetype -lfontconfig -lpng -lz -lpthread -ldl -lrt`.
+- **Audio/muxer tests:** `/home/claude/audiotest`, linked against the static FFmpeg in `/home/claude/ffbuild`. Copies are in `Tests/`.
+  - `stress`: audio bit-exact under load and pause, plus the late-video case.
+  - `replay`, `reburn`, `fmt` (MKV / FLAC / MP3), `cursor`, `soak` (memory), `bench`, `thr`.
+  - Example build: `g++ -std=c++17 -O1 <flags> test.cpp Source/DSP/AudioRingBuffer.cpp Source/Recorder/{AudioReceiver,FFmpegMuxer,EffectsEngine,ClipTools}.cpp uiharness/{juce_*.o,sheenbidi.o} ffbuild/lib*/lib*.a -lfreetype -lfontconfig -lpng -lz -l:libbz2.so.1.0 -llzma -lpthread -ldl -lrt`.
+- **Unit tests:** `Tests/layout_test`, `compositor_test`, `effects_test`, `reactive_fx_test`, `session_detect_test`, `visualizer_render_test`.
+
+## 8. Open items / ideas
+
+- Confirm DAW undo in Bitwig and Ableton, the user's DAWs (he also has FL Studio projects).
+- MP3 export depends on Homebrew FFmpeg having LAME. Not tested on the Mac yet.
+- Possible next steps: rename the "Edit step" parameter if a host shows it oddly; allow naming saved marks; let the user save their own presets.
+
+## 9. GitHub
+
+The full source is pushed to the user's GitHub; see the README there. The upstream DawCast licence (GPLv3) applies to the fork.

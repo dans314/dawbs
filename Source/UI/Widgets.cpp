@@ -1196,8 +1196,9 @@ TextLink::TextLink(const juce::String &text, bool dark) : juce::Button(text), on
 void TextLink::paintButton(juce::Graphics &g, bool highlighted, bool) {
   const auto font = fonts::label(15.0f);
   g.setFont(font);
-  g.setColour(onDark ? (highlighted ? juce::Colours::white : colours::haint)
-                     : (highlighted ? colours::ink : colours::accent));
+  g.setColour((onDark ? (highlighted ? juce::Colours::white : colours::haint)
+                      : (highlighted ? colours::ink : colours::accent))
+                  .withMultipliedAlpha(isEnabled() ? 1.0f : 0.35f));
   const auto r = getLocalBounds();
   g.drawText(getButtonText(), r, juce::Justification::centredLeft, true);
   if (highlighted) {

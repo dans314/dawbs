@@ -59,6 +59,11 @@ private:
   void chooseOverlayFile(bool video);
   void openStylePanel();
   void chooseLogo();
+  void showMarkMenu();
+  bool keyPressed(const juce::KeyPress &) override;
+  /** Every control from the processor's settings (after an undo / redo). */
+  void syncAllFromProcessor();
+  void syncMarkControls(); ///< mark text / logo / corner from the processor
   void setPage(int page);
   void editQuick(const std::function<void(dawcast::QuickEdits &)> &change);
   void setCropFromUi(const dawcast::CropBox &b);
@@ -115,7 +120,7 @@ private:
   juce::Image previewFrame(int &serial) const; ///< the capture with the real crop applied
   juce::Slider cropYSlider{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
   dawcast::ui::ToggleTag snapTag{"SNAP"};
-  dawcast::ui::SegmentedControl captureControl{{"DAW", "Screen", "Window", "Camera"}};
+  dawcast::ui::SegmentedControl captureControl{{"Screen", "DAW", "Window", "Camera"}};
   dawcast::ui::TextLink sourceDetail{""};
   dawcast::ui::SegmentedControl countdownControl{{"Now", "3s", "5s", "10s"}};
   dawcast::ui::ToggleTag followDawTag{"DAW SYNC"};
@@ -138,6 +143,7 @@ private:
   dawcast::ui::SwatchRow visSwatches;
   juce::TextEditor watermarkEditor;
   dawcast::ui::OutlineButton logoButton{"LOGO", false};
+  dawcast::ui::OutlineButton markSavedButton{juce::String::fromUTF8("SAVED \xe2\x96\xbe"), false};
   dawcast::ui::SegmentedControl watermarkCornerControl{{"TL", "TR", "BL", "BR"}};
 
   // ── TEXT page
@@ -145,8 +151,6 @@ private:
   dawcast::ui::FontSelector fontSelector;
   dawcast::ui::OutlineButton styleButton{"STYLE", true};
   dawcast::ui::SegmentedControl placeControl{{"Top", "Center", "Bottom"}};
-  juce::TextEditor titleEditor;
-  dawcast::ui::SegmentedControl titleSecondsControl{{"Off", "1s", "2s", "3s"}};
   dawcast::ui::SegmentedControl fadeControl{{"Off", "0.5s", "1s", "2s"}};
 
   // ── EXPORT page
@@ -154,6 +158,10 @@ private:
   void showPlatformMenu();
   void choosePlatform(int platform);
   static juce::String platformName(int platform);
+  /** Everything a preset sets, one line each (the PRESETS hover panel). */
+  static juce::String presetDetails(int index);
+  /** The PRESETS picker (hover = which row starts highlighted, -1 none). */
+  static std::unique_ptr<juce::Component> makePresetPicker(std::function<void(int)> onPick, int hover = -1);
   juce::TextEditor nameEditor;
   dawcast::ui::SegmentedControl codecControl{{"H.265", "H.264", "ProRes"}}; ///< smallest -> largest;
   dawcast::ui::SegmentedControl fpsControl{{"60 fps", "30 fps"}};
@@ -167,6 +175,8 @@ private:
   dawcast::ui::SegmentedControl containerControl{{"MP4", "MKV", "MKV + MP4"}};
   dawcast::ui::SegmentedControl audioFormatControl{{"Off", "WAV", "FLAC", "MP3 320"}};
   dawcast::ui::TextLink presetLink{"", true}; ///< footer: presets
+  dawcast::ui::TextLink undoLink{"", true}, redoLink{"", true}; ///< footer: undo / redo
+  int lastRestoreSerial = 0;
   void showPresetMenu();
   void applyPreset(int index);
   void syncControlsFromProcessor(); ///< after a preset: every control shows the new settings
@@ -189,6 +199,7 @@ private:
       statusArea, wordmarkArea, timeArea, recHintArea, meterLabelArea, gainLabelArea, gainTitleArea, logoArea;
   juce::Array<std::pair<juce::String, juce::Rectangle<int>>> rowLabels, rowHints, smallLabels;
   juce::Array<int> rowRules;
+  juce::Array<juce::Rectangle<int>> subRules; ///< dashed splits inside a row
   juce::String timeText{"00:00:00"}, hintText, statusText;
   bool statusIsError = false;
   int lastPreviewSerial = -1;

@@ -3,6 +3,7 @@
 #include "PreviewProtocol.h"
 #include "HostInfo.h"
 #include "SessionName.h"
+#include "UserPrefs.h"
 #include <CoreFoundation/CoreFoundation.h>
 
 namespace {
@@ -21,6 +22,16 @@ DawCastProcessor::DawCastProcessor()
   outputPath = juce::File::getSpecialLocation(juce::File::userMoviesDirectory)
                    .getChildFile("DawBS")
                    .getFullPathName();
+  // A fresh instance starts with your chosen saved mark (a saved project's
+  // own mark replaces it in setStateInformation).
+  dawcast::applyDefaultMark(quickEdits);
+
+  // The DAW-undo hook (see pollEditHistory). Automatable so every host lists
+  // it and puts its changes on the undo list; automation of it is ignored.
+  editParam = new juce::AudioParameterInt(juce::ParameterID{"editStep", 1}, "Edit step (undo)", 0,
+                                          kMaxEditStep, 0);
+  addParameter(editParam);
+  editParam->addListener(this);
 
   // Log to ~/Library/Logs/DawBS/plugin.log (shared by all instances).
   if (pluginInstanceCount.fetch_add(1) == 0 &&
@@ -81,6 +92,8 @@ DawCastProcessor::DawCastProcessor()
 }
 
 DawCastProcessor::~DawCastProcessor() {
+  if (editParam != nullptr)
+    editParam->removeListener(this);
   // ① alive フラグを落として遅延ラムダ（callAfterDelay 等）を無効化
   alive->store(false);
 
@@ -261,7 +274,7 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     if (overlaySource == "window" || overlaySource == "display")
       overlaySource = "off"; // window / screen overlays were removed
     setOverlayFile(xml->getStringAttribute("overlayFile"));
-    editorWidth = xml->getIntAttribute("editorWidth", 0);
+    editorWidth = xml->getIntAttribute("editorWidth", editorWidth);
     setInputGainDb((float)xml->getDoubleAttribute("inputGainDb", 0.0));
     limiterOn.store(xml->getIntAttribute("limiter", 1) != 0);
     displayId = xml->getStringAttribute("displayId", "0").getLargeIntValue();
@@ -299,6 +312,139 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
             xml->getDoubleAttribute("cropCentreY", cropCentreY),
             xml->getDoubleAttribute("cropZoom", cropZoom));
   }
+}
+
+// ─── Undo history ──────────────────────────────────────────────────────────
+
+juce::MemoryBlock DawCastProcessor::editSnapshot() const {
+  juce::MemoryBlock m;
+  const_cast<DawCastProcessor *>(this)->getStateInformation(m);
+  if (auto xml = getXmlFromBinary(m.getData(), (int)m.getSize())) {
+    xml->removeAttribute("editorWidth"); // window size isn't an edit
+    juce::MemoryBlock out;
+    copyXmlToBinary(*xml, out);
+    return out;
+  }
+  return m;
+}
+
+void DawCastProcessor::parameterValueChanged(int, float newValue) {
+  if (publishingStep.load())
+    return; // our own announcement
+  // Undo / redo come from the DAW's UI (message thread). Automation playback
+  // arrives on the audio thread: ignore it, settings never jump mid-song.
+  if (!juce::MessageManager::existsAndIsCurrentThread())
+    return;
+  requestedStep.store(juce::roundToInt(newValue * (float)kMaxEditStep));
+}
+
+void DawCastProcessor::publishStep(int step) {
+  currentStep = step;
+  if (editParam == nullptr)
+    return;
+  publishingStep.store(true);
+  editParam->beginChangeGesture();
+  editParam->setValueNotifyingHost(editParam->convertTo0to1((float)step));
+  editParam->endChangeGesture();
+  publishingStep.store(false);
+}
+
+void DawCastProcessor::restoreSnapshot(const juce::MemoryBlock &m) {
+  const int width = editorWidth;
+  const bool replayWasOn = quickEdits.replaySeconds > 0.0;
+  const double replay = quickEdits.replaySeconds;
+  setStateInformation(m.getData(), (int)m.getSize());
+  editorWidth = width;
+  if (replayWasOn || isReplayBuffering())
+    quickEdits.replaySeconds = replay; // don't drop a running replay buffer
+  lastSeenState = editSnapshot();
+  editPending = false;
+  ++restoreSerial;
+}
+
+void DawCastProcessor::pollEditHistory() {
+  // 1) The DAW moved the step (its undo / redo).
+  const int want = requestedStep.exchange(-1);
+  if (want >= 0 && want != currentStep) {
+    for (const auto &e : editHistory)
+      if (e.step == want) {
+        currentStep = want;
+        restoreSnapshot(e.data);
+        return;
+      }
+    // Unknown step (a reopened project): adopt it as the starting point.
+    currentStep = want;
+    editHistory.clear();
+    editHistory.push_back({want, editSnapshot()});
+    lastSeenState = editHistory.back().data;
+    return;
+  }
+
+  // 2) Our own settings changed: wait until they settle (a drag, typing).
+  auto now = editSnapshot();
+  if (editHistory.empty()) {
+    editHistory.push_back({currentStep, now});
+    lastSeenState = now;
+    return;
+  }
+  const auto ms = juce::Time::getMillisecondCounter();
+  if (now != lastSeenState) {
+    lastSeenState = now;
+    editPending = true;
+    editChangedMs = ms;
+    return;
+  }
+  if (!editPending || ms - editChangedMs < 400)
+    return;
+  editPending = false;
+  // Find the snapshot we're on; anything after it (redo branch) is dropped.
+  auto it = std::find_if(editHistory.begin(), editHistory.end(),
+                         [this](const EditSnap &e) { return e.step == currentStep; });
+  if (it != editHistory.end()) {
+    if (it->data == now)
+      return; // changed and changed back
+    editHistory.erase(it + 1, editHistory.end());
+  }
+  int next = currentStep + 1;
+  if (next > kMaxEditStep) { // wrap: start a fresh history
+    editHistory.clear();
+    next = 1;
+  }
+  editHistory.push_back({next, now});
+  if ((int)editHistory.size() > kMaxSnaps)
+    editHistory.erase(editHistory.begin());
+  publishStep(next);
+}
+
+bool DawCastProcessor::canUndo() const {
+  return !editHistory.empty() && editHistory.front().step != currentStep;
+}
+
+bool DawCastProcessor::canRedo() const {
+  return !editHistory.empty() && editHistory.back().step != currentStep;
+}
+
+void DawCastProcessor::undo() {
+  pollEditHistory(); // commit a change that hasn't settled yet
+  if (editPending) { // still mid-change: settle it now so undo goes back past it
+    editChangedMs = 0;
+    pollEditHistory();
+  }
+  for (size_t i = 1; i < editHistory.size(); ++i)
+    if (editHistory[i].step == currentStep) {
+      restoreSnapshot(editHistory[i - 1].data);
+      publishStep(editHistory[i - 1].step);
+      return;
+    }
+}
+
+void DawCastProcessor::redo() {
+  for (size_t i = 0; i + 1 < editHistory.size(); ++i)
+    if (editHistory[i].step == currentStep) {
+      restoreSnapshot(editHistory[i + 1].data);
+      publishStep(editHistory[i + 1].step);
+      return;
+    }
 }
 
 // ─── 録画制御 ─────────────────────────────────────────────────────────────
