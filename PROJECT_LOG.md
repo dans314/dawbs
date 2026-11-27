@@ -214,6 +214,17 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 - MP3 export depends on Homebrew FFmpeg having LAME. Not tested on the Mac yet.
 - Possible next steps: rename the "Edit step" parameter if a host shows it oddly; allow naming saved marks; let the user save their own presets.
 
-## 9. GitHub
+## 9. GitHub, website and manual
 
-The full source is pushed to the user's GitHub; see the README there. The upstream DawCast licence (GPLv3) applies to the fork.
+**Repo:** https://github.com/dans314/dawbs. It has the full history, including the original DawCast commits.
+- The Claude GitHub app has **no push access** to it, so the user pushes himself by double-clicking `Mementos/DawBS/Push DawBS to GitHub.command`. That script fetches any missing early history (`--unshallow`) first, then runs `git push -u dawbs main`.
+- To ship a new version there: update the drive copy (section 2), then have the user run the script.
+
+**Website:** https://dans314.github.io/dawbs/
+- It's a single page, `docs/index.html`, styled as a sibling of the Gullay page (dans314.github.io/gullay): haint palette, Barlow Condensed italic caps like the plug-in's labels, Atkinson Hyperlegible body text, and the window shown inside a camera viewfinder with a live REC badge.
+- It's served by GitHub Pages from `main` → `/docs` (`docs/.nojekyll`). The user turns this on once under Settings → Pages.
+- The screenshots in `docs/images/` are rendered by the UI harness (`./harness site` → `/tmp/site`, then converted to JPG). The skins montage uses ImageMagick `montage`.
+
+**Manual:** `MANUAL.md` is the source, and `docs/DawBS-Manual.pdf` is rendered from it.
+- To rebuild the PDF: run `pandoc -f gfm` → HTML with the print CSS (cover, haint headings, Inter body), then `google-chrome --headless --print-to-pdf`. The build steps are in the session notes. Update the manual whenever features change.
+- `README.md` is DawBS's own; the original DawCast README is kept as `README-DawCast.md`.

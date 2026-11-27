@@ -1,74 +1,60 @@
-# DawCast
+<p align="center"><img src="docs/images/camera-logo-dark.png" width="140" alt=""></p>
 
-**Free VST3/AU Plugin!**
+# DawBS
 
-[![Open Source](https://img.shields.io/badge/Open%20Source-Yes-22c55e)](https://github.com/auditive-tokyo/DawCast)
-[![License](https://img.shields.io/badge/License-GPLv3%20or%20Commercial-2563eb)](LICENSE.md)
-[![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-111111?logo=apple)](docs/compatibility.md)
-[![Formats](https://img.shields.io/badge/Formats-AUv2%20%7C%20VST3-0ea5e9)](#supported-formats)
-[![Discussions](https://img.shields.io/github/discussions/auditive-tokyo/DawCast)](https://github.com/auditive-tokyo/DawCast/discussions)
-[![Issues](https://img.shields.io/github/issues/auditive-tokyo/DawCast)](https://github.com/auditive-tokyo/DawCast/issues)
+**Record your DAW. Post the clip.**
 
-> **No virtual audio device. No routing. Just press REC.**  
-> Whether you're creating tutorial videos, sending demos to clients, teaching online lessons,  
-> or prepping content for Instagram Reels — DawCast records your DAW session (audio + screen) from inside the DAW.
+DawBS is a free macOS plug-in (VST3 / AU / CLAP) for your master channel. Press record and it captures your DAW's screen and master audio straight into a finished clip for TikTok, Instagram Reels and posts, YouTube Shorts or YouTube, with the sound sample for sample. You don't need a screen recorder, a virtual audio device or any routing.
 
-[![Watch the demo](https://img.youtube.com/vi/PQeORtuVYRI/maxresdefault.jpg)](https://youtu.be/PQeORtuVYRI)
+**Website:** https://dans314.github.io/dawbs/ · **Manual:** [MANUAL.md](MANUAL.md) / [PDF](docs/DawBS-Manual.pdf) · **Build:** [BUILD-MAC.md](BUILD-MAC.md)
 
-## Overview
+![The DawBS window](docs/images/window.jpg)
 
-DawCast is a VST3/AU plugin that captures your DAW's master output audio and records your screen simultaneously — no virtual audio devices (BlackHole, Loopback, VB-Cable) required.
+## Features
 
-Insert it on your master channel, press REC, and you're recording.
+- **Formats:** 9:16, 4:5, 1:1, 16:9 or any size you type or draw, from 720p to 4K, at 60 or 30 fps. Text, the watermark and the camera bubble stay clear of each app's buttons. "All 3" makes one file each for TikTok, Reels and Shorts.
+- **Framing:** a Focus box you place, Follow (the frame glides after your mouse, with an optional mouse highlight and a full-screen second file), or Fit. There's also a crop on all four edges.
+- **Sources:** the whole screen (the default), your DAW's windows, one window, or a camera.
+- **Layers:**
+  - A camera, image or looping-video bubble.
+  - Seven audio-reactive visuals (Bars, Mirror, Wave, Pulse, Ring, Ferrofluid, Spectrogram).
+  - Captions in 10 fonts with a full style panel.
+  - An @handle or logo watermark, with saved marks.
+  - You drag layers on the output preview, with snap to grid.
+- **Export:**
+  - H.265, H.264 or ProRes.
+  - MP4, crash-safe MKV, or MKV + MP4.
+  - Sizes from Small to Max, with a MB-per-minute estimate.
+  - Audio as WAV, FLAC or MP3 320.
+  - A silence-trimmed copy and one folder per take.
+  - Files named after your project and BPM.
+- **Workflow:**
+  - 19 presets, each with a hover breakdown.
+  - Undo and redo from your DAW.
+  - Count-in, DAW sync and global shortcuts.
+  - Pause and resume.
+  - Instant replay (keep the last 30 s, 60 s or 2 min).
+  - 10 skins, light and dark.
 
-- **Audio**: captured directly from DAW's internal audio buffer in `processBlock()` — zero routing setup
-- **Video**: screen capture via ScreenCaptureKit at up to 60fps, hardware-accelerated by Apple Silicon
-- **Output**: H.264/AAC MP4 or ProRes/AAC MOV — selectable in the plugin UI, muxed with sample-accurate A/V sync
-- **Two-process architecture**: the recorder runs as a separate background process, so it can never crash your DAW
+## Quick start
 
-## Supported Formats
-
-| Format | Platform             |
-| ------ | -------------------- |
-| AUv2   | macOS, Apple Silicon |
-| VST3   | macOS, Apple Silicon |
-
-macOS on Apple Silicon only. Intel Macs and Windows/Linux are not supported.
-
-For DAW-specific test results and full compatibility details, see [Compatibility Page](docs/compatibility.md).
-
-## How It Works
-
-```
-DAW → Master Channel → DawCast Plugin
-                            ├─ Writes audio to shared memory (ring buffer)
-                            └─ Sends "start" command via IPC
-                                          ↓
-                                  DawCast Recorder (background process)
-                                      ├─ Reads audio from shared memory
-                                      ├─ Captures screen via ScreenCaptureKit
-                                      └─ Muxes A/V with FFmpeg → MP4 / ProRes
+```bash
+xcode-select --install
+brew install cmake ffmpeg     # FFmpeg 7.1+
 ```
 
-## Installation
+1. Double-click **Build DawBS.command**, or follow [BUILD-MAC.md](BUILD-MAC.md).
+2. Rescan plug-ins and put **DawBS** last on your **master** channel.
+3. Pick a preset (footer → PRESETS ▾) and press record. Allow Screen Recording for *DawBSRecorder* the first time.
 
-Download the latest release from the [GitHub Releases page](https://github.com/auditive-tokyo/DawCast/releases/latest). Installation instructions are included on the release page.
+Requires macOS 12.3+ on Apple Silicon.
 
-## Background
+## For contributors
 
-On macOS, recording DAW audio to video has always required a workaround — typically a virtual audio device that intercepts system audio and routes it to a recording app. This adds latency, setup friction, and a point of failure outside the DAW.
+- [PROJECT_LOG.md](PROJECT_LOG.md): architecture, history and how everything is tested. Start here.
+- [TESTING.md](TESTING.md): what to check in each version.
+- [AGENT.md](AGENT.md): notes from the upstream DawCast project (in Japanese).
 
-DawCast eliminates the workaround entirely. As a plugin running inside the DAW, it has direct access to the final audio buffer before it reaches the audio driver. The screen recorder is launched automatically in the background when the plugin loads, and shut down when the plugin is removed. From the user's perspective, recording a session is just pressing one button.
+## Licence and credits
 
-## Community and Feedback
-
-- Compatibility reports: Sharing your DAW/OS/CPU test results in [Compatibility Reports](https://github.com/auditive-tokyo/DawCast/discussions/1) is highly appreciated.
-- Bug reports: Please open them in [GitHub Issues](https://github.com/auditive-tokyo/DawCast/issues).
-- Feature requests: Implementation scope is selective. Features that improve the core recording workflow are most likely to be considered.
-
-## Contributors
-
-Contributions of any kind are welcome — compatibility testing, bug fixes, and more. Contributors will be listed here by their developer or producer name.
-
-| Name | Contribution |
-| ---- | ------------ |
+GNU GPL v3. DawBS is a fork of [DawCast](https://github.com/auditive-tokyo/DawCast) by auditive-tokyo (its original README is kept as [README-DawCast.md](README-DawCast.md)). It's built with [JUCE](https://juce.com), [FFmpeg](https://ffmpeg.org) and [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions). Made by Otis Kanno.

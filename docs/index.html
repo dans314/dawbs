@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DawBS: record your DAW, post the clip</title>
+<meta name="description" content="DawBS is a free macOS plug-in (VST3, AU, CLAP) that records your DAW's screen and master audio straight into clips for TikTok, Reels, Shorts and YouTube.">
+<meta property="og:title" content="DawBS: record your DAW, post the clip">
+<meta property="og:description" content="A free plug-in for your master channel. Press record, get a finished vertical or YouTube clip: follow-the-mouse framing, camera bubble, audio-reactive visuals, captions, app safe areas.">
+<meta property="og:image" content="https://dans314.github.io/dawbs/images/window.jpg">
+<meta property="og:url" content="https://dans314.github.io/dawbs/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="images/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@1,600;1,800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --haint: #bfe3df;      /* porch-ceiling blue */
+    --haint-pale: #eef7f5;
+    --tide: #3b8384;       /* the plug-in's band */
+    --marsh: #17302f;      /* dark text */
+    --night: #10201f;
+    --rec: #e5342c;        /* the record button */
+    --pause: #f2c230;
+    --display: "Barlow Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif;
+    --sans: "Atkinson Hyperlegible", system-ui, sans-serif;
+    --measure: 64ch;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--haint-pale); color: var(--marsh); font: 18px/1.6 var(--sans); }
+  img { max-width: 100%; height: auto; display: block; }
+  a { color: var(--tide); text-underline-offset: 3px; }
+  a:focus-visible, .btn:focus-visible { outline: 3px solid var(--marsh); outline-offset: 3px; border-radius: 4px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+  .caps { font-family: var(--display); font-style: italic; font-weight: 800; text-transform: uppercase; letter-spacing: 0.01em; }
+
+  nav { display: flex; justify-content: space-between; align-items: center; padding: 20px 0; }
+  nav .mark { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--marsh); font: italic 800 28px var(--display); text-transform: uppercase; }
+  nav .mark img { width: 46px; }
+  nav ul { display: flex; gap: 26px; list-style: none; margin: 0; padding: 0; font: italic 600 19px var(--display); text-transform: uppercase; letter-spacing: 0.03em; }
+  nav ul a { color: var(--marsh); text-decoration: none; }
+  nav ul a:hover { color: var(--tide); }
+
+  /* hero: the name as a wordmark, the window inside a camera viewfinder */
+  .hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 52px; align-items: center; padding: 36px 0 84px; }
+  .word { font: italic 800 clamp(84px, 11vw, 150px)/0.84 var(--display); text-transform: uppercase; margin: 0 0 8px; color: var(--marsh); }
+  .word span { display: block; }
+  .word span + span { color: var(--tide); }
+  .tag { font: italic 600 clamp(24px, 2.6vw, 32px)/1.1 var(--display); text-transform: uppercase; color: var(--tide); margin: 0 0 22px; letter-spacing: 0.02em; }
+  .lede { font-size: 21px; line-height: 1.45; max-width: 32ch; margin: 0 0 30px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 16px; }
+  .btn { display: inline-flex; flex-direction: column; padding: 13px 22px; background: var(--marsh); color: var(--haint-pale); text-decoration: none; border-radius: 8px; min-width: 210px; }
+  .btn strong { font: italic 800 23px/1.15 var(--display); text-transform: uppercase; letter-spacing: 0.02em; }
+  .btn small { font-size: 14px; opacity: 0.8; }
+  .btn.alt { background: var(--tide); }
+  .btn:hover { filter: brightness(1.18); }
+  .fine { font-size: 15px; color: #3d5a59; margin: 0; }
+
+  .finder { position: relative; padding: 58px 22px 22px; }
+  .finder::before, .finder::after, .finder .c3, .finder .c4 { content: ""; position: absolute; width: 46px; height: 46px; border: 4px solid var(--marsh); }
+  .finder::before { top: 0; left: 0; border-right: 0; border-bottom: 0; }
+  .finder::after { top: 0; right: 0; border-left: 0; border-bottom: 0; }
+  .finder .c3 { bottom: 0; left: 0; border-right: 0; border-top: 0; }
+  .finder .c4 { bottom: 0; right: 0; border-left: 0; border-top: 0; }
+  .finder img { border-radius: 10px; box-shadow: 0 30px 60px -28px rgba(23, 48, 47, 0.6); }
+  .recbadge { position: absolute; top: 12px; right: 30px; display: flex; align-items: center; gap: 9px; padding: 5px 13px 5px 11px; border-radius: 999px; background: rgba(16, 32, 31, 0.86); color: #fff; font: italic 800 20px var(--display); letter-spacing: 0.04em; }
+  .recbadge i { width: 12px; height: 12px; border-radius: 50%; background: var(--rec); }
+  .recbadge time { font-variant-numeric: tabular-nums; font-style: normal; font-weight: 600; }
+  @media (prefers-reduced-motion: no-preference) {
+    .recbadge i { animation: blink 1s steps(2, start) infinite; }
+    @keyframes blink { to { visibility: hidden; } }
+  }
+
+  /* the four shapes */
+  .shapes { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 34px; padding: 10px 0 70px; }
+  .shape { display: flex; flex-direction: column; gap: 10px; }
+  .shape b { display: block; border: 3px solid var(--marsh); border-radius: 6px; background: linear-gradient(160deg, var(--haint) 0%, #d6ece9 100%); }
+  .shape .r916 { width: 72px; height: 128px; } .shape .r45 { width: 100px; height: 125px; }
+  .shape .r11 { width: 116px; height: 116px; } .shape .r169 { width: 192px; height: 108px; }
+  .shape span { font: italic 800 26px/1 var(--display); text-transform: uppercase; }
+  .shape small { display: block; font-size: 14px; color: #3d5a59; }
+  .shapes p { margin: 0 0 4px; max-width: 28ch; font-size: 17px; }
+
+  /* how: dark, like the plug-in footer */
+  .how { background: var(--night); color: #e6f2f0; padding: 84px 0; }
+  .how .wrap { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 48px; }
+  .how h2 { color: var(--haint); }
+  .how p { max-width: var(--measure); margin: 0 0 18px; }
+  .how dl { margin: 26px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 12px 24px; max-width: var(--measure); }
+  .how dt { font: italic 800 22px/1.3 var(--display); text-transform: uppercase; color: var(--haint); }
+  .how dd { margin: 0; }
+  .how .coda { font: italic 800 30px/1.15 var(--display); text-transform: uppercase; margin-top: 30px; color: #fff; }
+  .how .coda span { color: var(--rec); }
+
+  section h2 { font: italic 800 52px/1 var(--display); text-transform: uppercase; margin: 0 0 16px; color: var(--marsh); }
+  .intro { max-width: var(--measure); margin: 0 0 42px; }
+
+  .features { padding: 90px 0 40px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 58px 40px; }
+  figure { margin: 0; }
+  figure img { border-radius: 8px; border: 1px solid #a8cfcb; }
+  figcaption { margin-top: 14px; max-width: 54ch; }
+  figcaption b { font: italic 800 25px/1.1 var(--display); text-transform: uppercase; display: block; margin-bottom: 4px; color: var(--tide); }
+  .wide { grid-column: 1 / -1; }
+  .more { columns: 2; column-gap: 40px; max-width: 1000px; margin: 66px 0 0; padding: 0; list-style: none; }
+  .more li { break-inside: avoid; margin-bottom: 16px; padding-left: 18px; border-left: 3px solid var(--haint); }
+  .more li b { font-family: var(--display); font-style: italic; font-weight: 800; text-transform: uppercase; font-size: 20px; letter-spacing: 0.02em; }
+
+  .presets { padding: 50px 0 40px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .chips li { padding: 7px 14px; border: 2px solid var(--tide); border-radius: 999px; font-size: 16px; background: #fff; }
+  .chips li.first { background: var(--marsh); border-color: var(--marsh); color: var(--haint-pale); }
+  .chips li.nocam { border-style: dashed; }
+  .legend { font-size: 15px; color: #3d5a59; margin-top: 14px; }
+
+  .start { background: var(--haint); padding: 84px 0; margin-top: 60px; }
+  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; margin: 34px 0 0; padding: 0; list-style: none; counter-reset: s; }
+  .steps li { counter-increment: s; }
+  .steps li::before { content: counter(s); display: block; font: italic 800 64px/1 var(--display); color: var(--tide); margin-bottom: 8px; }
+  .steps h3 { font: italic 800 26px var(--display); text-transform: uppercase; margin: 0 0 6px; }
+  .steps p { margin: 0; }
+  code { font-size: 0.85em; background: rgba(255, 255, 255, 0.65); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+  .docs { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 46px; }
+  .docs a { padding: 11px 18px; border: 2px solid var(--marsh); border-radius: 8px; color: var(--marsh); text-decoration: none; font: italic 800 20px var(--display); text-transform: uppercase; letter-spacing: 0.02em; }
+  .docs a:hover { background: var(--marsh); color: var(--haint-pale); }
+
+  footer { padding: 46px 0 60px; font-size: 15px; color: #3d5a59; }
+  footer p { max-width: 84ch; margin: 0 0 8px; }
+
+  @media (max-width: 860px) {
+    .hero, .how .wrap { grid-template-columns: 1fr; }
+    .grid, .steps { grid-template-columns: 1fr; }
+    .more { columns: 1; }
+    nav ul { gap: 16px; }
+    nav ul li.opt { display: none; }
+    .recbadge { top: 14px; right: 26px; font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav aria-label="Main">
+    <a class="mark" href="#"><img src="images/camera-logo-dark.png" width="361" height="150" alt="">DawBS</a>
+    <ul>
+      <li><a href="#get">Get it</a></li>
+      <li class="opt"><a href="#features">Features</a></li>
+      <li class="opt"><a href="#presets">Presets</a></li>
+      <li><a href="DawBS-Manual.pdf">Manual</a></li>
+      <li><a href="https://github.com/dans314/dawbs">Source</a></li>
+    </ul>
+  </nav>
+
+  <header class="hero" id="get">
+    <div>
+      <h1 class="word"><span>Daw</span><span>BS</span></h1>
+      <p class="tag">Record your DAW. Post the clip.</p>
+      <p class="lede">A plug-in for your master channel. Press record and get a finished clip for TikTok, Reels, Shorts or YouTube, with your sound sample for sample.</p>
+      <div class="actions">
+        <a class="btn" href="https://github.com/dans314/dawbs">
+          <strong>Get the source</strong><small>Build it on your Mac in one double-click</small></a>
+        <a class="btn alt" href="DawBS-Manual.pdf">
+          <strong>Read the manual</strong><small>PDF, 16 pages</small></a>
+      </div>
+      <p class="fine">Free and open source (GPL v3). macOS 12.3+ on Apple Silicon: VST3, AU and CLAP. Version 0.5.13 is a test build, so tell us what breaks.</p>
+    </div>
+    <div class="finder">
+      <span class="c3"></span><span class="c4"></span>
+      <img src="images/window.jpg" width="1400" height="933" alt="The DawBS window: the live preview and the 9:16 output with a camera bubble and a Ferrofluid visual on the left, the record button in the middle, and the Layers page on the right">
+      <div class="recbadge" aria-hidden="true"><i></i>REC <time id="tc">00:00:47</time></div>
+    </div>
+  </header>
+
+  <div class="shapes" aria-label="Formats">
+    <div class="shape"><b class="r916"></b><span>9:16</span><small>TikTok, Reels, Shorts</small></div>
+    <div class="shape"><b class="r45"></b><span>4:5</span><small>Instagram feed</small></div>
+    <div class="shape"><b class="r11"></b><span>1:1</span><small>Feeds, X, Discord</small></div>
+    <div class="shape"><b class="r169"></b><span>16:9</span><small>YouTube</small></div>
+    <p>Or any size you type or draw, from 720p to 4K at 60 fps. Text, watermark and camera bubble stay clear of each app's buttons.</p>
+  </div>
+</div>
+
+<section class="how" id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <div>
+      <p>DawCast showed you could record a DAW from inside the DAW. DawBS builds on it for people who post: framing, layers and files made for the apps.</p>
+      <dl>
+        <dt>On the master</dt><dd>The plug-in hears exactly what your DAW plays. No virtual audio device, no routing.</dd>
+        <dt>Its own recorder</dt><dd>A helper app captures the screen with ScreenCaptureKit and encodes on the Mac's hardware. If it trips, your session doesn't.</dd>
+        <dt>Sample-exact</dt><dd>Audio passes through shared memory with its own clock, so picture and sound line up from the first frame.</dd>
+        <dt>Your output untouched</dt><dd>Gain and limiter only touch the recording, never your mix.</dd>
+      </dl>
+      <p class="coda"><span>&#9679;</span> Press record. Stop. Post.</p>
+    </div>
+  </div>
+</section>
+
+<section class="features" id="features">
+  <div class="wrap">
+    <h2>What's inside</h2>
+    <p class="intro">Three pages: Record, Layers and Export. Two previews show what DawBS sees and exactly what the video will look like, and you can drag the layers right on the output.</p>
+    <div class="grid">
+      <figure><img src="images/record.jpg" width="1400" height="933" loading="lazy" alt="The Record page in Follow mode with speed, full-screen file and mouse highlight">
+        <figcaption><b>Follow the mouse</b>The frame glides after your cursor like a camera operator, with a soft ring so viewers can follow. It also saves the whole screen as a second file, so you can cut between the two.</figcaption></figure>
+      <figure><img src="images/layers-dark.jpg" width="1400" height="933" loading="lazy" alt="The Layers page in a dark indigo skin with a Spectrogram visual">
+        <figcaption><b>Layers</b>A camera, image or looping-video bubble; seven audio-reactive visuals, including Ferrofluid, Ring and Spectrogram; captions in 10 fonts; and your @handle or logo. Everything snaps to a grid if you want.</figcaption></figure>
+      <figure><img src="images/presets.jpg" width="1260" height="960" loading="lazy" alt="The presets panel showing the full breakdown of the Tutorial / bug report preset">
+        <figcaption><b>19 presets</b>Hover one to see everything it sets, down to the megabytes per minute. One click and Record, Layers and Export are ready. Try Tutorial / bug report: tight zoom, mouse highlight and every file at once.</figcaption></figure>
+      <figure><img src="images/export.jpg" width="1400" height="933" loading="lazy" alt="The Export page with codec, file type, size, fps and audio options">
+        <figcaption><b>Files that fit</b>H.265, H.264 or ProRes; MP4, crash-safe MKV, or both; sizes from Small to Max, with a live MB-per-minute estimate. Plus the audio as WAV, FLAC or MP3 320, a silence-trimmed copy, and one file per app.</figcaption></figure>
+      <figure class="wide"><img src="images/skins-light.jpg" width="1400" height="374" loading="lazy" alt="The ten DawBS colour skins in light mode">
+        <figcaption><b>Ten skins, light and dark</b>Haint, Porch Coral, Magnolia Green, Indigo Dye, Red Clay, Marsh Moss, Muscadine Plum, Brass Bell, Tidewater Slate and Azalea Rose. Your pick follows you to every project.</figcaption></figure>
+    </div>
+    <ul class="more">
+      <li><b>Instant replay.</b> Buffer the last 30 s, 60 s or 2 min in the background, and tap to keep the moment that worked.</li>
+      <li><b>Undo from your DAW.</b> Every settings change lands on your DAW's undo list. There are also UNDO and REDO buttons and Cmd+Z.</li>
+      <li><b>Saved marks.</b> Save your watermark once, load it anywhere, or have every new project start with it.</li>
+      <li><b>Names itself.</b> Files are named after your DAW project and tempo, for example <code>Night Drive 140BPM - DAWBS.mp4</code>.</li>
+      <li><b>Count-in and DAW sync.</b> 3, 5 or 10 s to get your hands on the keys, or start and stop with the transport.</li>
+      <li><b>Global shortcuts.</b> Record and pause from any app, even with the window closed.</li>
+      <li><b>Crop and position.</b> Trim the toolbar away, then place the frame to the pixel.</li>
+      <li><b>Light on the Mac.</b> Hardware encoding, multi-core scaling, and a preview that can freeze or switch off while you record.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="presets" id="presets">
+  <div class="wrap">
+    <h2>Pick a preset</h2>
+    <ul class="chips">
+      <li class="first">16:9 Follow + every export</li>
+      <li>TikTok / Reels beat clip</li><li>All 3 apps at once</li><li>Instagram feed post (4:5)</li>
+      <li>YouTube tutorial (full screen)</li><li>Long cook-up session</li><li>Plugin / sound design close-up</li>
+      <li>Mixing walkthrough + face cam</li><li>Jam session (instant replay 60 s)</li><li>Light mode (older Macs)</li>
+      <li>Edit-ready master (ProRes)</li>
+      <li class="nocam">Tutorial / bug report (max zoom + everything)</li><li class="nocam">Beat breakdown 9:16 (Spectrogram)</li>
+      <li class="nocam">Square loop clip 1:1 (Pulse)</li><li class="nocam">Arrangement tour 16:9</li>
+      <li class="nocam">Ferrofluid vibe clip 9:16</li><li class="nocam">Long live set (2 min replay, FLAC)</li>
+      <li class="nocam">Mix review 16:9 (lossless audio)</li><li class="nocam">Quick share (small file)</li>
+    </ul>
+    <p class="legend">Dashed: no camera needed.</p>
+  </div>
+</section>
+
+<section class="start" id="start">
+  <div class="wrap">
+    <h2>Get started</h2>
+    <ol class="steps">
+      <li><h3>Build</h3><p>Install the tools once with <code>xcode-select --install</code> and <code>brew install cmake ffmpeg</code>. Then double-click <code>Build DawBS.command</code>.</p></li>
+      <li><h3>Insert</h3><p>Rescan plug-ins and put DawBS last on your <b>master</b> channel. The footer reads v0.5.13 and turns READY.</p></li>
+      <li><h3>Record</h3><p>Pick a preset, press the big button, and allow Screen Recording once. Your clip lands in <code>~/Movies/DawBS</code>.</p></li>
+    </ol>
+    <div class="docs">
+      <a href="DawBS-Manual.pdf">Open the manual (PDF)</a>
+      <a href="https://github.com/dans314/dawbs/blob/main/MANUAL.md">Manual on GitHub</a>
+      <a href="https://github.com/dans314/dawbs/blob/main/BUILD-MAC.md">Build notes</a>
+      <a href="https://github.com/dans314/dawbs">See the source</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p>DawBS is free software under the GNU GPL v3. It's a fork of <a href="https://github.com/auditive-tokyo/DawCast">DawCast</a> by auditive-tokyo and builds on <a href="https://juce.com">JUCE</a>, <a href="https://ffmpeg.org">FFmpeg</a> and <a href="https://github.com/free-audio/clap-juce-extensions">clap-juce-extensions</a>. Made by Otis Kanno.</p>
+    <p>Something off? Send <code>~/Library/Logs/DawBS/plugin.log</code> and <code>recorder.log</code> with what you saw.</p>
+  </div>
+</footer>
+
+<script>
+  // The REC badge counts like the plug-in's timer.
+  (function () {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var el = document.getElementById('tc'), s = 47;
+    setInterval(function () {
+      s++;
+      var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
+      el.textContent = [h, m, x].map(function (n) { return n < 10 ? '0' + n : n; }).join(':');
+    }, 1000);
+  })();
+</script>
+</body>
+</html>

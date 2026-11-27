@@ -1,0 +1,28 @@
+@page { size: Letter; margin: 0.7in 0.75in 0.8in; }
+:root { --haint:#bfe3df; --pale:#eef7f5; --tide:#3b8384; --marsh:#17302f; --indigo:#273266; }
+body { font-family: "Inter", sans-serif; font-size: 10.5pt; line-height: 1.5; color: var(--marsh); }
+h1, h2, h3 { font-family: "Roboto", sans-serif; font-stretch: 75%; font-style: italic; font-weight: 800; text-transform: uppercase; color: var(--tide); letter-spacing: 0.01em; }
+h1 { font-size: 30pt; margin: 0 0 4pt; }
+h2 { font-size: 17pt; margin: 22pt 0 6pt; padding-bottom: 3pt; border-bottom: 2px solid var(--haint); break-after: avoid; }
+
+
+h3 { font-size: 12pt; }
+a { color: var(--indigo); }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 8.8pt; background: var(--pale); padding: 0 3px; border-radius: 3px; }
+pre { background: var(--pale); padding: 8pt 10pt; border-radius: 6px; border-left: 3px solid var(--tide); }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 8pt 0 12pt; font-size: 9.3pt; break-inside: avoid; }
+th { background: var(--tide); color: #fff; text-align: left; padding: 4pt 7pt; font-weight: 600; }
+td { padding: 4pt 7pt; border-bottom: 1px solid #cfe5e2; vertical-align: top; }
+tr:nth-child(even) td { background: #f5fbfa; }
+img { max-width: 100%; border-radius: 6px; border: 1px solid #a8cfcb; margin: 4pt 0 10pt; }
+figure { margin: 0; break-inside: avoid; } figcaption { font-size: 8.5pt; font-style: italic; color: #4a6b69; margin-top: -6pt; margin-bottom: 10pt; }
+hr { display: none; }
+ul, ol { padding-left: 18pt; } li { margin: 2pt 0; }
+.cover { height: 9.2in; display: flex; flex-direction: column; justify-content: center; break-after: page; }
+.cover .logo { width: 1.6in; border: none; margin: 0 0 14pt; }
+.cover h1 { font-size: 64pt; line-height: 0.9; color: var(--marsh); }
+.cover .sub { font-family: "Roboto"; font-stretch: 75%; font-style: italic; font-weight: 700; font-size: 18pt; color: var(--tide); text-transform: uppercase; margin: 6pt 0 20pt; }
+.cover .shot { border-radius: 10px; box-shadow: 0 12px 30px -12px rgba(23,48,47,.5); }
+.cover .meta { font-size: 10pt; color: #4a6b69; margin-top: 16pt; }
+figure, p:has(> img) { break-inside: avoid; } h2 { margin-top: 26pt; }

@@ -48,3 +48,33 @@ static void m13() {
     printf("PRESET overlay after no-cam preset: %s\n", p.overlaySource.toRawUTF8());
   }
 }
+// Screens for the GitHub page (2x, current UI)
+static void site() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  juce::File("/tmp/site").createDirectory();
+  auto go = [&](DawCastEditor& ed, DawCastProcessor& p, const char* name) { shot(ed, p, juce::String("/tmp/site/") + name + ".png", 2.0f); };
+  { // hero: recording, Layers, ferrofluid, camera bubble
+    DawCastProcessor p; prep(p, daw, cam);
+    auto q = p.getQuickEdits(); q.visStyle = 4; q.visPosition = 0; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(1); go(ed, p, "window"); }
+  { DawCastProcessor p; prep(p, daw, cam); p.followMouse = true; p.setCrop(0.5, 0.5, 0.45); auto q = p.getQuickEdits(); q.cursorHighlight = true; q.exportFullScreen = true; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(0); go(ed, p, "record"); }
+  { DawCastProcessor p; prep(p, daw, cam); auto q = p.getQuickEdits(); q.visStyle = 7; q.visPosition = 0; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(3, true); ed.applyTheme(); ed.setPage(1); go(ed, p, "layers-dark"); }
+  { DawCastProcessor p; prep(p, daw, cam); p.formatPreset = 1; auto q = p.getQuickEdits(); q.container = 2; q.exportWav = true; q.audioFormat = 2; q.trimLeadSeconds = 5; q.platform = 7; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(2); go(ed, p, "export"); }
+  { DawCastProcessor p; prep(p, daw, cam); auto q = p.getQuickEdits(); q.visStyle = 5; q.visPosition = 1; p.setQuickEdits(q); p.formatPreset = 4;
+    DawCastEditor ed(p); dawcast::ui::applySkin(9, false); ed.applyTheme(); ed.setPage(1); go(ed, p, "ring-azalea"); }
+  for (int hv : {11, 0}) {
+    auto pk = DawCastEditor::makePresetPicker([](int) {}, hv);
+    dawcast::ui::applySkin(0, false); dawcast::ui::PanelLookAndFeel lf; pk->setLookAndFeel(&lf);
+    auto img = pk->createComponentSnapshot(pk->getLocalBounds(), true, 2.0f);
+    juce::File f("/tmp/site/presets" + juce::String(hv) + ".png"); f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img, os);
+    pk->setLookAndFeel(nullptr);
+  }
+  for (int s = 0; s < 10; ++s) for (int dark = 0; dark < 2; ++dark) {
+    DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); dawcast::ui::applySkin(s, dark); ed.applyTheme(); ed.setPage(0);
+    shot(ed, p, "/tmp/site/skin_" + juce::String(s) + "_" + juce::String(dark) + ".png", 0.5f);
+  }
+}
