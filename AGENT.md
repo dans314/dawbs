@@ -331,7 +331,7 @@ cmake --build build --config Release
   - `open()` 時点の writePos から読み始める（録画開始前のデータをスキップ）
   - `close()` — `munmap` + `close`（unlink しない、プラグインが管理）
 
-- **共有メモリ名**: `"dawcast_audio_shm"` (`DawCastShm::kName`)
+- **共有メモリ名**: `"dawbs_audio_shm_v2"` (`DawCastShm::kName`, ~5.5 s ring)
 - **サイズ**: `sizeof(DawCastShm::Layout)` ≈ 512KB
 
 #### 5. ✅ ScreenCaptureKit 画面録画（実装済み）

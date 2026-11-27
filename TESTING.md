@@ -14,6 +14,8 @@
    - **FILE TYPE:** MP4 / MKV / MKV + MP4. MKV survives a crash but Instagram, TikTok and QuickTime don't take it. "MKV + MP4" also makes an upload-ready MP4 copy. Hover each button for details.
    - **AUDIO:** Off / WAV / FLAC / MP3 320. FLAC is 24-bit lossless at about a third of WAV's size. MP3 is 320 kbps.
    - Check that one take of each plays, especially MP3; it needs FFmpeg's LAME encoder, and Homebrew's FFmpeg includes it. Without it DawBS keeps the WAV, and recorder.log says so.
+7. **Audio sync fix** (nothing to click): audio that arrived before the first screen frame used to be shifted onto the start of the video, putting the whole take's sound late by that gap (usually a few tens of ms). It's now trimmed, so sound and picture line up from frame one. Clap or hit a snare on camera at the start of a take and check it lands on the hit.
+8. **Bigger audio buffer** between plugin and recorder: 1.4 s → 5.5 s, so a busy Mac can stall the recorder longer without a dropout. Rebuild **both** the plugin and DawBSRecorder; the shared-memory name changed so an old recorder can't attach to the new layout.
 
 ## New in v0.5.11: check first
 

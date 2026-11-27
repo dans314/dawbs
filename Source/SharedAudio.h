@@ -18,9 +18,13 @@
  */
 namespace DawCastShm {
 
-constexpr char kName[] = "dawcast_audio_shm";
+// v2: bigger ring. A new name so a recorder from an older build (old layout)
+// can never attach to it.
+constexpr char kName[] = "dawbs_audio_shm_v2";
 constexpr int kNumChannels = 2;
-constexpr int kCapacitySamples = 65536; // ~1.4 秒 @ 48kHz
+// ~5.5 s @ 48 kHz (2.7 s @ 96 kHz): the recorder can be held up that long (a
+// busy or swapping Mac) without losing audio. 2 MB of shared memory.
+constexpr int kCapacitySamples = 262144;
 
 /**
  * 共有メモリ上に配置されるリングバッファのレイアウト。

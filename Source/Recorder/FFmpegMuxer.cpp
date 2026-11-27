@@ -155,6 +155,9 @@ struct FFmpegMuxer::Impl {
   int64_t audioStartSamples =
       0; // 映像 firstTs を 0 とした時の音声開始サンプル位置
   bool audioStartAligned = false; // 上記オフセットを確定したか
+  // Audio that arrived for time before the first video frame. It is dropped
+  // (not shifted to PTS 0, which would put the whole track late by that much).
+  int64_t audioDropSamples = 0;
 
   FFmpegMuxer::Settings settings;
   bool opened = false;
@@ -578,6 +581,7 @@ void FFmpegMuxer::close() {
   impl->audioPts = 0;
   impl->audioStartSamples = 0;
   impl->audioStartAligned = false;
+  impl->audioDropSamples = 0;
   impl->opened = false;
   impl->headerWritten = false;
 }
@@ -1038,6 +1042,7 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
       planes[static_cast<size_t>(i)] = tmp->data[i];
     av_audio_fifo_write(impl->audioFifo, planes.data(), tmp->nb_samples);
   }
+  const int chunkOut = juce::jmax(0, tmp->nb_samples);
   av_frame_free(&tmp);
 
   // 音声と映像の時刻原点を一度だけ揃える。
@@ -1055,11 +1060,31 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
   if (impl->firstTs < 0.0)
     return; // 映像の最初のフレームを待つ
   if (!impl->audioStartAligned) {
-    impl->audioStartSamples = static_cast<int64_t>(std::round(
-        (timestampSeconds - impl->firstTs) * impl->audioCtx->sample_rate));
-    if (impl->audioStartSamples < 0)
-      impl->audioStartSamples = 0; // 負の PTS は不可
+    // Time of the FIFO's first sample: audio that came in before the first
+    // video frame is still queued ahead of this chunk.
+    const double outSr = impl->audioCtx->sample_rate;
+    const double headTs =
+        timestampSeconds -
+        (av_audio_fifo_size(impl->audioFifo) - chunkOut) / outSr;
+    impl->audioStartSamples =
+        static_cast<int64_t>(std::round((headTs - impl->firstTs) * outSr));
+    if (impl->audioStartSamples < 0) {
+      // Audio began before the first video frame: drop that lead-in so the
+      // first kept sample lines up with video PTS 0 (negative PTS is invalid).
+      impl->audioDropSamples = -impl->audioStartSamples;
+      impl->audioStartSamples = 0;
+    }
     impl->audioStartAligned = true;
+  }
+  if (impl->audioDropSamples > 0) {
+    const int avail = av_audio_fifo_size(impl->audioFifo);
+    const int n = static_cast<int>(
+        std::min<int64_t>(impl->audioDropSamples, static_cast<int64_t>(avail)));
+    if (n > 0)
+      av_audio_fifo_drain(impl->audioFifo, n);
+    impl->audioDropSamples -= n;
+    if (impl->audioDropSamples > 0)
+      return;
   }
 
   // FIFO に frame_size 分たまったらエンコード

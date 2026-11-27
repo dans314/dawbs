@@ -42,6 +42,10 @@ static Result run(const char* name, double secs, bool doPause, bool heavyVideo){
   std::vector<float> tapL,tapR; s.audioTap=[&](const juce::AudioBuffer<float>& b,double){ for(int i=0;i<b.getNumSamples();++i){tapL.push_back(b.getSample(0,i)); tapR.push_back(b.getSample(1,i));} };
   mux.open(s); juce::CriticalSection lock; std::atomic<bool> run{true};
   const double T0=now(); const double HOST0=500.0;
+  // First video frame at exactly the recording start, so the file can be
+  // compared sample-for-sample with the reference encode (thread start order
+  // used to decide this, which made the comparison flaky).
+  { std::vector<uint8_t> f0(640*360*4,80); mux.writeVideoFrame(f0.data(),640*4,640,360,HOST0); }
   std::thread writer([&]{ std::mt19937 rng(7); std::uniform_int_distribution<int> bs(32,1024); juce::AudioBuffer<float> b(2,1024); long n=0; double next=now();
     while(now()-T0<secs){ int k=bs(rng); for(int i=0;i<k;++i){float l,r; lead(n+i,l,r); b.setSample(0,i,l); b.setSample(1,i,r);} ring.write(b,k); n+=k;
       next+=k/48000.0; double w=next-now(); if(w>0) std::this_thread::sleep_for(std::chrono::duration<double>(w)); } });
@@ -101,4 +105,14 @@ int main(){ setvbuf(stdout,nullptr,_IONBF,0); av_log_set_level(AV_LOG_QUIET);
   r=run("A: 30s, light video",30,false,false); ok&= r.tapBad==0 && r.refSnr>60 && std::abs(r.tapped/48000.0-30)<0.5;
   r=run("B: 30s, heavy video + 300ms stalls",30,false,true); ok&= r.tapBad==0 && r.refSnr>60 && std::abs(r.tapped/48000.0-30)<0.5;
   r=run("C: 30s, heavy video + pause 10-13s",30,true,true); ok&= r.tapBad==0 && r.refSnr>60 && std::abs(r.tapped/48000.0-27)<0.5;
+  { // D: first video frame 50 ms after audio start -> the 2400 lead-in samples are dropped
+    FFmpegMuxer m; FFmpegMuxer::Settings st; st.outputFile=juce::File("/tmp/late.mp4"); st.width=320; st.height=568; st.fps=30; st.sampleRate=48000; st.numChannels=2; st.testVideoEncoder="mpeg4";
+    m.open(st); std::vector<uint8_t> fr(640*360*4,80); juce::AudioBuffer<float> b(2,4800); std::vector<float> L,Rr; long n=0;
+    for(int c=0;c<50;++c){ for(int k=0;k<4800;++k){float l,r; lead(n+k,l,r); b.setSample(0,k,l); b.setSample(1,k,r); L.push_back(l); Rr.push_back(r);} 
+      if(c==1) m.writeVideoFrame(fr.data(),640*4,640,360,500.05); m.writeAudioSamples(b,500.0+n/48000.0); n+=4800; }
+    m.writeVideoFrame(fr.data(),640*4,640,360,505.0); m.close();
+    std::vector<float> dl,dr; decode("/tmp/late.mp4",dl,dr);
+    int bestOff=0; double bestE=1e30; for(int off=0;off<=6000;off+=1){ double e=0; for(size_t i=48000;i<72000;i+=3){ double d=dl[i]-L[i+off]; e+=d*d;} if(e<bestE){bestE=e;bestOff=off;} }
+    printf("D: video 50 ms late                 file audio starts at input sample %d (want 2400)\n",bestOff);
+    ok &= std::abs(bestOff-2400)<=1; }
   puts(ok?"AUDIO STRESS PASS":"AUDIO STRESS FAIL"); return ok?0:1; }
