@@ -34,7 +34,7 @@ public:
   static constexpr int kBaseW = 960, kBaseH = 640;
 
 private:
-  enum Page { kRecordPage = 0, kLayersPage = 1, kTextPage = 2, kExportPage = 3 };
+  enum Page { kRecordPage = 0, kLayersPage = 1, kTextPage = 2, kExportPage = 3, kExtraPage = 4 };
 
   /** Unscaled panel; the editor scales it to fit the window. */
   struct Content : juce::Component {
@@ -100,7 +100,7 @@ private:
   void updateSizeLink();
 
   // Page tabs
-  dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Export"}}; ///< Text lives on Layers now
+  dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Export", "Extra"}}; ///< Text lives on Layers now
   int page = kRecordPage;
   bool previewPausedForTake = false; ///< Freeze / Off while recording: skip preview work
   int laidOutW = 0, laidOutH = 0; ///< output size the left column was laid out for
@@ -132,7 +132,7 @@ private:
 
   // ── LAYERS page
   dawcast::ui::SegmentedControl overlaySourceControl{{"Off", "Camera", "Image", "Video"}};
-  dawcast::ui::SegmentedControl overlayShapeControl{{"Circle", "Box"}};
+  dawcast::ui::SegmentedControl overlayShapeControl{{"Circle", "Box", "Cutout"}};
   dawcast::ui::SegmentedControl overlayCornerControl{{"TL", "TR", "BL", "BR"}};
   dawcast::ui::SegmentedControl overlaySizeControl{{"S", "M", "L"}};
   dawcast::ui::TextLink overlayDetail{""};
@@ -177,6 +177,25 @@ private:
   dawcast::ui::OutlineButton micButton{"MIC OFF", true};
   dawcast::ui::SegmentedControl duckControl{{"Off", "Light", "Medium", "Heavy"}};
   void updateMicButton();
+  // ── EXTRA tab ──
+  dawcast::ui::SegmentedControl clicksControl{{"Off", "Ripples"}};
+  dawcast::ui::SegmentedControl camBgControl{{"Off", "Blur", "Remove", "Replace"}};
+  dawcast::ui::SwatchRow camBgSwatches;
+  dawcast::ui::OutlineButton camBgImageButton{"IMAGE", false};
+  dawcast::ui::OutlineButton kitButton{"NO KIT", true};
+  dawcast::ui::ToggleTag lowerThirdTag{"LOWER THIRD"}, introTag{"INTRO"}, outroTag{"END CARD"};
+  dawcast::ui::TextLink kitPreviewLink{"", false};
+  dawcast::ui::SegmentedControl masterControl{{"Off", "On"}};
+  void showKitMenu();
+  void editKit(const juce::String &name); ///< "" = new kit
+  void updateExtraControls();
+  static std::unique_ptr<juce::Component> makeKitEditor(const dawcast::BrandKit &kit, const juce::String &markLogo,
+                                                        std::function<void(const dawcast::BrandKit &)> onSave);
+  juce::Image kitLogoImage;
+  juce::String kitLogoPath;
+  double kitPreviewStartMs = 0.0; ///< > 0 while the intro / end card preview plays
+  juce::uint32 lastClickMs = 0;   ///< live preview of the click ripple
+  bool mouseWasDown = false;
   void showMicMenu();
   dawcast::ui::TextLink presetLink{"", true}; ///< footer: presets
   dawcast::ui::TextLink undoLink{"", true}, redoLink{"", true}; ///< footer: undo / redo
@@ -193,6 +212,7 @@ private:
   std::unique_ptr<juce::FileChooser> fileChooser;
   std::unique_ptr<PreviewWindow> popout;
   dawcast::AudioVisualizer previewVis;
+  std::vector<float> previewSide; // (L-R)/2 for the vectorscope
   std::vector<float> previewSamples;
   juce::Image logoImage;
   juce::String logoPath, autoNameShown;

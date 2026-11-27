@@ -30,7 +30,7 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.5.15";
+const char *kVersion = "v0.6.0";
 
 int captureIndexFor(const juce::String &mode) {
   // Screen first (it's the default), then DAW, Window, Camera.
@@ -190,7 +190,9 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   content.addAndMakeVisible(sizeLink);
 
   // ─── Tabs ─────────────────────────────────────────────────
-  pageTabs.onChange = [this](int i) { setPage(i == 0 ? kRecordPage : i == 1 ? kLayersPage : kExportPage); };
+  pageTabs.onChange = [this](int i) {
+    setPage(i == 0 ? kRecordPage : i == 1 ? kLayersPage : i == 2 ? kExportPage : kExtraPage);
+  };
   content.addAndMakeVisible(pageTabs);
 
   // ═══ RECORD page ═══════════════════════════════════════════
@@ -412,9 +414,19 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   overlaySourceControl.setTooltip("A bubble on top of the recording: your camera, an image "
                                   "(logo, cover art) or a looping video file.");
   overlaySourceControl.onChange = [this](int i) { applyOverlayIndex(i); };
-  overlayShapeControl.setSelectedIndex(processorRef.getPipCircle() ? 0 : 1);
+  overlayShapeControl.setSelectedIndex(quick.pipCutout ? 2 : processorRef.getPipCircle() ? 0 : 1);
+  overlayShapeControl.setItemTooltips({"A round bubble.", "A rounded box.",
+                                       "Just you, no shape: the camera's background is removed "
+                                       "(sets EXTRA > CAMERA BG to Remove)."});
   overlayShapeControl.onChange = [this](int i) {
-    processorRef.setPipCircle(i == 0);
+    if (i < 2)
+      processorRef.setPipCircle(i == 0);
+    editQuick([i](dawcast::QuickEdits &q) {
+      q.pipCutout = i == 2;
+      if (i == 2)
+        q.camBg = 2; // a cutout needs the background removed
+    });
+    updateExtraControls();
     refreshPreview();
   };
   overlayCornerControl.setSelectedIndex(processorRef.getPipCorner());
@@ -654,6 +666,67 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   duckControl.onChange = [this](int i) { editQuick([i](dawcast::QuickEdits &q) { q.micDuck = i; }); };
   content.addChildComponent(duckControl);
   updateMicButton();
+
+  // ── EXTRA tab ──
+  clicksControl.setTooltip("A quick ring wherever you click, so viewers see what you pressed. "
+                           "No extra macOS permission.");
+  clicksControl.onChange = [this](int i) { editQuick([i](dawcast::QuickEdits &q) { q.clickRipples = i == 1; }); };
+  camBgControl.setItemTooltips({"Your camera as it is.", "Blurs the room behind you.",
+                                "Removes the background. Pair with Layers > SHAPE > CUTOUT for just you.",
+                                "Puts a colour or an image behind you."});
+  camBgControl.onChange = [this](int i) {
+    editQuick([i](dawcast::QuickEdits &q) {
+      q.camBg = i;
+      if (i != 2)
+        q.pipCutout = false; // the cutout only works with the background removed
+    });
+    updateExtraControls();
+    setPage(page);
+  };
+  camBgSwatches.onChange = [this](juce::uint32 c) {
+    const auto &pal = dawcast::ui::SwatchRow::palette();
+    int idx = 0;
+    for (int k = 0; k < (int)pal.size(); ++k)
+      if (pal[(size_t)k] == c)
+        idx = k;
+    editQuick([idx](dawcast::QuickEdits &q) {
+      q.camBgColour = idx;
+      q.camBgImage = {};
+    });
+    updateExtraControls();
+  };
+  camBgImageButton.setTooltip("Pick a picture to put behind you (cancel to go back to a colour).");
+  camBgImageButton.onClick = [this] {
+    fileChooser = std::make_unique<juce::FileChooser>("Background image", juce::File(), "*.png;*.jpg;*.jpeg;*.heic");
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [safe = juce::Component::SafePointer<DawCastEditor>(this)](const juce::FileChooser &fc) {
+                           if (safe == nullptr)
+                             return;
+                           const auto f = fc.getResult();
+                           safe->editQuick([&](dawcast::QuickEdits &q) { q.camBgImage = f.existsAsFile() ? f.getFullPathName() : juce::String(); });
+                           safe->updateExtraControls();
+                         });
+  };
+  kitButton.setTooltip("A brand kit: your name, tagline, @handle, socials, logo and colours, used for "
+                       "the lower third, the intro and the end card.");
+  kitButton.onClick = [this] { showKitMenu(); };
+  lowerThirdTag.setTooltip("Your name + tagline slide in at the bottom for a few seconds at the start.");
+  introTag.setTooltip("A 1.6 s logo sting before the take.");
+  outroTag.setTooltip("A 4 s \"Follow @you\" card after the take.");
+  lowerThirdTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.lowerThird = lowerThirdTag.getToggleState(); }); };
+  introTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.brandIntro = introTag.getToggleState(); }); };
+  outroTag.onClick = [this] { editQuick([this](dawcast::QuickEdits &q) { q.brandOutro = outroTag.getToggleState(); }); };
+  kitPreviewLink.setButtonText(juce::String::fromUTF8("PREVIEW INTRO + END CARD \xe2\x80\xba"));
+  kitPreviewLink.onClick = [this] { kitPreviewStartMs = juce::Time::getMillisecondCounterHiRes(); };
+  masterControl.setItemTooltips({"Normal takes: just the files you set up.",
+                                 "Collect all: also keeps the full screen, the camera, your voice and the mouse path, so you "
+                                 "can reframe the take later in DawBSRecorder (about 20-55 MB a minute)."});
+  masterControl.onChange = [this](int i) { editQuick([i](dawcast::QuickEdits &q) { q.keepMaster = i == 1; }); };
+  for (juce::Component *c : std::initializer_list<juce::Component *>{
+           &clicksControl, &camBgControl, &camBgSwatches, &camBgImageButton, &kitButton, &lowerThirdTag,
+           &introTag, &outroTag, &kitPreviewLink, &masterControl})
+    content.addChildComponent(*c);
+  updateExtraControls();
   presetLink.setButtonText(juce::String::fromUTF8("PRESETS \xe2\x96\xbe"));
   presetLink.setTooltip("Ready-made setups for common ways of recording your DAW.");
   presetLink.onClick = [this] { showPresetMenu(); };
@@ -739,8 +812,16 @@ void DawCastEditor::setPage(int p) {
   if (p == kTextPage)
     p = kLayersPage; // text is part of Layers now
   page = p;
-  pageTabs.setSelectedIndex(p == kRecordPage ? 0 : p == kLayersPage ? 1 : 2);
-  const bool rec = p == kRecordPage, lay = p == kLayersPage, txt = lay, exp = p == kExportPage;
+  pageTabs.setSelectedIndex(p == kRecordPage ? 0 : p == kLayersPage ? 1 : p == kExportPage ? 2 : 3);
+  const bool rec = p == kRecordPage, lay = p == kLayersPage, txt = lay, exp = p == kExportPage,
+             ext = p == kExtraPage;
+  for (juce::Component *c : std::initializer_list<juce::Component *>{
+           &clicksControl, &camBgControl, &kitButton, &lowerThirdTag, &introTag, &outroTag,
+           &kitPreviewLink, &masterControl})
+    c->setVisible(ext);
+  const bool replaceBg = ext && processorRef.getQuickEdits().camBg == 3;
+  camBgSwatches.setVisible(replaceBg);
+  camBgImageButton.setVisible(replaceBg);
   for (auto *t : formatTiles)
     t->setVisible(rec);
   for (juce::Component *c : std::initializer_list<juce::Component *>{&freeTag, &freeWEditor, &freeHEditor, &drawLink})
@@ -796,6 +877,10 @@ juce::String DawCastEditor::visStyleName(int st) {
   case dawcast::kVisRing: return "Ring  (circular spectrum)";
   case dawcast::kVisFerro: return "Ferrofluid  (liquid spikes)";
   case dawcast::kVisSpectro: return "Spectrogram  (waterfall)";
+  case dawcast::kVisScope: return "Vectorscope  (stereo picture)";
+  case dawcast::kVisTerrain: return "Terrain  (3D spectrum)";
+  case dawcast::kVisVinyl: return "Vinyl  (circular waveform)";
+  case dawcast::kVisGlow: return "Colour glow  (edge glow by sound)";
   default: return "Off";
   }
 }
@@ -804,7 +889,8 @@ void DawCastEditor::showVisStyleMenu() {
   juce::PopupMenu menu;
   const int cur = processorRef.getQuickEdits().visStyle;
   for (int st : {dawcast::kVisOff, dawcast::kVisBars, dawcast::kVisMirror, dawcast::kVisWave,
-                 dawcast::kVisPulse, dawcast::kVisRing, dawcast::kVisFerro, dawcast::kVisSpectro})
+                 dawcast::kVisPulse, dawcast::kVisGlow, dawcast::kVisRing, dawcast::kVisFerro, dawcast::kVisSpectro,
+                 dawcast::kVisTerrain, dawcast::kVisScope, dawcast::kVisVinyl})
     menu.addItem(st + 1, visStyleName(st), true, st == cur);
   menu.setLookAndFeel(&getLookAndFeel());
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&visStyleControl),
@@ -1027,6 +1113,8 @@ juce::String DawCastEditor::presetDetails(int index) {
   if (p.recPreview > 0)
     l.add(juce::String::fromUTF8("\xe2\x80\xa2 Live preview while recording: ") +
           (p.recPreview == 1 ? "frozen" : "off") + " (saves CPU)");
+  if (p.keepMaster)
+    l.add(juce::String::fromUTF8("\xe2\x80\xa2 Collect all: on (full screen, camera, voice and mouse path, to reframe later)"));
   l.add(juce::String::fromUTF8("\xe2\x80\xa2 Source: the whole screen"));
   return l.joinIntoString("\n");
 }
@@ -1082,6 +1170,7 @@ void DawCastEditor::applyPreset(int index) {
     q.groupFolder = p.folder;
     q.trimLeadSeconds = p.trim;
     q.replaySeconds = 0.0;
+    q.keepMaster = p.keepMaster; // presets made for reframing keep a master
     q.visStyle = p.visStyle;
     q.platform = p.platform;
     q.recPreview = p.recPreview;
@@ -1130,6 +1219,7 @@ void DawCastEditor::syncControlsFromProcessor() {
   audioFormatControl.setSelectedIndex(q.exportWav ? juce::jlimit(1, 3, q.audioFormat) : 0);
   duckControl.setSelectedIndex(juce::jlimit(0, 3, q.micDuck));
   updateMicButton();
+  updateExtraControls();
   cameraFileTag.setToggleState(q.exportCamera, juce::dontSendNotification);
   groupTag.setToggleState(q.groupFolder, juce::dontSendNotification);
   trimControl.setSelectedIndex(indexOf(kTrimOptions, q.trimLeadSeconds));
@@ -1531,6 +1621,227 @@ void DawCastEditor::updateMicButton() {
   duckControl.setAlpha(q.micSource == 0 ? 0.5f : 1.0f);
 }
 
+namespace {
+/** Brand kit editor (CallOutBox): name, tagline, @handle, socials, accent, logo. */
+class KitEditor : public juce::Component {
+public:
+  KitEditor(const dawcast::BrandKit &k, const juce::String &markLogo,
+            std::function<void(const dawcast::BrandKit &)> onSave)
+      : kit(k), save(std::move(onSave)) {
+    auto field = [this](juce::TextEditor &e, const juce::String &text, const juce::String &hint) {
+      e.setColour(juce::TextEditor::backgroundColourId, colours::paper);
+      e.setColour(juce::TextEditor::textColourId, colours::ink);
+      e.setColour(juce::TextEditor::outlineColourId, colours::line);
+      e.setFont(fonts::sans(14.0f));
+      e.setIndents(8, 6);
+      e.setText(text, false); // after colour + font: TextEditor applies them to new text only
+      e.setTextToShowWhenEmpty(hint, colours::inkSoft);
+      addAndMakeVisible(e);
+    };
+    field(nameE, k.name, "Name, e.g. Otis Kanno");
+    field(tagE, k.tagline, "Tagline");
+    field(handleE, k.handle, "@handle");
+    field(socialsE, k.socials, "Socials");
+    tagE.setTextToShowWhenEmpty(juce::String::fromUTF8("Tagline, e.g. Producer \xc2\xb7 Bitwig"), colours::inkSoft);
+    socialsE.setTextToShowWhenEmpty(juce::String::fromUTF8("Socials, e.g. YouTube \xc2\xb7 TikTok \xc2\xb7 IG"), colours::inkSoft);
+    accent.setColour(k.accent);
+    accent.onChange = [this](juce::uint32 c) { kit.accent = c; repaint(); };
+    addAndMakeVisible(accent);
+    mark = markLogo;
+    if (kit.logo.isEmpty())
+      kit.logo = markLogo; // start with the logo you already added under MARK
+    loadLogo();
+    // LOGO: use the one you already uploaded (MARK), add a new one, or none.
+    logoB.onClick = [this] {
+      juce::PopupMenu m;
+      m.addItem(1, "Use my MARK logo", mark.isNotEmpty() && juce::File(mark).existsAsFile(), kit.logo.isNotEmpty() && kit.logo == mark);
+      m.addItem(2, "Add a logo (PNG or JPG)...");
+      m.addItem(3, "No logo", true, kit.logo.isEmpty());
+      m.setLookAndFeel(&getLookAndFeel());
+      m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&logoB),
+                      [safe = juce::Component::SafePointer<KitEditor>(this)](int id) {
+                        if (safe == nullptr || id <= 0)
+                          return;
+                        if (id == 1)
+                          safe->kit.logo = safe->mark;
+                        else if (id == 3)
+                          safe->kit.logo = {};
+                        else {
+                          safe->chooser = std::make_unique<juce::FileChooser>("Kit logo (transparent PNG works best)",
+                                                                             juce::File(), "*.png;*.jpg;*.jpeg");
+                          safe->chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                                     [safe](const juce::FileChooser &fc) {
+                                                       if (safe == nullptr || !fc.getResult().existsAsFile())
+                                                         return;
+                                                       safe->kit.logo = fc.getResult().getFullPathName();
+                                                       safe->loadLogo();
+                                                     });
+                          return;
+                        }
+                        safe->loadLogo();
+                      });
+    };
+    addAndMakeVisible(logoB);
+    saveB.onClick = [this] {
+      kit.name = nameE.getText().trim();
+      kit.tagline = tagE.getText().trim();
+      kit.handle = handleE.getText().trim();
+      kit.socials = socialsE.getText().trim();
+      if (kit.name.isEmpty())
+        kit.name = kit.handle.isNotEmpty() ? kit.handle : juce::String("My kit");
+      auto cb = save;
+      const auto k2 = kit;
+      if (auto *box = findParentComponentOfClass<juce::CallOutBox>())
+        box->dismiss();
+      if (cb)
+        cb(k2);
+    };
+    addAndMakeVisible(saveB);
+    setSize(360, 300);
+  }
+  void loadLogo() {
+    const juce::File f(kit.logo);
+    logoImg = f.existsAsFile() ? juce::ImageFileFormat::loadFrom(f) : juce::Image();
+    logoB.setButtonText(logoImg.isValid() ? juce::String("LOGO") : juce::String("ADD LOGO"));
+    repaint();
+  }
+  void paint(juce::Graphics &g) override {
+    g.fillAll(colours::paper);
+    { // logo thumbnail on the card colour (checkered), the way it will sit on the intro / end card
+      const juce::Rectangle<float> box(132.0f, 252.0f, 56.0f, 32.0f);
+      g.saveState();
+      g.reduceClipRegion(box.toNearestInt());
+      for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 7; ++x) {
+          const auto panel = juce::Colour(kit.panel);
+          g.setColour(((x + y) & 1) ? panel.brighter(0.25f) : panel);
+          g.fillRect(box.getX() + x * 8.0f, box.getY() + y * 8.0f, 8.0f, 8.0f);
+        }
+      if (logoImg.isValid())
+        g.drawImage(logoImg, box.reduced(3.0f), juce::RectanglePlacement::centred);
+      g.restoreState();
+      g.setColour(colours::line);
+      g.drawRect(box, 1.0f);
+    }
+    g.setColour(colours::accent);
+    g.setFont(fonts::label(18.0f));
+    g.drawText("BRAND KIT", 14, 8, 200, 24, juce::Justification::centredLeft);
+    g.setColour(colours::inkMuted);
+    g.setFont(fonts::label(12.5f));
+    g.drawText("ACCENT", 14, 214, 80, 20, juce::Justification::centredLeft);
+  }
+  void resized() override {
+    int y = 38;
+    for (auto *e : {&nameE, &tagE, &handleE, &socialsE}) {
+      e->setBounds(14, y, getWidth() - 28, 30);
+      y += 36;
+    }
+    accent.setBounds(90, 212, getWidth() - 104, 24);
+    logoB.setBounds(14, 252, 110, 32);
+    saveB.setBounds(getWidth() - 134, 252, 120, 32);
+  }
+
+private:
+  dawcast::BrandKit kit;
+  std::function<void(const dawcast::BrandKit &)> save;
+  juce::TextEditor nameE, tagE, handleE, socialsE;
+  dawcast::ui::SwatchRow accent;
+  dawcast::ui::OutlineButton logoB{"LOGO", false}, saveB{"SAVE KIT", false};
+  std::unique_ptr<juce::FileChooser> chooser;
+  juce::String mark;
+  juce::Image logoImg;
+};
+} // namespace
+
+std::unique_ptr<juce::Component> DawCastEditor::makeKitEditor(const dawcast::BrandKit &kit, const juce::String &markLogo,
+                                                              std::function<void(const dawcast::BrandKit &)> onSave) {
+  return std::make_unique<KitEditor>(kit, markLogo, std::move(onSave));
+}
+
+void DawCastEditor::updateExtraControls() {
+  const auto q = processorRef.getQuickEdits();
+  clicksControl.setSelectedIndex(q.clickRipples ? 1 : 0);
+  camBgControl.setSelectedIndex(juce::jlimit(0, 3, q.camBg));
+  camBgSwatches.setColour(dawcast::ui::SwatchRow::palette()[(size_t)juce::jlimit(0, 7, q.camBgColour)]);
+  camBgImageButton.setButtonText(q.camBgImage.isNotEmpty() ? juce::String::fromUTF8("IMAGE \xe2\x9c\x93")
+                                                           : juce::String("IMAGE"));
+  const auto kit = dawcast::brandKitNamed(q.brandKit);
+  kitButton.setButtonText(q.brandKit.isEmpty() ? juce::String("NO KIT") : ("KIT: " + q.brandKit).toUpperCase());
+  lowerThirdTag.setToggleState(q.lowerThird, juce::dontSendNotification);
+  introTag.setToggleState(q.brandIntro, juce::dontSendNotification);
+  outroTag.setToggleState(q.brandOutro, juce::dontSendNotification);
+  for (auto *c : std::initializer_list<juce::Component *>{&lowerThirdTag, &introTag, &outroTag, &kitPreviewLink})
+    c->setAlpha(q.brandKit.isEmpty() ? 0.45f : 1.0f);
+  kitPreviewLink.setEnabled(q.brandKit.isNotEmpty());
+  if (kit.logo != kitLogoPath) {
+    kitLogoPath = kit.logo;
+    const juce::File f(kitLogoPath);
+    kitLogoImage = f.existsAsFile() ? juce::ImageFileFormat::loadFrom(f) : juce::Image();
+  }
+  masterControl.setSelectedIndex(q.keepMaster ? 1 : 0);
+}
+
+void DawCastEditor::showKitMenu() {
+  const auto kits = dawcast::brandKits();
+  const auto q = processorRef.getQuickEdits();
+  juce::PopupMenu menu, del;
+  menu.addItem(1, "No kit", true, q.brandKit.isEmpty());
+  for (int i = 0; i < kits.size(); ++i) {
+    menu.addItem(100 + i, kits[i].name, true, kits[i].name == q.brandKit);
+    del.addItem(300 + i, kits[i].name);
+  }
+  menu.addSeparator();
+  menu.addItem(2, "New kit...");
+  if (q.brandKit.isNotEmpty())
+    menu.addItem(3, "Edit \"" + q.brandKit + "\"...");
+  if (!kits.isEmpty())
+    menu.addSubMenu("Delete", del);
+  menu.setLookAndFeel(&getLookAndFeel());
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&kitButton),
+                     [safe = juce::Component::SafePointer<DawCastEditor>(this), kits](int id) {
+                       if (safe == nullptr || id <= 0)
+                         return;
+                       if (id == 1)
+                         safe->editQuick([](dawcast::QuickEdits &qq) { qq.brandKit = {}; });
+                       else if (id >= 100 && id < 300) {
+                         const auto n = kits[id - 100].name;
+                         safe->editQuick([n](dawcast::QuickEdits &qq) { qq.brandKit = n; });
+                       } else if (id == 2)
+                         safe->editKit({});
+                       else if (id == 3)
+                         safe->editKit(safe->processorRef.getQuickEdits().brandKit);
+                       else if (id >= 300) {
+                         auto list = kits;
+                         const auto gone = list[id - 300].name;
+                         list.remove(id - 300);
+                         dawcast::storeBrandKits(list);
+                         if (safe->processorRef.getQuickEdits().brandKit == gone)
+                           safe->editQuick([](dawcast::QuickEdits &qq) { qq.brandKit = {}; });
+                       }
+                       safe->updateExtraControls();
+                       safe->refreshPreview();
+                     });
+}
+
+void DawCastEditor::editKit(const juce::String &name) {
+  auto kit = name.isEmpty() ? dawcast::BrandKit{} : dawcast::brandKitNamed(name);
+  if (name.isEmpty()) { // a new kit starts from your mark
+    const auto q = processorRef.getQuickEdits();
+    kit.handle = q.watermarkText.trim().startsWith("@") ? q.watermarkText.trim() : juce::String();
+  }
+  auto ed = makeKitEditor(kit, processorRef.getQuickEdits().watermarkLogo,
+                                        [safe = juce::Component::SafePointer<DawCastEditor>(this), name](const dawcast::BrandKit &k) {
+                                          if (safe == nullptr)
+                                            return;
+                                          dawcast::saveBrandKit(k, name);
+                                          safe->editQuick([k](dawcast::QuickEdits &qq) { qq.brandKit = k.name; });
+                                          safe->updateExtraControls();
+                                          safe->refreshPreview();
+                                        });
+  ed->setLookAndFeel(&getLookAndFeel());
+  juce::CallOutBox::launchAsynchronously(std::move(ed), kitButton.getScreenBounds(), nullptr);
+}
+
 void DawCastEditor::showMicMenu() {
   const auto mics = processorRef.getMics();
   const auto q = processorRef.getQuickEdits();
@@ -1782,6 +2093,7 @@ void DawCastEditor::applyPreviewState(LivePreview &live, FramePreview &out) {
   pip.corner = processorRef.getPipCorner();
   pip.size = DawCastProcessor::pipSizeFraction(processorRef.getPipSize());
   pip.circle = processorRef.getPipCircle();
+  pip.cutout = processorRef.getQuickEdits().pipCutout && processorRef.getOverlaySource() == "camera";
   pip.posX = processorRef.getPipPosX();
   pip.posY = processorRef.getPipPosY();
   const juce::String src = processorRef.getOverlaySource();
@@ -1797,6 +2109,10 @@ void DawCastEditor::applyPreviewState(LivePreview &live, FramePreview &out) {
   out.setReactive(q.reactiveFx());
   out.setSnap(q.layerSnap);
   out.setWatermark(q.watermarkText, logoImage, q.watermarkCorner, q.watermarkOpacity, q.wmX, q.wmY);
+  {
+    const auto kit = dawcast::brandKitNamed(q.brandKit);
+    out.setBrand(kit, kitLogoImage, q.brandKit.isNotEmpty() && q.lowerThird && !kit.isEmpty());
+  }
   int serial = 0;
   out.setSource(previewFrame(serial), box);
 }
@@ -1809,6 +2125,7 @@ void DawCastEditor::updatePipThumbnail() {
   pip.corner = processorRef.getPipCorner();
   pip.size = DawCastProcessor::pipSizeFraction(processorRef.getPipSize());
   pip.circle = processorRef.getPipCircle();
+  pip.cutout = processorRef.getQuickEdits().pipCutout && processorRef.getOverlaySource() == "camera";
   pip.posX = processorRef.getPipPosX();
   pip.posY = processorRef.getPipPosY();
   const juce::String src = processorRef.getOverlaySource();
@@ -1924,7 +2241,8 @@ bool DawCastEditor::keyPressed(const juce::KeyPress &key) {
 
 void DawCastEditor::syncAllFromProcessor() {
   const auto q = processorRef.getQuickEdits();
-  overlayShapeControl.setSelectedIndex(processorRef.getPipCircle() ? 0 : 1);
+  overlayShapeControl.setSelectedIndex(q.pipCutout ? 2 : processorRef.getPipCircle() ? 0 : 1);
+  updateExtraControls();
   overlayCornerControl.setSelectedIndex(processorRef.getPipCorner());
   overlaySizeControl.setSelectedIndex(processorRef.getPipSize() - 1);
   gainSlider.setValue(processorRef.getInputGainDb(), juce::dontSendNotification);
@@ -2019,7 +2337,7 @@ void DawCastEditor::timerCallback() {
         outputPreview.setSource(frame, followCrop);
         outputPreview.setCursor(qc.cursorHighlight, sc.mapX((m.x - area.getX()) / area.getWidth()),
                                 sc.mapY((m.y - area.getY()) / area.getHeight()),
-                                f.getWidth() / juce::jmax(1.0f, area.getWidth()));
+                                f.getWidth() / juce::jmax(1.0f, area.getWidth()), qc.clickRipples);
         if (popout != nullptr) {
           popout->body.live.showCropPosition(followCrop);
           popout->body.out.setSource(frame, followCrop);
@@ -2030,11 +2348,34 @@ void DawCastEditor::timerCallback() {
 
   // Live audio → visualizer preview.
   const auto q = processorRef.getQuickEdits();
-  if (!(q.cursorHighlight && processorRef.getFollowMouse() && processorRef.getFramingFill()))
+  if (!((q.cursorHighlight || q.clickRipples) && processorRef.getFollowMouse() && processorRef.getFramingFill()))
     outputPreview.setCursor(false, 0.5, 0.5);
+  // EXTRA > CLICKS: a ripple in the preview when you click (mouse state, no permission).
+  {
+    const bool down = juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown();
+    if (down && !mouseWasDown)
+      lastClickMs = juce::Time::getMillisecondCounter();
+    mouseWasDown = down;
+    const double age = (juce::Time::getMillisecondCounter() - lastClickMs) / 1000.0;
+    outputPreview.setRipple(q.clickRipples && lastClickMs != 0 && age < 0.45 ? age : -1.0);
+  }
+  // EXTRA > BRAND KIT: play the intro, then the end card, in the output preview.
+  if (kitPreviewStartMs > 0.0) {
+    const double t = (juce::Time::getMillisecondCounterHiRes() - kitPreviewStartMs) / 1000.0;
+    const auto kit = dawcast::brandKitNamed(q.brandKit);
+    if (t < dawcast::brand::kIntroSeconds)
+      outputPreview.setBrand(kit, kitLogoImage, false, 1, t);
+    else if (t < dawcast::brand::kIntroSeconds + dawcast::brand::kEndSeconds)
+      outputPreview.setBrand(kit, kitLogoImage, false, 2, t - dawcast::brand::kIntroSeconds);
+    else {
+      kitPreviewStartMs = 0.0;
+      refreshPreview();
+    }
+  }
   if (!previewPausedForTake && (q.visStyle != 0 || q.reactiveFx().any())) {
-    processorRef.copyPreviewAudio(previewSamples.data(), (int)previewSamples.size());
-    previewVis.analyse(previewSamples.data(), (int)previewSamples.size(), 1.0 / 30.0);
+    previewSide.resize(previewSamples.size());
+    processorRef.copyPreviewAudio(previewSamples.data(), (int)previewSamples.size(), previewSide.data());
+    previewVis.analyse(previewSamples.data(), (int)previewSamples.size(), 1.0 / 30.0, previewSide.data());
     outputPreview.repaint();
     if (popout != nullptr)
       popout->body.out.repaint();
@@ -2623,7 +2964,7 @@ void DawCastEditor::layoutContent() {
     }
     placeControl.setBounds(centreRow(row("PLACE", 42), 26));
     layerSnapTag.setBounds(centreRow(row("GRID", 40), 26));
-  } else {
+  } else if (page == kExportPage) {
     withHint(row("POST TO", 66), appsControl, "Sets the shape + keeps text clear of the app's buttons.");
     {
       auto rr = lines(row("NAME", 56));
@@ -2659,6 +3000,52 @@ void DawCastEditor::layoutContent() {
       trimControl.setBounds(rr.removeFromTop(26));
       rr.removeFromTop(2);
       rowHints.add({"Also saves a copy with silence cut.", rr});
+    }
+  } else { // EXTRA
+    {
+      auto rr = row("CLICKS", 80).reduced(0, 4);
+      clicksControl.setBounds(rr.removeFromTop(26));
+      rr.removeFromTop(3);
+      rowHints.add({"A ring wherever you click.", rr.removeFromTop(18)}); // the rest is space before CAMERA BG
+    }
+    {
+      auto rr = row("CAMERA BG", 98).reduced(0, 4);
+      camBgControl.setBounds(rr.removeFromTop(26));
+      rr.removeFromTop(5);
+      auto l2 = rr.removeFromTop(26);
+      if (camBgSwatches.isVisible()) {
+        camBgImageButton.setBounds(l2.removeFromRight(76));
+        l2.removeFromRight(6);
+        camBgSwatches.setBounds(l2);
+      }
+      rr.removeFromTop(3);
+      rowHints.add({processorRef.getQuickEdits().camBg == 2 ? "Tip: Layers > SHAPE > CUTOUT for just you."
+                    : processorRef.getQuickEdits().camBg == 3 ? "Behind you: a colour or an image."
+                                                               : "Needs the camera bubble (Layers > OVERLAY).",
+                    camBgSwatches.isVisible() ? rr : l2});
+    }
+    {
+      // roomier than the other rows: the EXTRA page has space to spare
+      auto rr = row("BRAND KIT", 170).reduced(0, 4);
+      kitButton.setBounds(rr.removeFromTop(30));
+      rr.removeFromTop(14);
+      auto l2 = rr.removeFromTop(30);
+      const int third = (l2.getWidth() - 20) / 3;
+      lowerThirdTag.setBounds(l2.removeFromLeft(third + 16));
+      l2.removeFromLeft(10);
+      introTag.setBounds(l2.removeFromLeft(third - 16));
+      l2.removeFromLeft(10);
+      outroTag.setBounds(l2);
+      rr.removeFromTop(16);
+      kitPreviewLink.setBounds(rr.removeFromTop(24).withWidth(juce::jmin(rr.getWidth(), 240)));
+    }
+    {
+      auto rr = row("COLLECT ALL", 76).reduced(0, 4);
+      masterControl.setBounds(rr.removeFromTop(26));
+      rr.removeFromTop(3);
+      rowHints.add({"On: also collects the full screen, camera, voice and mouse path, so you can reframe the take later. "
+                    "Presets for long takes and tutorials turn it on.",
+                    rr});
     }
   }
 }

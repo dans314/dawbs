@@ -195,6 +195,7 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
       for (int ch = 0; ch < chans; ++ch)
         v += buffer.getSample(ch, i);
       previewAudio[(size_t)w] = chans > 0 ? gain * v / (float)chans : 0.0f;
+      previewSide[(size_t)w] = chans > 1 ? gain * 0.5f * (buffer.getSample(0, i) - buffer.getSample(1, i)) : 0.0f;
       w = (w + 1) % (int)previewAudio.size();
     }
     previewWrite.store(w, std::memory_order_release);
@@ -542,6 +543,13 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
     ex->setProperty("pipAspect", juce::jlimit(0.3, 1.8, aspect));
     ex->setProperty("pipFit", overlaySource != "camera" && !pipCircle);
     ex->setProperty("fileBase", currentFileBase());
+    // EXTRA: what the recorder needs that isn't in QuickEdits itself
+    ex->setProperty("camBgArgb", juce::String::toHexString((juce::int64)quickEdits.camBgArgb()));
+    if (quickEdits.brandKit.isNotEmpty()) {
+      const auto kit = dawcast::brandKitNamed(quickEdits.brandKit);
+      if (!kit.isEmpty())
+        ex->setProperty("brandKitData", kit.toVar());
+    }
     ex->setProperty("fileBaseAuto", quickEdits.fileName.trim().isEmpty());
     ex->setProperty("sessionHint", getHostSessionName());
     ex->setProperty("bpm", hostBpm.load());
@@ -764,12 +772,15 @@ void DawCastProcessor::handleAsyncUpdate() {
   }
 }
 
-void DawCastProcessor::copyPreviewAudio(float *dest, int n) const noexcept {
+void DawCastProcessor::copyPreviewAudio(float *dest, int n, float *side) const noexcept {
   const int size = (int)previewAudio.size();
   n = juce::jmin(n, size);
   const int end = previewWrite.load(std::memory_order_acquire);
-  for (int i = 0; i < n; ++i)
+  for (int i = 0; i < n; ++i) {
     dest[i] = previewAudio[(size_t)((end - n + i + size) % size)];
+    if (side != nullptr)
+      side[i] = previewSide[(size_t)((end - n + i + size) % size)];
+  }
 }
 
 void DawCastProcessor::timerCallback() {
@@ -963,7 +974,8 @@ void DawCastProcessor::syncPreview() {
   const juce::String want =
       previewWanted.load() && !pausedForTake
           ? mode + "|" + juce::String(windowId) + "|" + juce::String(displayId) + "|" + cameraId + "|" +
-                (pip ? overlaySource + overlayFile : juce::String())
+                (pip ? overlaySource + overlayFile : juce::String()) + "|bg" + juce::String(quickEdits.camBg) +
+                quickEdits.camBgImage + juce::String::toHexString((juce::int64)quickEdits.camBgArgb())
           : juce::String();
   juce::String sent;
   {
@@ -989,6 +1001,9 @@ void DawCastProcessor::syncPreview() {
   obj->setProperty("pipEnabled", pip);
   obj->setProperty("overlaySource", pip ? overlaySource : juce::String("off"));
   obj->setProperty("overlayFile", overlayFile);
+  obj->setProperty("camBg", quickEdits.camBg);
+  obj->setProperty("camBgImage", quickEdits.camBgImage);
+  obj->setProperty("camBgArgb", juce::String::toHexString((juce::int64)quickEdits.camBgArgb()));
   ipcClient.sendCommand(juce::var(obj));
 }
 

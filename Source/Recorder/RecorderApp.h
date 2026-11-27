@@ -5,6 +5,7 @@
 #include <memory>
 #include "Reburn.h"
 #include "MicInput.h"
+#include "../Brand.h"
 
 class IPCServer;
 class ScreenRecorder;
@@ -16,6 +17,7 @@ class OutputManager;
 class RegionSelectorWindow;
 class RecordingBorderWindow;
 class VideoFileSource;
+class CameraBackground;
 
 /**
  * RecorderApp
@@ -124,6 +126,31 @@ private:
   dawcast::SourceCrop fullSourceCrop;
   juce::File takeBaseDir; ///< the chosen save folder (a take may write into a subfolder of it)
 
+  // ── EXTRA (v0.6) ─────────────────────────────────────────
+  /** CAMERA BG: blur / remove / replace behind you (preview + recording). */
+  std::unique_ptr<CameraBackground> cameraBg;
+  void configureCameraBg(const juce::var &json);
+  /** CLICKS: ripples. The mouse button is polled with each screen frame. */
+  std::atomic<bool> clickRipplesOn{false};
+  bool mouseWasDown = false;
+  /** BRAND KIT for this take (lower third / intro / end card). */
+  dawcast::BrandKit brandKit;
+  juce::Image brandLogo;
+  dawcast::SafeZone brandZone;
+  /** COLLECT ALL: full screen + camera (existing files) + voice WAV + mouse path. */
+  bool collectAll = false;
+  bool lastTakeHadCards = false; ///< this take has a brand intro / end card
+  juce::File voiceFile, mouseFile;
+  juce::CriticalSection voiceLock;
+  std::unique_ptr<juce::AudioFormatWriter> voiceWriter;
+  double voiceStartHost = -1.0;
+  juce::CriticalSection mouseLock;
+  struct MousePoint { double t; float x, y; bool down; };
+  std::vector<MousePoint> mousePath;
+  double takeStartHost = -1.0, lastMouseLogTs = -1.0;
+  void tapVoice(const float *mono, int n, double hostSeconds);
+  void finishCollectAll(juce::StringArray &extra);
+
   // ── DAW project name (SessionDetect), looked up off the message thread ──
   juce::CriticalSection sessionLock;
   juce::String cachedSession, cachedSessionBundle;
@@ -168,7 +195,7 @@ private:
   void startPreview(const juce::var &json);
   void stopPreview();
   void sendPreviewFrame(const uint8_t *bgra, int stride, int w, int h,
-                        bool pipBubble);
+                        bool pipBubble, bool withAlpha = false);
   /** Starts/stops the camera to match what preview + recording need. */
   void updateCamera();
   /** Replies with on-screen windows and connected cameras. */

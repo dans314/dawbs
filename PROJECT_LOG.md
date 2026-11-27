@@ -2,7 +2,7 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-26 · version v0.5.15 (MIC moved to the Record page; drive has it, GitHub after the user runs the push script)_
+_Last updated: 2026-11-27 · version v0.6.0 (EXTRA page drop 1 + four visuals; GitHub after the user runs the push script)_
 
 ---
 
@@ -21,6 +21,7 @@ _Last updated: 2026-11-26 · version v0.5.15 (MIC moved to the Record page; driv
 **Status when this was written:**
 - v0.5.13 was built and tested by the user.
 - v0.5.14 (Follow lag fix, cursor-sized highlight, replay removed, mic + ducking) and v0.5.15 (mic from a DAW track via sidechain, choosing the exact interface input, skin remembered, Haint Blue) are shipped. The user said "everything else is solid" after v0.5.14, but v0.5.15 isn't built or tested on the Mac yet.
+- v0.6.0 adds the EXTRA page (click ripples, camera background, brand kit, Collect All) and four visuals. Not built on the Mac yet. Drop 2 (REFRAME + auto captions) is next, after the user tests v0.6.0.
 - The recorder-side changes in v0.5.14 / v0.5.15 (`MicInput` per-input open, the `RecorderApp` pump mix, FrameRepeater gliding) were checked on Linux only as far as those parts compile there. If the Mac build fails, ask for `Mementos/DawBS/build-log.txt`.
 
 **Backups:**
@@ -229,6 +230,19 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
     - The skin is also saved in the project state (fallback when DawBS.settings has no "skin" key), and is left out of undo snapshots.
     - A settings save failure is logged.
     - "Haint" is renamed "Haint Blue" (index 0, the first-install default).
+- **v0.6.0 — EXTRA page (drop 1) + four visuals:**
+  - **Asked:** an Extra section with click ripples, auto captions, record-once-reframe-later, a brand kit, and camera background blur / removal. Decisions: ripples by polling the mouse (no Input Monitoring; on-screen keyboard shortcuts skipped); captions with the whisper "Fast" model (drop 2); "Collect All" (was MASTER) off by default, on in long-take / tutorial presets; REFRAME lives in DawBSRecorder (drop 2). Later: rename MASTER → COLLECT ALL; kit logo from the MARK logo or a new one (transparent PNG); visuals 1, 4, 5, 8 from the list (Vectorscope, Terrain, Vinyl, Colour glow; Chromagram tried and dropped by request); more spacing on the EXTRA page.
+  - **UI:** 4th tab EXTRA (`kExtraPage`): CLICKS (Off/Ripples), CAMERA BG (Off/Blur/Remove/Replace + swatches + IMAGE), BRAND KIT (kit menu, LOWER THIRD / INTRO / END CARD toggles, preview link), COLLECT ALL (Off/On). Layers → SHAPE gained CUTOUT. `KitEditor` callout (`DawCastEditor::makeKitEditor`): name, tagline, handle, socials, accent, LOGO menu (MARK logo / add / none) with a thumbnail on the card colour.
+  - **Data:** `QuickEdits` fields `clickRipples, camBg, camBgImage, camBgColour, pipCutout, brandKit, lowerThird, brandIntro, brandOutro, keepMaster` (+ `camBgArgb()`). Brand kits live in `DawBS.settings` (`UserPrefs::brandKits/saveBrandKit`); `Source/Brand.h` holds `BrandKit` and the drawing shared by preview and recorder. Start JSON adds `brandKitData` and `camBgArgb`; `preview_start` carries `camBg*`, and changing them re-sends it.
+  - **Recorder:**
+    - Ripples: `writeScreenFrame` polls `CGEventSourceButtonState` + cursor; a rising edge calls `FFmpegMuxer::noteClick`; the muxer draws `dawcast::drawRippleRing` (Compositor.h) in any framing.
+    - Brand: `Settings::brandLayer` (lower third, drawn with juce::Graphics into the bottom 60 % band), `introCard` / `endCard`. The intro is encoded in `open()` (PTS 0..N-1), take video is offset by `introFrames`, and the audio gets the intro's length of silence prepended in the FIFO (so A/V stays exact). The end card is encoded in `close()` with silence padded under it. Trim is skipped for takes with cards.
+    - Camera BG: `Recorder/CameraBackground.mm` (Vision `VNGeneratePersonSegmentationRequest`, Balanced, + CoreImage blend). Output is premultiplied BGRA; Remove keeps alpha. `PipSettings::srcAlpha` / `cutout`; `blendPipMasked` has a premultiplied path, and `buildPipMask(..., cutout)` covers everything with no ring. The camera file keeps the plain frames. Remove previews go to the plugin as PNG (alpha).
+    - Collect All: forces FULL SCREEN (even without Follow) + CAMERA files, writes `- VOICE.wav` (dry mic, mono, pauses skipped) and `- MOUSE.json` (`[t, x, y, down]` at ~30 Hz on the take timeline, + file names and voice offset) for REFRAME.
+  - **Visuals:** `kVisScope, kVisTerrain, kVisVinyl, kVisGlow` (8–11) in `Recorder/Effects.h`. `analyse()` takes an optional side signal `(L−R)/2`; the plugin preview ring and the recorder's `EffectsEngine` now keep it. Render costs at 1080×1920: Scope ~2.7 ms, Terrain ~3.2 ms, Vinyl ~4.8 ms, Glow ~1.3 ms.
+  - **Tests:** `Tests/brand_mux_test.cpp` (BRAND PASS: frame counts, silent intro/end, tone onset = 1.600 s, lower third, ripple, cutout alpha), `Tests/visualizer_new_styles_test.cpp` (NEW VISUALS PASS, guard bands, ASan/UBSan clean), harness scenes `extra` and `vis` (mockups), all earlier scenes + ASan clean, AUDIO STRESS PASS, CURSOR PASS.
+  - **Not compiled here:** `CameraBackground.mm` (Objective-C++). `RecorderApp.cpp` passes a syntax check with the stubs.
+
 ## 6. How the trickier features work
 
 **DAW undo (v0.5.13)** lives in `PluginProcessor`: `pollEditHistory`, `undo`, `redo`, `parameterValueChanged`.
@@ -272,6 +286,8 @@ Everything needed to rebuild the rig is in the repo: `Tests/dev/` holds the harn
 
 ## 8. Open items / ideas
 
+- **Test v0.6.0 on the Mac:** everything in TESTING.md "New in v0.6.0" (camera background first: it is the only part that could not be compiled here).
+- **EXTRA drop 2 (next):** REFRAME window in DawBSRecorder (reads `- MOUSE.json`, re-crops `- FULL SCREEN.mp4` into any shape, adds camera + voice), and auto captions (whisper.cpp "Fast" model, SRT + burn-in at reframe export, a review list to fix words).
 - **Test v0.5.15 on the Mac:**
   - MIC from a Bitwig track (sidechain chooser on DawBS's device; NOT ROUTED / ROUTED / SIGNAL).
   - MIC from a specific interface input.
@@ -283,7 +299,6 @@ Everything needed to rebuild the rig is in the repo: `Tests/dev/` holds the harn
   - `ReactiveFx` word pop (always off);
   - the title card and fades in the muxer.
 - **Ideas the user has seen but not asked for:**
-  - a separate voice-only file for editing;
   - a live mic level meter;
   - a Windows port (plan in the chat: swap ScreenCaptureKit → Windows.Graphics.Capture, VideoToolbox → FFmpeg NVENC/QSV/AMF/MF, shm → CreateFileMapping, Carbon hotkeys → RegisterHotKey, AVFoundation → Media Foundation; VST3 + CLAP; CI build on GitHub Actions like Gullay's). The user said "DON'T BUILD IT" for now.
 - Confirm DAW undo in Bitwig and Ableton, the user's DAWs (he also has FL Studio projects).

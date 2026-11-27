@@ -1,7 +1,7 @@
 // v0.5.13 mockups
 static void m13() {
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
   juce::File("/tmp/m13").createDirectory();
   for (int dark = 0; dark < 2; ++dark) {
     const juce::String m = dark ? "dark" : "light";
@@ -50,8 +50,8 @@ static void m13() {
 }
 // Screens for the GitHub page (2x, current UI)
 static void site() {
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
   juce::File("/tmp/site").createDirectory();
   auto go = [&](DawCastEditor& ed, DawCastProcessor& p, const char* name) { shot(ed, p, juce::String("/tmp/site/") + name + ".png", 2.0f); };
   { // hero: recording, Layers, ferrofluid, camera bubble
@@ -80,8 +80,8 @@ static void site() {
 }
 // The skin from the user's prefs must fully apply on open (no applyTheme call here).
 static void skinPref() {
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
   dawcast::userPrefs().setValue("skin", 3); dawcast::userPrefs().setValue("dark", true); dawcast::userPrefs().saveIfNeeded();
   { DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); ed.setPage(3);
     shot(ed, p, "/tmp/skinpref_open.png", 0.6f); }
@@ -127,8 +127,8 @@ static void sidechainTest() {
   puts(ok ? "SIDECHAIN PASS" : "SIDECHAIN FAIL");
 }
 static void micRecordPage() {
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
   for (int follow = 0; follow < 2; ++follow) {
     DawCastProcessor p; prep(p, daw, cam); p.followMouse = follow; p.setCrop(0.5, 0.5, 0.6);
     auto q = p.getQuickEdits(); q.micSource = 1; q.micDevice = "Scarlett 4i4 USB"; q.micChannel = 1; q.cursorHighlight = true; p.setQuickEdits(q);
@@ -136,4 +136,117 @@ static void micRecordPage() {
     shot(ed, p, "/tmp/mic_record_" + juce::String(follow) + ".png", 1.25f);
   }
   DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); ed.setPage(3); shot(ed, p, "/tmp/mic_export.png", 1.25f);
+}
+// EXTRA tab mockups (drop 1)
+static void snapAfter(DawCastEditor& ed, DawCastProcessor& p, const juce::String& path, const std::function<void()>& after, float scale = 1.25f) {
+  for (int i = 0; i < 40; ++i) { p.peak[0] = 0.55f; p.peak[1] = 0.45f; ed.timerCallback(); }
+  ed.slowUpdate(); if (after) after();
+  auto img = ed.createComponentSnapshot(ed.getLocalBounds(), true, scale);
+  juce::File f(path); f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img, os);
+}
+static void extraMock() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto load = [](const char* n) { return juce::ImageFileFormat::loadFrom(juce::File(juce::String("/home/claude/uiharness/") + n)); };
+  juce::File("/tmp/extra").createDirectory();
+  dawcast::BrandKit kit; kit.name = "Otis Kanno"; kit.tagline = juce::String::fromUTF8("Producer \xc2\xb7 Bitwig \xc2\xb7 Memphis");
+  kit.handle = "@otiskanno"; kit.socials = juce::String::fromUTF8("YouTube \xc2\xb7 TikTok \xc2\xb7 Instagram"); kit.logo = "/home/claude/uiharness/kitlogo_alpha.png";
+  dawcast::storeBrandKits({kit});
+  for (int dark = 0; dark < 2; ++dark) {
+    DawCastProcessor p; prep(p, daw, dark ? load("fake_cam_blur.png") : load("fake_cam_cutout.png"));
+    p.followMouse = true; p.setCrop(0.5, 0.5, 0.6); p.pipCorner = 2;
+    auto q = p.getQuickEdits(); q.clickRipples = true; q.camBg = dark ? 1 : 2; q.pipCutout = !dark; q.brandKit = "Otis Kanno";
+    q.lowerThird = true; q.brandOutro = true; q.keepMaster = true; q.cursorHighlight = true; p.setQuickEdits(q);
+    if (!dark) p.pipCircle = false;
+    DawCastEditor ed(p); dawcast::ui::applySkin(dark ? 3 : 0, dark); ed.applyTheme(); ed.updateExtraControls(); ed.refreshPreview(); ed.setPage(DawCastEditor::kExtraPage);
+    snapAfter(ed, p, "/tmp/extra/1_extra_tab_" + juce::String(dark ? "dark_blur" : "light_cutout") + ".png", [&] {
+      ed.outputPreview.setCursor(true, 0.47, 0.42, 2.0, true); ed.outputPreview.setRipple(0.16); });
+  }
+  { // replace background: swatches row visible
+    DawCastProcessor p; prep(p, daw, load("fake_cam_replace.png"));
+    auto q = p.getQuickEdits(); q.camBg = 3; q.camBgColour = 0; q.brandKit = "Otis Kanno"; q.lowerThird = false; p.setQuickEdits(q);
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.updateExtraControls(); ed.refreshPreview(); ed.setPage(DawCastEditor::kExtraPage);
+    snapAfter(ed, p, "/tmp/extra/2_extra_replace_bg.png", {});
+  }
+  { // Layers page: SHAPE has CUTOUT
+    DawCastProcessor p; prep(p, daw, load("fake_cam_cutout.png"));
+    auto q = p.getQuickEdits(); q.camBg = 2; q.pipCutout = true; p.setQuickEdits(q); p.pipCorner = 3;
+    DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.refreshPreview(); ed.setPage(DawCastEditor::kLayersPage);
+    snapAfter(ed, p, "/tmp/extra/3_layers_cutout.png", {});
+  }
+  { // intro / end card frames, 9:16 + 16:9
+    auto logo = load("kitlogo_alpha.png");
+    for (int wide = 0; wide < 2; ++wide) {
+      const int W = wide ? 1920 : 1080, H = wide ? 1080 : 1920;
+      for (int card = 1; card <= 2; ++card) {
+        juce::Image img(juce::Image::ARGB, W, H, true);
+        { juce::Graphics g(img);
+          if (card == 1) dawcast::brand::drawIntroCard(g, {0, 0, (float)W, (float)H}, W, H, kit, logo, 0.95);
+          else dawcast::brand::drawEndCard(g, {0, 0, (float)W, (float)H}, W, H, kit, logo, 2.0); }
+        juce::File f("/tmp/extra/4_" + juce::String(card == 1 ? "intro" : "endcard") + (wide ? "_16x9" : "_9x16") + ".png");
+        f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img.rescaled(W / 3, H / 3), os);
+      }
+    }
+    // lower third over a 16:9 frame
+    juce::Image img(juce::Image::ARGB, 1920, 1080, true);
+    { juce::Graphics g(img); g.drawImage(daw, {0, 0, 1920.0f, 1080.0f});
+      dawcast::brand::drawLowerThird(g, {0, 0, 1920.0f, 1080.0f}, 1920, 1080, kit, {}, 1.0f); }
+    juce::File f("/tmp/extra/5_lower_third_16x9.png"); f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img.rescaled(960, 540), os);
+  }
+  { // kit editor
+    dawcast::ui::applySkin(0, false); dawcast::ui::PanelLookAndFeel lf;
+    auto ed = DawCastEditor::makeKitEditor(kit, {}, {}); ed->setLookAndFeel(&lf);
+    auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.5f);
+    juce::File f("/tmp/extra/7_kit_editor.png"); f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img, os);
+    ed->setLookAndFeel(nullptr);
+  }
+  { // presets panel: tutorial preset now lists the master
+    auto pk = DawCastEditor::makePresetPicker([](int) {}, 10);
+    dawcast::ui::PanelLookAndFeel lf; pk->setLookAndFeel(&lf);
+    auto img = pk->createComponentSnapshot(pk->getLocalBounds(), true, 1.5f);
+    juce::File f("/tmp/extra/6_preset_master.png"); f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img, os);
+    pk->setLookAndFeel(nullptr);
+  }
+  dawcast::storeBrandKits({});
+}
+// New audio-reactive visuals (rendered straight from the visualizer, like the recorder does)
+static void visMock() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  juce::File("/tmp/vis").createDirectory();
+  const double sr = 48000.0;
+  // ~3 s of fake music: kick on the beat, an A-minor chord (A C E) panned wide, hats
+  const int N = (int)(sr * 3.0);
+  std::vector<float> L(N), R(N);
+  for (int i = 0; i < N; ++i) {
+    const double t = i / sr, beat = std::fmod(t, 0.5);
+    double k = beat < 0.25 ? std::sin(2 * M_PI * (50 + 90 * std::exp(-beat * 30)) * beat) * std::exp(-beat * 9) : 0.0;
+    double a = 0.16 * std::sin(2 * M_PI * 220 * t), c = 0.13 * std::sin(2 * M_PI * 261.63 * t + 1), e = 0.12 * std::sin(2 * M_PI * 329.63 * t + 2);
+    double a2 = 0.08 * std::sin(2 * M_PI * 440 * t + 0.4);
+    const double hb = std::fmod(t, 0.125); double hat = (hb < 0.03 ? ((std::rand() / (double)RAND_MAX) * 2 - 1) * 0.12 * std::exp(-hb * 120) : 0);
+    const double pad = 0.10 * std::sin(2 * M_PI * 659.25 * t), pad2 = 0.10 * std::sin(2 * M_PI * 523.25 * t + 0.7); // wide pad: E5 left, C5 right
+    L[i] = (float)(0.7 * k + a + 0.6 * c + 1.2 * e + a2 + hat * 1.3 + pad);
+    R[i] = (float)(0.7 * k + a + 1.3 * c + 0.4 * e - a2 + hat * 0.6 + pad2);
+  }
+  struct V { int st; const char* name; uint32_t col; };
+  const V vs[] = {{dawcast::kVisScope, "1_vectorscope", 0xffa7d8d4}, {dawcast::kVisTerrain, "2_terrain", 0xffa7d8d4},
+                  {dawcast::kVisVinyl, "3_vinyl", 0xffffd23f}, {dawcast::kVisGlow, "4_colour_glow", 0xffffffff}};
+  for (auto v : vs)
+    for (int wide = 0; wide < 2; ++wide) {
+      const int W = wide ? 1920 : 1080, H = wide ? 1080 : 1920;
+      juce::Image img(juce::Image::ARGB, W, H, true);
+      { juce::Graphics g(img); g.fillAll(juce::Colour(0xff15181c));
+        g.drawImage(daw, {0, 0, (float)W, (float)H}, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination); }
+      dawcast::VisualizerSettings s; s.style = v.st; s.colour = v.col; s.position = (v.st == dawcast::kVisScope || v.st == dawcast::kVisVinyl) ? 1 : 0;
+      dawcast::AudioVisualizer vis; vis.configure(s, sr);
+      std::vector<float> mono(N), side(N);
+      for (int i = 0; i < N; ++i) { mono[i] = 0.5f * (L[i] + R[i]); side[i] = 0.5f * (L[i] - R[i]); }
+      const int hop = (int)(sr / 60.0);
+      const int stopAt = (v.st == dawcast::kVisGlow ? (int)(sr * 2.52) : (int)(sr * 2.55)); // just after a kick
+      for (int end = dawcast::AudioVisualizer::kFft; end <= stopAt; end += hop)
+        vis.analyse(mono.data() + end - dawcast::AudioVisualizer::kFft, dawcast::AudioVisualizer::kFft, 1.0 / 60.0,
+                    side.data() + end - dawcast::AudioVisualizer::kFft);
+      { juce::Image::BitmapData bd(img, juce::Image::BitmapData::readWrite);
+        vis.render(bd.data, bd.lineStride, W, H); }
+      juce::File f(juce::String("/tmp/vis/") + v.name + (wide ? "_16x9" : "_9x16") + ".png");
+      f.deleteFile(); juce::FileOutputStream os(f); juce::PNGImageFormat().writeImageToStream(img.rescaled(W / 3, H / 3), os);
+    }
 }

@@ -166,6 +166,20 @@ struct FFmpegMuxer::Impl {
   bool opened = false;
   bool headerWritten = false;
 
+  // EXTRA: click ripples (host time + cursor position as a fraction of the source)
+  struct Click { double ts, x, y; };
+  std::vector<Click> clicks;
+  // EXTRA: brand intro played before the take: take frames / samples start after it.
+  int64_t introFrames = 0, introSamples = 0;
+  bool introLeadDone = true;
+  /** Encode a full canvas as video frame `pts`. */
+  void encodeCanvas(const uint8_t *bgra, int64_t pts);
+  /** Draw `count` card frames with `draw` and encode them from `firstPts`. */
+  void writeCardFrames(const std::function<void(uint8_t *, int, int, int, double)> &draw, int64_t firstPts,
+                       int64_t count);
+  /** Encode whatever full audio frames the FIFO holds. */
+  void encodeFifoFrames();
+
   void flushRemainingAudioFifo();
 };
 
@@ -227,6 +241,71 @@ void FFmpegMuxer::Impl::flushRemainingAudioFifo() {
 
 FFmpegMuxer::FFmpegMuxer() : impl(std::make_unique<Impl>()) {}
 FFmpegMuxer::~FFmpegMuxer() { close(); }
+
+void FFmpegMuxer::Impl::encodeCanvas(const uint8_t *bgra, int64_t pts) {
+  if (videoCtx == nullptr || videoFrame == nullptr || swsCanvasToEnc == nullptr)
+    return;
+  if (av_frame_make_writable(videoFrame) < 0)
+    return;
+  const int w = settings.width, h = settings.height;
+  const std::array<const uint8_t *, 4> cData = {bgra, nullptr, nullptr, nullptr};
+  const std::array<int, 4> cLinesize = {canvasStride, 0, 0, 0};
+  scalePlanes(swsCanvasToEnc, cData.data(), cLinesize.data(), w, h, AV_PIX_FMT_BGRA, videoFrame->data,
+              videoFrame->linesize, w, h, (AVPixelFormat)videoFrame->format);
+  videoFrame->pts = pts;
+  videoFrame->pict_type = pts == 0 ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+  maxVideoPts = std::max(maxVideoPts, pts);
+  drainEncoder(videoCtx, videoStream, fmtCtx, videoFrame);
+}
+
+void FFmpegMuxer::Impl::writeCardFrames(const std::function<void(uint8_t *, int, int, int, double)> &draw,
+                                        int64_t firstPts, int64_t count) {
+  if (!draw || count <= 0 || canvas.empty())
+    return;
+  std::vector<uint8_t> card(canvas.size());
+  for (int64_t i = 0; i < count; ++i) {
+    std::fill(card.begin(), card.end(), uint8_t{0});
+    for (size_t k = 3; k < card.size(); k += 4)
+      card[k] = 255;
+    draw(card.data(), canvasStride, settings.width, settings.height, (double)i / juce::jmax(1, settings.fps));
+    encodeCanvas(card.data(), firstPts + i);
+  }
+}
+
+void FFmpegMuxer::Impl::encodeFifoFrames() {
+  const int frameSize = audioCtx->frame_size > 0 ? audioCtx->frame_size : 1024;
+  while (av_audio_fifo_size(audioFifo) >= frameSize) {
+    if (av_frame_make_writable(audioFrame) < 0)
+      break;
+    audioFrame->nb_samples = frameSize;
+    std::array<void *, AV_NUM_DATA_POINTERS> planes;
+    for (int i = 0; i < AV_NUM_DATA_POINTERS; ++i)
+      planes[static_cast<size_t>(i)] = audioFrame->data[i];
+    av_audio_fifo_read(audioFifo, planes.data(), frameSize);
+    audioFrame->pts = audioStartSamples + audioPts;
+    audioPts += frameSize;
+    drainEncoder(audioCtx, audioStream, fmtCtx, audioFrame);
+  }
+}
+
+/** `n` samples of silence into an audio FIFO (in the encoder's format). */
+static void fifoWriteSilence(AVAudioFifo *fifo, const AVCodecContext *ctx, int64_t n) {
+  if (fifo == nullptr || ctx == nullptr || n <= 0)
+    return;
+  const int chans = ctx->ch_layout.nb_channels;
+  const int chunk = 4096;
+  uint8_t **data = nullptr;
+  if (av_samples_alloc_array_and_samples(&data, nullptr, chans, chunk, ctx->sample_fmt, 0) < 0)
+    return;
+  av_samples_set_silence(data, 0, chunk, chans, ctx->sample_fmt);
+  while (n > 0) {
+    const int k = (int)std::min<int64_t>(n, chunk);
+    av_audio_fifo_write(fifo, reinterpret_cast<void **>(data), k);
+    n -= k;
+  }
+  av_freep(&data[0]);
+  av_freep(&data);
+}
 
 bool FFmpegMuxer::open(const Settings &settings) {
   close(); // 前回の状態をリセット
@@ -472,6 +551,18 @@ bool FFmpegMuxer::open(const Settings &settings) {
     const juce::SpinLock::ScopedLockType pl(impl->pauseLock);
     impl->pauses.clear();
   }
+  impl->clicks.clear();
+  // Brand intro: encoded now, before the take starts (the take's frames and
+  // audio follow it; the intro itself is silent).
+  impl->introFrames = impl->introSamples = 0;
+  impl->introLeadDone = true;
+  if (settings.introCard && settings.introSeconds > 0.0 && !settings.segmented && settings.fps > 0) {
+    impl->introFrames = (int64_t)std::lround(settings.introSeconds * settings.fps);
+    impl->writeCardFrames(settings.introCard, 0, impl->introFrames);
+    if (impl->audioCtx != nullptr)
+      impl->introSamples = (int64_t)std::llround((double)impl->introFrames / settings.fps * impl->audioCtx->sample_rate);
+    impl->introLeadDone = false;
+  }
   return true;
 }
 
@@ -489,6 +580,18 @@ void FFmpegMuxer::close() {
     return;
 
   if (impl->opened) {
+    // Brand end card after the take, with silence under it.
+    const auto &st = impl->settings;
+    if (st.endCard && st.endSeconds > 0.0 && st.fps > 0 && impl->maxVideoPts >= 0 && !st.segmented) {
+      const int64_t first = impl->maxVideoPts + 1, n = (int64_t)std::lround(st.endSeconds * st.fps);
+      impl->writeCardFrames(st.endCard, first, n);
+      if (impl->audioFifo && impl->audioCtx && impl->audioFrame && impl->audioStartAligned) {
+        const int64_t target = (int64_t)std::llround((double)(first + n) / st.fps * impl->audioCtx->sample_rate);
+        const int64_t have = impl->audioStartSamples + impl->audioPts + av_audio_fifo_size(impl->audioFifo);
+        fifoWriteSilence(impl->audioFifo, impl->audioCtx, target - have);
+        impl->encodeFifoFrames();
+      }
+    }
     // 残留音声データをフラッシュ
     if (impl->audioFifo && impl->audioCtx && impl->audioFrame)
       impl->flushRemainingAudioFifo();
@@ -587,6 +690,9 @@ void FFmpegMuxer::close() {
   impl->audioStartSamples = 0;
   impl->audioStartAligned = false;
   impl->audioDropSamples = 0;
+  impl->introFrames = impl->introSamples = 0;
+  impl->introLeadDone = true;
+  impl->clicks.clear();
   impl->opened = false;
   impl->headerWritten = false;
 }
@@ -771,11 +877,11 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
                                impl->pipDst.x - thick / 2, 0, thick, outH, ring, 1.0f);
     } else {
       const float ringPx = juce::jmax(2.0f, (float)outW * 0.004f);
-      if (!impl->pipMask.matches(impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx))
-        dawcast::buildPipMask(impl->pipMask, impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx);
+      if (!impl->pipMask.matches(impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx, st.pip.cutout))
+        dawcast::buildPipMask(impl->pipMask, impl->pipDst.w, impl->pipDst.h, st.pip.circle, ringPx, st.pip.cutout);
       dawcast::blendPipMasked(impl->canvas.data(), impl->canvasStride, outW, outH,
                               impl->pipBuf.data(), impl->pipDst.w * 4, impl->pipDst,
-                              impl->pipMask, ring);
+                              impl->pipMask, ring, st.pip.srcAlpha || st.pip.cutout);
     }
   }
   }
@@ -798,6 +904,25 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
     }
   }
 
+  // 3c) click ripples (EXTRA > CLICKS): an expanding ring where each click landed
+  if (st.clickRipples && !impl->clicks.empty() && plan.srcCrop.w > 0 && plan.srcCrop.h > 0) {
+    static const uint8_t white[3] = {255, 255, 255};
+    const double outPxPerPt = impl->followPxPerPt * plan.dst.w / plan.srcCrop.w;
+    for (const auto &c : impl->clicks) {
+      const double age = timestampSeconds - c.ts;
+      if (age < 0.0 || age > dawcast::kRippleSeconds)
+        continue;
+      const double px = st.sourceCrop.mapX(c.x) * srcWidth, py = st.sourceCrop.mapY(c.y) * srcHeight;
+      const double cx = plan.dst.x + (px - plan.srcCrop.x) * plan.dst.w / plan.srcCrop.w;
+      const double cy = plan.dst.y + (py - plan.srcCrop.y) * plan.dst.h / plan.srcCrop.h;
+      dawcast::drawRippleRing(impl->canvas.data(), impl->canvasStride, outW, outH, cx, cy,
+                              dawcast::kRippleRadiusPt * outPxPerPt, age, white);
+    }
+    impl->clicks.erase(std::remove_if(impl->clicks.begin(), impl->clicks.end(),
+                                      [&](const Impl::Click &c) { return timestampSeconds - c.ts > 1.0; }),
+                       impl->clicks.end());
+  }
+
   // 4) static overlay: caption + watermark
   const auto &overlay = st.overlay;
   if (overlay && dawcast::overlayFits(*overlay, outW, outH))
@@ -808,6 +933,10 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
     if (wo && !wo->empty() && wo->width == outW && wo->originY + wo->height <= outH)
       dawcast::blendOverlay(impl->canvas.data(), impl->canvasStride, *wo);
   }
+
+  // 4c) brand kit: lower third
+  if (st.brandLayer)
+    st.brandLayer(impl->canvas.data(), impl->canvasStride, outW, outH, t);
 
   // 5) title card over the first seconds (fades out over its last 0.4 s)
   if (st.titleOverlay && t < st.titleSeconds && dawcast::overlayFits(*st.titleOverlay, outW, outH)) {
@@ -840,7 +969,7 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
               (AVPixelFormat)impl->videoFrame->format);
 
   // PTS from the real capture timestamp (VFR-safe, no drift).
-  impl->videoFrame->pts = static_cast<int64_t>(std::round(t * impl->settings.fps));
+  impl->videoFrame->pts = static_cast<int64_t>(std::round(t * impl->settings.fps)) + impl->introFrames;
   if (impl->videoFrame->pts <= impl->maxVideoPts)
     return; // two captures landed on the same output frame
   impl->maxVideoPts = impl->videoFrame->pts;
@@ -893,6 +1022,12 @@ void FFmpegMuxer::beginFadeOut(double hostSeconds, double durationSeconds) {
 }
 
 std::vector<float> FFmpegMuxer::getLastEnergyLog() const { return impl->lastEnergy; }
+
+void FFmpegMuxer::noteClick(double hostSeconds) {
+  if (!impl->opened || impl->followTargetX < 0.0 || impl->clicks.size() > 64)
+    return;
+  impl->clicks.push_back({hostSeconds, impl->followTargetX, impl->followTargetY});
+}
 
 void FFmpegMuxer::setFollowTarget(double x, double y, double pixelsPerPoint) {
   impl->followTargetX = juce::jlimit(0.0, 1.0, x);
@@ -1105,6 +1240,32 @@ void FFmpegMuxer::writeAudioSamples(const juce::AudioBuffer<float> &buffer,
     impl->audioDropSamples -= n;
     if (impl->audioDropSamples > 0)
       return;
+  }
+  if (!impl->introLeadDone) {
+    // The intro card plays first: put its length (plus any gap before the
+    // first sample) of silence ahead of everything queued, so the track starts at 0.
+    impl->introLeadDone = true;
+    const int queued = av_audio_fifo_size(impl->audioFifo);
+    AVAudioFifo *re = av_audio_fifo_alloc(impl->audioCtx->sample_fmt, impl->audioCtx->ch_layout.nb_channels,
+                                          juce::jmax(1, queued + (int)(impl->introSamples + impl->audioStartSamples)));
+    if (re != nullptr) {
+      fifoWriteSilence(re, impl->audioCtx, impl->introSamples + impl->audioStartSamples);
+      if (queued > 0) {
+        uint8_t **tmp = nullptr;
+        if (av_samples_alloc_array_and_samples(&tmp, nullptr, impl->audioCtx->ch_layout.nb_channels, queued,
+                                               impl->audioCtx->sample_fmt, 0) >= 0) {
+          av_audio_fifo_read(impl->audioFifo, reinterpret_cast<void **>(tmp), queued);
+          av_audio_fifo_write(re, reinterpret_cast<void **>(tmp), queued);
+          av_freep(&tmp[0]);
+          av_freep(&tmp);
+        }
+      }
+      av_audio_fifo_free(impl->audioFifo);
+      impl->audioFifo = re;
+      impl->audioStartSamples = 0;
+    } else {
+      impl->audioStartSamples += impl->introSamples; // fallback: a gap instead of silence
+    }
   }
 
   // FIFO に frame_size 分たまったらエンコード

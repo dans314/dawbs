@@ -105,6 +105,7 @@ target_sources(DawCastRecorder
         Source/Recorder/RecorderApp.cpp
         Source/Recorder/ScreenRecorder.mm
         Source/Recorder/CameraRecorder.mm
+        Source/Recorder/CameraBackground.mm
         Source/Recorder/RegionSelectorWindow.mm
         Source/Recorder/RecordingBorderWindow.mm
         Source/Recorder/AudioReceiver.cpp
@@ -145,6 +146,8 @@ set_source_files_properties(Source/Recorder/ScreenRecorder.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_source_files_properties(Source/Recorder/CameraRecorder.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(Source/Recorder/CameraBackground.mm
+    PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_source_files_properties(Source/Recorder/SessionDetect.mm
     PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_source_files_properties(Source/Recorder/RegionSelectorWindow.mm
@@ -159,6 +162,8 @@ target_link_libraries(DawCastRecorder
         "-framework Carbon"
         "-framework VideoToolbox"
         "-framework AVFoundation"
+        "-framework Vision"
+        "-framework CoreImage"
         "-framework CoreMedia"
         "-framework CoreVideo"
         "-framework Metal"

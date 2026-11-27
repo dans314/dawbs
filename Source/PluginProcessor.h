@@ -72,12 +72,16 @@ public:
   dawcast::QuickEdits getQuickEdits() const { return quickEdits; }
   void setQuickEdits(const dawcast::QuickEdits &q) {
     const bool keysChanged = q.hotkeys != quickEdits.hotkeys;
+    const bool camBgChanged = q.camBg != quickEdits.camBg || q.camBgImage != quickEdits.camBgImage ||
+                              q.camBgColour != quickEdits.camBgColour;
     quickEdits = q;
     micSourceRt.store(q.micSource); // the audio thread reads these, not quickEdits
     duckDbRt.store(dawcast::duckDbFor(q.micDuck));
     micGainRt.store(q.micGainDb);
     if (keysChanged)
       sendHotkeys();
+    if (camBgChanged)
+      syncPreview(); // the recorder applies the camera background to the preview too
   }
   // ── Input level for the recording (the DAW's own output is untouched) ──
   float getInputGainDb() const noexcept { return inputGainDb.load(); }
@@ -104,7 +108,7 @@ public:
   bool isHostPlaying() const noexcept { return hostPlaying.load(); }
   int getHostBeatsPerBar() const noexcept { return hostBeatsPerBar.load(); }
   /** Copies the latest `n` mono samples (oldest first) for the visualizer. */
-  void copyPreviewAudio(float *dest, int n) const noexcept;
+  void copyPreviewAudio(float *dest, int n, float *side = nullptr) const noexcept;
 
   bool isRecording() const noexcept { return recordingActive.load(); }
 
@@ -380,7 +384,7 @@ private:
   std::atomic<double> hostBpm{0.0}, hostBeat{0.0};
   std::atomic<bool> hostPlaying{false}, lastHostPlaying{false};
   std::atomic<int> hostBeatsPerBar{4};
-  std::array<float, 8192> previewAudio{};
+  std::array<float, 8192> previewAudio{}, previewSide{}; // mid + side (L-R)/2 for the vectorscope
   std::atomic<int> previewWrite{0};
   void handleAsyncUpdate() override; // DAW play / stop → auto record
   int pipCorner{1};

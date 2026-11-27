@@ -660,6 +660,11 @@ void FramePreview::paint(juce::Graphics &g) {
     const juce::Rectangle<float> pr(frame.getX() + (float)r.x * sx, frame.getY() + (float)r.y * sx,
                                     (float)r.w * sx, (float)r.h * sx);
     juce::Path shape;
+    if (p.cutout && pipFrame.isValid()) {
+      // Cutout: just the person (the camera's background removed), no frame.
+      const float iw = (float)pipFrame.getWidth(), ih = (float)pipFrame.getHeight();
+      g.drawImage(pipFrame, coverAspect(pr, iw, ih));
+    } else {
     if (p.circle)
       shape.addEllipse(pr);
     else
@@ -682,6 +687,7 @@ void FramePreview::paint(juce::Graphics &g) {
     }
     g.setColour(colours::haint);
     g.strokePath(shape, juce::PathStrokeType(juce::jmax(1.0f, (float)outW * 0.004f * sx)));
+    }
   }
 
   // Watermark + caption (the recorder's own renderers) change rarely but are
@@ -743,6 +749,24 @@ void FramePreview::paint(juce::Graphics &g) {
       g.drawEllipse(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f, juce::jmax(1.2f, rad * 0.14f));
     }
   }
+  // Click ripple (EXTRA > CLICKS), around the mouse like the recorder draws it.
+  if (rippleAge >= 0.0 && cursorKnown && fill) {
+    const auto r = dawcast::cropRectFor(source.isValid() ? source.getWidth() : 16, source.isValid() ? source.getHeight() : 9,
+                                        outW, outH, crop);
+    const double sw = source.isValid() ? source.getWidth() : 16, sh = source.isValid() ? source.getHeight() : 9;
+    const double px = (cursorX * sw - r.x) / juce::jmax(1.0, (double)r.w), py = (cursorY * sh - r.y) / juce::jmax(1.0, (double)r.h);
+    const float ppp = (float)(cursorPxPerPt * frame.getWidth() / juce::jmax(1.0, (double)r.w));
+    dawcast::brand::drawRipple(g, frame.getX() + (float)px * frame.getWidth(), frame.getY() + (float)py * frame.getHeight(),
+                               14.0f * ppp, rippleAge, juce::Colours::white);
+  }
+  // Brand kit: lower third (shown while not previewing a card).
+  if (showLowerThird && cardMode == 0)
+    dawcast::brand::drawLowerThird(g, frame, outW, outH, kit, zone, 1.0f);
+  if (cardMode == 1)
+    dawcast::brand::drawIntroCard(g, frame, outW, outH, kit, kitLogo, cardTime);
+  else if (cardMode == 2)
+    dawcast::brand::drawEndCard(g, frame, outW, outH, kit, kitLogo, cardTime);
+
   // While dragging: outline what's being moved.
   if (dragWhat != DragWhat::None) {
     const auto b = boxFor(dragWhat);

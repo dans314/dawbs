@@ -274,6 +274,35 @@ inline void drawCursorRing(uint8_t *canvas, int stride, int w, int h, double cx,
   }
 }
 
+/** Click ripple (EXTRA > CLICKS): an expanding ring that fades over kRippleSeconds.
+ *  Same shape as dawcast::brand::drawRipple (the plugin preview). */
+constexpr double kRippleSeconds = 0.45, kRippleRadiusPt = 14.0;
+inline void drawRippleRing(uint8_t *canvas, int stride, int w, int h, double cx, double cy,
+                           double radius, double age, const uint8_t bgr[3]) {
+  const double p = age / kRippleSeconds;
+  if (p < 0.0 || p > 1.0 || canvas == nullptr)
+    return;
+  const double e = std::clamp(p, 0.0, 1.0), ease = e * e * (3.0 - 2.0 * e);
+  const double r = std::max(2.0, radius * (0.5 + 1.6 * ease));
+  const double thick = std::max(1.5, radius * 0.18 * (1.0 - 0.5 * p));
+  const double alpha = 1.0 - p;
+  const int x0 = std::max(0, (int)(cx - r - thick - 1)), x1 = std::min(w - 1, (int)(cx + r + thick + 1));
+  const int y0 = std::max(0, (int)(cy - r - thick - 1)), y1 = std::min(h - 1, (int)(cy + r + thick + 1));
+  for (int y = y0; y <= y1; ++y) {
+    uint8_t *row = canvas + (size_t)y * (size_t)stride;
+    for (int x = x0; x <= x1; ++x) {
+      const double dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = std::sqrt(dx * dx + dy * dy);
+      const double a = std::clamp(thick * 0.5 - std::abs(d - r) + 0.5, 0.0, 1.0) * alpha;
+      if (a <= 0.0)
+        continue;
+      uint8_t *px = row + (size_t)x * 4;
+      const int ai = (int)(a * 256.0);
+      for (int c = 0; c < 3; ++c)
+        px[c] = (uint8_t)(px[c] + (((bgr[c] - px[c]) * ai) >> 8));
+    }
+  }
+}
+
 /** An overlay (full canvas or a band of rows) that belongs on a w x h canvas. */
 inline bool overlayFits(const Overlay &o, int w, int h) {
   return !o.empty() && o.width == w && o.originY >= 0 && o.originY + o.height <= h;
@@ -311,6 +340,8 @@ struct PipSettings {
   int corner = 0;        ///< 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
   double size = 0.30;    ///< bubble width as a fraction of the canvas width
   bool circle = true;    ///< circle, or rounded rectangle
+  bool cutout = false;   ///< just the person (camera with its background removed): no shape, no border
+  bool srcAlpha = false; ///< the bubble image carries alpha (camera background removed)
   double aspect = 0.75;  ///< rounded box height / width (camera 4:3, screens 10:16)
   bool fit = false;      ///< show the whole source (letterboxed) instead of cropping
   int layout = 0;        ///< 0 bubble, 1 split (main + overlay side by side / stacked)
@@ -404,12 +435,14 @@ struct PipMask {
   bool circle = true;
   float ringPx = 0.0f;
   std::vector<uint8_t> coverage, ring; ///< 0..255 per pixel
-  bool matches(int W, int H, bool c, float r) const {
-    return w == W && h == H && circle == c && std::abs(ringPx - r) < 0.01f;
+  bool cutout = false; ///< no shape: every pixel covered, no ring (the camera's own alpha shapes it)
+  bool matches(int W, int H, bool c, float r, bool cut = false) const {
+    return w == W && h == H && circle == c && std::abs(ringPx - r) < 0.01f && cutout == cut;
   }
 };
 
-inline void buildPipMask(PipMask &m, int w, int h, bool circle, float ringPx) {
+inline void buildPipMask(PipMask &m, int w, int h, bool circle, float ringPx, bool cutout = false) {
+  m.cutout = cutout;
   m.w = w;
   m.h = h;
   m.circle = circle;
@@ -430,15 +463,21 @@ inline void buildPipMask(PipMask &m, int w, int h, bool circle, float ringPx) {
         inside = radius - std::sqrt(qx * qx + qy * qy);
       }
       const size_t i = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+      if (cutout) {
+        m.coverage[i] = 255;
+        continue;
+      }
       m.coverage[i] = static_cast<uint8_t>(std::lround(std::clamp(inside + 0.5f, 0.0f, 1.0f) * 255.0f));
       m.ring[i] = static_cast<uint8_t>(std::lround(std::clamp(ringPx - inside + 0.5f, 0.0f, 1.0f) * 255.0f));
     }
 }
 
-/** Blend the bubble using a prepared mask (fast path, every frame). */
+/** Blend the bubble using a prepared mask (fast path, every frame).
+ *  `srcAlpha`: the bubble image has its own (premultiplied) alpha, e.g. the
+ *  camera with its background removed: the screen shows through there. */
 inline void blendPipMasked(uint8_t *canvas, int canvasStride, int canvasW, int canvasH,
                            const uint8_t *pip, int pipStride, const Rect &dst,
-                           const PipMask &m, const uint8_t ringBGR[3]) {
+                           const PipMask &m, const uint8_t ringBGR[3], bool srcAlpha = false) {
   if (canvas == nullptr || pip == nullptr || dst.w != m.w || dst.h != m.h)
     return;
   for (int y = 0; y < dst.h; ++y) {
@@ -457,6 +496,15 @@ inline void blendPipMasked(uint8_t *canvas, int canvasStride, int canvasW, int c
       const unsigned r = rng[x];
       uint8_t *d = out + static_cast<size_t>(ox) * 4;
       const uint8_t *s = src + static_cast<size_t>(x) * 4;
+      if (srcAlpha) { // premultiplied source: d = s*cov + d*(1 - sa*cov), then the ring on top
+        const unsigned sa = (s[3] * a + 127u) / 255u;
+        for (int c = 0; c < 3; ++c) {
+          unsigned v = (s[c] * a + 127u) / 255u + (d[c] * (255u - sa) + 127u) / 255u;
+          v = std::min(255u, v);
+          d[c] = static_cast<uint8_t>((v * (255u - r) + ringBGR[c] * r + 127u) / 255u);
+        }
+        continue;
+      }
       for (int c = 0; c < 3; ++c) {
         const unsigned pix = (s[c] * (255u - r) + ringBGR[c] * r + 127u) / 255u;
         d[c] = static_cast<uint8_t>((d[c] * (255u - a) + pix * a + 127u) / 255u);

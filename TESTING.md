@@ -1,4 +1,26 @@
-# DawBS v0.5.15 — test list
+# DawBS v0.6.0 — test list
+
+## New in v0.6.0: check first
+
+The EXTRA page (4th tab) and four new visuals. Most of this was built and tested on Linux; the macOS parts (camera background, click polling, voice file) are untested until your Mac build.
+
+1. **CLICKS → Ripples.** Record a take and click around. A white ring should grow and fade where each click lands (0.45 s), in Focus, Follow and Fit. No permission prompt should appear.
+2. **CAMERA BG** (turn on the camera bubble first).
+   1. **Blur:** you stay sharp, the room goes soft, in the output preview and the take.
+   2. **Remove:** the room disappears and the screen shows through the bubble.
+   3. **Layers → SHAPE → Cutout:** just you, no circle or ring. Picking Cutout switches CAMERA BG to Remove.
+   4. **Replace:** try a swatch colour, then IMAGE with a photo.
+   5. If you have CAMERA FILE / COLLECT ALL on, the camera's own file should still show the plain room.
+   6. If it's slow or glitchy, note your Mac model and send recorder.log.
+3. **BRAND KIT.**
+   1. Click NO KIT → New kit… Fill in name, tagline, @handle and socials. LOGO → *Use my MARK logo* or *Add a logo* (try a transparent PNG). Save.
+   2. **Preview intro + end card** plays both in the output preview.
+   3. Record about 10 s with LOWER THIRD, INTRO and END CARD on. The file should start with the 1.6 s intro (silent), then the take, with the lower third sliding in at 1 s and leaving at 7 s, then the 4 s end card (silent).
+   4. Check the sound is in sync with the picture after the intro.
+   5. Quit and reopen: the kit is still there, in a new project too.
+4. **COLLECT ALL.** Off by default. Apply **Long cook-up session**: it turns on. Record with the camera bubble and MIC from an audio input. Next to the take you should get `- FULL SCREEN.mp4`, `- CAMERA.mp4`, `- VOICE.wav` and `- MOUSE.json`.
+5. **New visuals** (Layers → VISUAL): Terrain, Vectorscope, Vinyl, Colour glow. Check each moves with the music. Vectorscope: a mono track is a vertical line, a wide pad spreads it out.
+6. **Presets with Collect All:** YouTube tutorial, Long cook-up session, Mixing walkthrough + face cam, Tutorial / bug report. Hover them: the list says "Collect all: on".
 
 ## New in v0.5.15: check first
 

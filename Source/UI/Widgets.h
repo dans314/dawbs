@@ -1,6 +1,7 @@
 #pragma once
 // Widgets.h — controls for the DawCast panel UI.
 
+#include "../Brand.h"
 #include "../Caption.h"
 #include "../Recorder/Compositor.h"
 #include "../Recorder/Effects.h"
@@ -131,12 +132,21 @@ public:
   void setReactive(const dawcast::ReactiveFx &f) { fx = f; repaint(); }
   /** Dragged layers snap their centre to a 12 x 12 grid (thirds, quarters, middle). */
   void setSnap(bool s) { snapLayers = s; }
+  /** Brand kit: lower third (shown so you can see it), and a card preview
+   *  (1 intro / 2 end card) `cardT` seconds in. */
+  void setBrand(const dawcast::BrandKit &k, const juce::Image &logo, bool lowerThird, int card = 0,
+                double cardT = 0.0) {
+    kit = k; kitLogo = logo; showLowerThird = lowerThird; cardMode = card; cardTime = cardT; repaint();
+  }
+  /** Click ripple at the mouse, `age` seconds after the click (< 0 = none). */
+  void setRipple(double age) { if (age != rippleAge) { rippleAge = age; repaint(); } }
   /** Follow + highlight: where the mouse is, as a fraction of the (cropped) source. */
   /** `pxPerPt`: source-image pixels per screen point (sizes the ring like the arrow). */
-  void setCursor(bool show, double fx, double fy, double pxPerPt = 1.0) {
-    if (show != cursorShown || std::abs(fx - cursorX) > 1e-4 || std::abs(fy - cursorY) > 1e-4 ||
-        std::abs(pxPerPt - cursorPxPerPt) > 1e-3) {
-      cursorShown = show; cursorX = fx; cursorY = fy; cursorPxPerPt = pxPerPt; repaint();
+  void setCursor(bool show, double fx, double fy, double pxPerPt = 1.0, bool known = false) {
+    known = known || show; // position known (click ripples) even without the highlight ring
+    if (show != cursorShown || known != cursorKnown || std::abs(fx - cursorX) > 1e-4 ||
+        std::abs(fy - cursorY) > 1e-4 || std::abs(pxPerPt - cursorPxPerPt) > 1e-3) {
+      cursorShown = show; cursorKnown = known; cursorX = fx; cursorY = fy; cursorPxPerPt = pxPerPt; repaint();
     }
   }
   /** App template: safe area for text / bubble + the app's UI drawn as guides. */
@@ -174,6 +184,11 @@ private:
   dawcast::ReactiveFx fx;
   bool snapLayers = false, cursorShown = false;
   double cursorX = 0.5, cursorY = 0.5, cursorPxPerPt = 1.0;
+  dawcast::BrandKit kit;
+  juce::Image kitLogo;
+  bool showLowerThird = false, cursorKnown = false;
+  int cardMode = 0;
+  double cardTime = 0.0, rippleAge = -1.0;
   juce::Image baseCache, comp, textCache; ///< cached screen picture, scratch, text layer
   juce::String baseCacheKey, textCacheKey;
   juce::uint64 sourceSerial = 0, wmLogoSerial = 0;

@@ -42,6 +42,7 @@ public:
     /** Fill only: move the focus box after the mouse (see setFollowTarget). */
     bool followMouse = false;
     bool cursorHighlight = false; ///< Follow: a ring around the mouse
+    bool clickRipples = false;    ///< EXTRA > CLICKS: a ring where you click (see noteClick)
     double followEase = 0.09, followDeadZone = 0.2; ///< speed (see dawcast::followParams)
     /** Optional full-canvas overlay (caption text), burned into every frame.
      *  Must be width x height; ignored otherwise. */
@@ -60,6 +61,14 @@ public:
     /** Word pop: [k] = the caption with its first k+1 words (band overlays);
      *  `overlay` then carries only the watermark. */
     std::vector<std::shared_ptr<const dawcast::Overlay>> wordOverlays;
+
+    /** EXTRA > BRAND KIT. `brandLayer` draws over each frame (lower third) at
+     *  `takeSeconds` into the take. `introCard` / `endCard` draw a full card at
+     *  `t` seconds into it: the intro plays before the take (silent), the end
+     *  card after it (silent). */
+    std::function<void(uint8_t *canvas, int stride, int w, int h, double takeSeconds)> brandLayer;
+    std::function<void(uint8_t *canvas, int stride, int w, int h, double t)> introCard, endCard;
+    double introSeconds = 0.0, endSeconds = 0.0;
 
     /** Full-canvas title card shown for the first `titleSeconds`. */
     std::shared_ptr<const dawcast::Overlay> titleOverlay;
@@ -93,6 +102,9 @@ public:
    *  Settings::followMouse is on; call before each writeVideoFrame. */
   /** `pixelsPerPoint`: capture pixels per screen point (sizes the mouse highlight). */
   void setFollowTarget(double x, double y, double pixelsPerPoint = 0.0);
+  /** A mouse click at host time `hostSeconds`, where the cursor is now (see
+   *  setFollowTarget): drawn as a ripple when Settings::clickRipples is on. */
+  void noteClick(double hostSeconds);
   /** Follow: the frame is still gliding toward the mouse (needs frames). */
   bool isFollowMoving() const noexcept;
 

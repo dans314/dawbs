@@ -77,7 +77,15 @@ inline void fillRectBlend(uint8_t *canvas, int stride, int cw, int ch, int x, in
 
 // ─── Audio analysis + visualizer ────────────────────────────────
 
-enum VisStyle { kVisOff = 0, kVisBars, kVisWave, kVisPulse, kVisFerro, kVisRing, kVisMirror, kVisSpectro, kNumVisStyles };
+enum VisStyle {
+  kVisOff = 0, kVisBars, kVisWave, kVisPulse, kVisFerro, kVisRing, kVisMirror, kVisSpectro,
+  // added later: keep the numbers above stable (saved sessions store them)
+  kVisScope,   ///< vectorscope: the stereo picture (L/R) as a glowing cloud
+  kVisTerrain, ///< 3D spectrum terrain: the spectrogram as scrolling mountains
+  kVisVinyl,   ///< circular waveform wrapped round a spinning record
+  kVisGlow,    ///< frame-edge glow coloured by the sound (bass red, mids teal, highs white)
+  kNumVisStyles
+};
 
 
 /** What the music is doing at one video frame. */
@@ -98,15 +106,17 @@ struct VisualizerSettings {
 };
 
 /** Pulse lights the whole frame edge: it has no band to place or drag. */
-inline bool visHasArea(int style) { return style != kVisOff && style != kVisPulse; }
+inline bool visHasArea(int style) { return style != kVisOff && style != kVisPulse && style != kVisGlow; }
 
 /** Where the visualizer band sits (top + height in pixels) on a w x h canvas. */
 inline void visualizerArea(const VisualizerSettings &s, int w, int h, int &top, int &areaH) {
   const bool tall = h > w * 3 / 2;
   const float size = std::clamp(s.size, 0.4f, 2.0f);
-  const bool round = s.style == kVisFerro || s.style == kVisRing; // needs a squarer box
+  const bool round = s.style == kVisFerro || s.style == kVisRing || s.style == kVisScope ||
+                     s.style == kVisVinyl; // needs a squarer box
+  const double tallMul = s.style == kVisSpectro ? 1.8 : s.style == kVisTerrain ? 2.3 : 1.0;
   areaH = round ? static_cast<int>(std::lround(std::min(w * (tall ? 0.62 : 0.34), h * (tall ? 0.3 : 0.42)) * size))
-                : static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size * (s.style == kVisSpectro ? 1.8 : 1.0)));
+                : static_cast<int>(std::lround(h * (tall ? 0.09 : 0.14) * size * tallMul));
   areaH = std::min(areaH, h);
   if (s.customY >= 0.0f)
     top = std::clamp(static_cast<int>(std::lround(s.customY * h)) - areaH / 2, 0, std::max(0, h - areaH));
@@ -136,9 +146,15 @@ public:
   const VisualizerSettings &getSettings() const { return settings; }
 
   /** Feed the most recent `n` mono samples (latest last), once per frame. */
-  void analyse(const float *mono, int n, double frameSeconds = 1.0 / 60.0) {
+  void analyse(const float *mono, int n, double frameSeconds = 1.0 / 60.0, const float *side = nullptr) {
     if (n <= 0 || mono == nullptr)
       return;
+    // Vectorscope points: the last kScope (mid, side) pairs. No side = mono = a vertical line.
+    for (int i = 0; i < kScope; ++i) {
+      const int idx = std::clamp(n - kScope + i, 0, n - 1);
+      scopeMid[static_cast<size_t>(i)] = mono[idx];
+      scopeSide[static_cast<size_t>(i)] = side != nullptr ? side[idx] : 0.0f;
+    }
     frameSeconds = std::clamp(frameSeconds, 0.001, 0.2);
     // Waveform snapshot (last ~43 ms)
     const int waveN = std::min(n, 1024);
@@ -228,6 +244,14 @@ public:
         dropEnv *= static_cast<float>(std::pow(0.015, frameSeconds));
       }
     }
+    { // energy in three ranges for the coloured glow
+      auto avg = [this](int a, int b) { float t = 0; for (int i = a; i < b; ++i) t += raw[static_cast<size_t>(i)]; return t / (b - a); };
+      const float k = 1.0f - static_cast<float>(std::pow(0.01, frameSeconds));
+      lowE += (avg(0, 8) - lowE) * k;
+      midE += (avg(8, 22) - midE) * k;
+      highE += (avg(22, kBands) - highE) * k;
+    }
+    spin += dt0(frameSeconds) * (0.9f + 0.6f * level); // record turns ~ a revolution every 5 s
     // Spectrogram history: one row per analysed frame, newest first.
     specHead = (specHead + kSpecRows - 1) % kSpecRows;
     for (int b = 0; b < kBands; ++b)
@@ -250,6 +274,8 @@ public:
     blob += ((0.35f + 0.65f * level) - blob) * (1.0f - static_cast<float>(std::pow(0.02, frameSeconds)));
     phase += dt * (0.4f + level);
   }
+
+  static float dt0(double s) { return static_cast<float>(s); }
 
   bool kickDetected() const { return kickNow; }
   ReactiveFrame reactive() const { return {kickEnv, dropEnv, bass, level, hitCount}; }
@@ -350,12 +376,19 @@ public:
       break;
     }
     case kVisFerro: renderFerro(canvas, stride, w, h, top, areaH, col); break;
+    case kVisScope: renderScope(canvas, stride, w, h, top, areaH, col); break;
+    case kVisTerrain: renderTerrain(canvas, stride, w, h, top, areaH, margin, col); break;
+    case kVisVinyl: renderVinyl(canvas, stride, w, h, top, areaH, col); break;
+    case kVisGlow: renderGlow(canvas, stride, w, h, size); break;
     default: break;
     }
   }
 
 private:
   static constexpr int kWave = 160;
+  static constexpr int kScope = 1024;
+  std::array<float, kScope> scopeMid{}, scopeSide{};
+  float lowE = 0.0f, midE = 0.0f, highE = 0.0f, spin = 0.0f;
   VisualizerSettings settings;
   double sampleRate = 48000.0;
   std::vector<float> window;
@@ -432,6 +465,160 @@ private:
         if (a > 0.0f)
           blendPixel(row + static_cast<size_t>(x) * 4, col, a);
       }
+    }
+  }
+
+  /** A soft round dot (used to draw lines and point clouds). */
+  static void dot(uint8_t *canvas, int stride, int w, int h, float x, float y, float r, const uint8_t col[3], float a) {
+    const int x0 = std::max(0, static_cast<int>(x - r - 1)), x1 = std::min(w, static_cast<int>(x + r + 2));
+    const int y0 = std::max(0, static_cast<int>(y - r - 1)), y1 = std::min(h, static_cast<int>(y + r + 2));
+    for (int yy = y0; yy < y1; ++yy) {
+      uint8_t *row = canvas + static_cast<size_t>(yy) * static_cast<size_t>(stride);
+      for (int xx = x0; xx < x1; ++xx) {
+        const float dx = xx + 0.5f - x, dy = yy + 0.5f - y;
+        const float d = std::sqrt(dx * dx + dy * dy);
+        const float k = std::clamp(r + 0.5f - d, 0.0f, 1.0f);
+        if (k > 0.0f)
+          blendPixel(row + static_cast<size_t>(xx) * 4, col, a * k);
+      }
+    }
+  }
+  static void line(uint8_t *canvas, int stride, int w, int h, float x0, float y0, float x1, float y1, float r,
+                   const uint8_t col[3], float a) {
+    const int steps = std::max(1, static_cast<int>(std::hypot(x1 - x0, y1 - y0) / std::max(0.75f, r * 0.9f)));
+    for (int i = 0; i <= steps; ++i) {
+      const float t = static_cast<float>(i) / steps;
+      dot(canvas, stride, w, h, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r, col, a);
+    }
+  }
+
+  /** Vectorscope / goniometer: mid up, side across. Mono = a vertical line; wide = a broad cloud. */
+  void renderScope(uint8_t *canvas, int stride, int w, int h, int top, int areaH, const uint8_t col[3]) const {
+    const float cx = w * 0.5f, cy = top + areaH * 0.5f, R = areaH * 0.48f;
+    const float gt = std::max(1.0f, R * 0.006f);
+    const uint8_t black[3] = {10, 12, 14};
+    dot(canvas, stride, w, h, cx, cy, R * 1.04f, black, 0.6f); // backdrop so it reads over a busy screen
+    for (int k = 0; k < 96; ++k) { // faint guide circle
+      const float a0 = k * 6.2831853f / 96, a1 = (k + 1) * 6.2831853f / 96;
+      line(canvas, stride, w, h, cx + R * std::cos(a0), cy + R * std::sin(a0), cx + R * std::cos(a1), cy + R * std::sin(a1), gt, col, 0.22f);
+    }
+    const float d = R * 0.7071f; // L and R axes (diagonals) + the mono axis
+    line(canvas, stride, w, h, cx - d, cy - d, cx + d, cy + d, gt, col, 0.16f);
+    line(canvas, stride, w, h, cx + d, cy - d, cx - d, cy + d, gt, col, 0.16f);
+    line(canvas, stride, w, h, cx, cy - R, cx, cy + R, gt, col, 0.12f);
+    // auto gain so quiet mixes still fill the scope
+    float pk = 0.05f;
+    for (int i = 0; i < kScope; ++i)
+      pk = std::max(pk, std::max(std::abs(scopeMid[static_cast<size_t>(i)]), std::abs(scopeSide[static_cast<size_t>(i)])));
+    const float g = R * 0.92f / pk;
+    const float pr = std::max(1.2f, R * 0.016f);
+    for (int i = 0; i < kScope; i += 2) {
+      const float age = static_cast<float>(i) / kScope; // newest brightest
+      const float x = cx + std::clamp(scopeSide[static_cast<size_t>(i)] * g, -R, R);
+      const float y = cy - std::clamp(scopeMid[static_cast<size_t>(i)] * g, -R, R);
+      dot(canvas, stride, w, h, x, y, pr, col, 0.18f + 0.55f * age);
+    }
+  }
+
+  /** 3D terrain: spectrogram rows as ridges marching back into the distance, newest in front. */
+  void renderTerrain(uint8_t *canvas, int stride, int w, int h, int top, int areaH, int margin, const uint8_t col[3]) const {
+    constexpr int rows = 24; // every other history row
+    const uint8_t shade[3] = {static_cast<uint8_t>(col[0] / 9), static_cast<uint8_t>(col[1] / 9), static_cast<uint8_t>(col[2] / 9)};
+    const float baseY = static_cast<float>(top + areaH), horizon = top + areaH * 0.30f;
+    const float lt = std::max(1.2f, areaH * 0.006f);
+    for (int r = rows - 1; r >= 0; --r) { // back to front so nearer ridges cover farther ones
+      const float z = static_cast<float>(r) / rows;                  // 0 front, 1 back
+      const float persp = 1.0f / (1.0f + 2.2f * z);
+      const float y0 = horizon + (baseY - horizon) * persp;           // this ridge's floor
+      const float halfW = (w * 0.5f - margin) * (0.45f + 0.55f * persp);
+      const float amp = areaH * 0.55f * persp;
+      const float *row = &spec[static_cast<size_t>((specHead + r * 2) % kSpecRows) * kBands];
+      float px = 0, py = 0;
+      for (int c = 0; c < kBands * 2; ++c) { // lows left, highs right (half-band steps)
+        const float fb = c * 0.5f;
+        const int b = std::min(kBands - 2, static_cast<int>(fb));
+        const float v = row[b] + (row[b + 1] - row[b]) * (fb - b);
+        const float x = w * 0.5f - halfW + (2.0f * halfW) * c / (kBands * 2 - 1);
+        const float y = y0 - amp * std::pow(std::max(0.0f, v), 1.4f);
+        if (c > 0) { // occlude what's behind, then the lit ridge line
+          const int xa = static_cast<int>(px), xb = static_cast<int>(x);
+          for (int xx = xa; xx <= xb; ++xx) {
+            const float t = xb > xa ? static_cast<float>(xx - xa) / (xb - xa) : 0.0f;
+            const int yt = static_cast<int>(py + (y - py) * t);
+            fillRectBlend(canvas, stride, w, h, xx, yt, 1, static_cast<int>(y0) - yt + 1, shade, 0.82f);
+          }
+          line(canvas, stride, w, h, px, py, x, y, lt * (0.6f + 0.6f * persp), col, 0.25f + 0.7f * (1.0f - z));
+        }
+        px = x; py = y;
+      }
+    }
+  }
+
+  /** Circular waveform round a spinning record. */
+  void renderVinyl(uint8_t *canvas, int stride, int w, int h, int top, int areaH, const uint8_t col[3]) const {
+    const float cx = w * 0.5f, cy = top + areaH * 0.5f, R = areaH * 0.47f;
+    const uint8_t black[3] = {14, 14, 16};
+    const int x0 = std::max(0, static_cast<int>(cx - R)), x1 = std::min(w, static_cast<int>(cx + R) + 1);
+    const int y0 = std::max(0, static_cast<int>(cy - R)), y1 = std::min(h, static_cast<int>(cy + R) + 1);
+    const float labelR = R * 0.30f;
+    for (int y = y0; y < y1; ++y) { // disc, grooves, label
+      uint8_t *rowp = canvas + static_cast<size_t>(y) * static_cast<size_t>(stride);
+      for (int x = x0; x < x1; ++x) {
+        const float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = std::sqrt(dx * dx + dy * dy);
+        if (d > R + 0.5f)
+          continue;
+        const float edge = std::clamp(R + 0.5f - d, 0.0f, 1.0f);
+        uint8_t *px = rowp + static_cast<size_t>(x) * 4;
+        if (d < labelR) {
+          blendPixel(px, col, 0.92f * edge);
+          if (d < R * 0.025f)
+            blendPixel(px, black, 1.0f); // spindle hole
+          continue;
+        }
+        blendPixel(px, black, 0.9f * edge);
+        const float groove = std::fmod(d, std::max(2.0f, R * 0.035f)) / std::max(2.0f, R * 0.035f);
+        if (groove < 0.18f)
+          blendPixel(px, col, 0.07f);
+        const float ang = fastAtan2(dy, dx) - spin * 6.2831853f / 5.0f; // a moving sheen
+        const float c1 = std::cos(ang), c2 = c1 * c1, c4 = c2 * c2, c8 = c4 * c4;
+        const float sheen = c8 * c8 * c8; // |cos|^24 without pow()
+        if (sheen > 0.02f)
+          blendPixel(px, col, 0.16f * sheen);
+      }
+    }
+    const float baseR = R * 0.66f, amp = R * 0.30f; // the waveform, wrapped and turning with the record
+    const float lt = std::max(1.2f, R * 0.012f);
+    float prevX = 0, prevY = 0;
+    for (int i = 0; i <= kWave; ++i) {
+      const float v = std::clamp(wave[static_cast<size_t>(i % kWave)] * 1.8f, -1.0f, 1.0f);
+      const float a = static_cast<float>(i) / kWave * 6.2831853f + spin * 6.2831853f / 5.0f;
+      const float r = baseR + amp * v;
+      const float x = cx + r * std::cos(a), y = cy + r * std::sin(a);
+      if (i > 0)
+        line(canvas, stride, w, h, prevX, prevY, x, y, lt, col, 0.95f);
+      prevX = x; prevY = y;
+    }
+  }
+
+  /** Frame-edge glow tinted by where the energy is: bass red, mids teal, highs white. */
+  void renderGlow(uint8_t *canvas, int stride, int w, int h, float size) const {
+    // cubed so the strongest range wins the colour instead of everything averaging to grey
+    const float lo = lowE * lowE * lowE, mi = midE * midE * midE, hi = 1.4f * highE * highE * highE, tot = lo + mi + hi + 1e-5f;
+    const float rgb[3][3] = {{255, 60, 70}, {80, 210, 200}, {255, 255, 255}};
+    float c[3];
+    for (int k = 0; k < 3; ++k)
+      c[k] = (rgb[0][k] * lo + rgb[1][k] * mi + rgb[2][k] * hi) / tot;
+    const uint8_t bgr[3] = {static_cast<uint8_t>(c[2]), static_cast<uint8_t>(c[1]), static_cast<uint8_t>(c[0])};
+    const float glow = std::clamp(0.3f + 0.6f * level + 0.5f * hit, 0.0f, 1.0f);
+    const int maxT = std::max(4, static_cast<int>(std::lround(std::min(w, h) * 0.08 * size * (0.35f + 0.65f * glow))));
+    constexpr int layers = 10;
+    for (int k = 0; k < layers; ++k) {
+      const int t0 = maxT * k / layers, t1 = maxT * (k + 1) / layers, t = std::max(1, t1 - t0);
+      const float a = glow * (1.0f - static_cast<float>(k) / layers) * 0.7f;
+      fillRectBlend(canvas, stride, w, h, t0, t0, w - 2 * t0, t, bgr, a);
+      fillRectBlend(canvas, stride, w, h, t0, h - t1, w - 2 * t0, t, bgr, a);
+      fillRectBlend(canvas, stride, w, h, t0, t1, t, h - t1 - t1, bgr, a);
+      fillRectBlend(canvas, stride, w, h, w - t1, t1, t, h - t1 - t1, bgr, a);
     }
   }
 

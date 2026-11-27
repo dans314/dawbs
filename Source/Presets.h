@@ -23,6 +23,7 @@ struct Preset {
   int visStyle, platform, recPreview;
   bool cameraBubble;     ///< camera bubble on (if a camera is picked); false turns a camera bubble off
   const char *goodFor = ""; ///< shown when you hover the preset
+  bool keepMaster = false;  ///< EXTRA > COLLECT ALL on (long takes + tutorials): keep everything to reframe later
 };
 
 // Format ids (DawCastProcessor::FormatPreset): 1 = 16:9, 3 = 9:16, 4 = 1:1, 5 = 4:5
@@ -47,11 +48,11 @@ inline const std::array<Preset, 17> &presets() {
       {"YouTube tutorial (full screen)",
        "16:9 whole screen (Fit) at 1440p with your camera bubble and a WAV.",
        1, 1440, 2, 1.0, 1, false, false, kCodecH264, kSizeHigh, 60, 0, 1, true, true, 0.0, kVisOff, kYouTube, 0, true,
-       "Long-form tutorials where you talk to camera while showing the whole DAW."},
+       "Long-form tutorials where you talk to camera while showing the whole DAW.", true},
       {"Long cook-up session",
        "16:9 Fit, H.265 Small at 30 fps in crash-safe MKV; trims the silence and saves FLAC. Preview freezes while recording.",
        1, 1080, 2, 1.0, 1, false, false, kCodecHEVC, kSizeSmall, 30, 1, 2, false, true, 5.0, kVisOff, kYouTube, 1, false,
-       "Recording a whole session in the background: small files, crash-safe, silence trimmed."},
+       "Recording a whole session in the background: small files, crash-safe, silence trimmed.", true},
       {"Plugin / sound design close-up",
        "9:16 tight, slow Follow with mouse highlight and the Ring visual.",
        3, 1080, 1, 0.42, 0, true, false, kCodecHEVC, kSizeHigh, 60, 0, 0, false, false, 0.0, kVisRing, kUniversal, 0, false,
@@ -59,7 +60,7 @@ inline const std::array<Preset, 17> &presets() {
       {"Mixing walkthrough + face cam",
        "16:9 whole screen with your camera bubble; camera also saved on its own, plus a WAV.",
        1, 1080, 2, 1.0, 1, false, false, kCodecH264, kSizeHigh, 60, 0, 1, true, true, 0.0, kVisOff, kYouTube, 0, true,
-       "Explaining mix moves on camera, with the camera saved separately to edit later."},
+       "Explaining mix moves on camera, with the camera saved separately to edit later.", true},
       {"Light mode (older Macs)",
        "9:16 Follow at 720p / 30 fps, Small files, no visual, preview off while recording: the lightest setup.",
        3, 720, 1, 0.6, 0, false, false, kCodecH264, kSizeSmall, 30, 0, 0, false, false, 0.0, kVisOff, kUniversal, 2, false,
@@ -72,7 +73,7 @@ inline const std::array<Preset, 17> &presets() {
       {"Tutorial / bug report (max zoom + everything)",
        "16:9 1440p, very tight Follow (30%) with mouse highlight; saves the full screen too, WAV, a trimmed copy and MKV + MP4 at Max quality, in one folder.",
        1, 1440, 1, 0.30, 1, true, true, kCodecH264, kSizeMax, 60, 2, 1, false, true, 5.0, kVisOff, kYouTube, 0, false,
-       "Showing exactly where you click: menus, small knobs, a plugin bug. The zoomed file shows the detail, the full-screen file shows the context, Max keeps small text sharp, MKV survives a crash."},
+       "Showing exactly where you click: menus, small knobs, a plugin bug. The zoomed file shows the detail, the full-screen file shows the context, Max keeps small text sharp, MKV survives a crash.", true},
       {"Beat breakdown 9:16 (Spectrogram)",
        "9:16 Follow at 50% with mouse highlight and a Spectrogram visual, H.265 High 60 fps.",
        3, 1080, 1, 0.50, 1, true, false, kCodecHEVC, kSizeHigh, 60, 0, 0, false, false, 0.0, kVisSpectro, kUniversal, 0, false,

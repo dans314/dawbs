@@ -5,6 +5,7 @@
 #include "../SharedAudio.h"
 #include "AudioReceiver.h"
 #include "CameraRecorder.h"
+#include "CameraBackground.h"
 #include "ClipTools.h"
 #include "EffectsEngine.h"
 #include "MicInput.h"
@@ -63,6 +64,8 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
         effects.pushAudio(chunk, chunkHostTimeSecs); // the visual reacts to the music only
         if (mic != nullptr) { // voice in, track ducked under it
           mic->pull(micBuf.data(), got, sampleRate);
+          if (voiceTap) // COLLECT ALL: the dry voice as its own file
+            voiceTap(micBuf.data(), got, chunkHostTimeSecs);
           ducker.process(chunk.getArrayOfWritePointers(), chunk.getNumChannels(), micBuf.data(), got);
         }
         // Never wait for the video thread here: the shared ring only holds
@@ -106,6 +109,7 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
   double recordingStartSecs; // mach_absolute_time を秒変換した録画開始時刻
   double sampleRate;
   MicInput *mic = nullptr;     // optional voice mic (owned by RecorderApp)
+  std::function<void(const float *, int, double)> voiceTap; // set before startThread()
   dawcast::VoiceDucker ducker;
   std::vector<float> micBuf;
 };
@@ -289,6 +293,7 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   screenRecorder = std::make_unique<ScreenRecorder>();
   previewRecorder = std::make_unique<ScreenRecorder>();
   cameraRecorder = std::make_unique<CameraRecorder>();
+  cameraBg = std::make_unique<CameraBackground>();
   overlayRecorder = std::make_unique<ScreenRecorder>();
   videoSource = std::make_unique<VideoFileSource>();
 
@@ -376,15 +381,21 @@ void RecorderApp::initialise(const juce::String &commandLine) {
   // previews (main preview in camera mode, or the bubble thumbnail).
   cameraRecorder->setFrameCallback([this](CMSampleBufferRef sampleBuffer,
                                           double ts) {
-    CVPixelBufferRef pixbuf = CMSampleBufferGetImageBuffer(sampleBuffer);
-    if (!pixbuf)
+    CVPixelBufferRef raw = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (!raw)
       return;
+    // EXTRA > CAMERA BG: the bubble and the preview get the processed frame;
+    // the camera's own file (and camera-as-main-source) keep the plain one.
+    CVPixelBufferRef processed =
+        recordingFromCamera.load() || previewFromCamera.load() ? nullptr : cameraBg->process(raw);
+    CVPixelBufferRef pixbuf = processed != nullptr ? processed : raw;
     CVPixelBufferLockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
     const auto *data =
         static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(pixbuf));
     const auto stride = static_cast<int>(CVPixelBufferGetBytesPerRow(pixbuf));
     const auto w = static_cast<int>(CVPixelBufferGetWidth(pixbuf));
     const auto h = static_cast<int>(CVPixelBufferGetHeight(pixbuf));
+    const bool hasAlpha = processed != nullptr && cameraBg->mode() == CameraBackground::kRemove;
 
     if (recordingActive.load()) {
       if (recordingFromCamera.load()) {
@@ -392,7 +403,16 @@ void RecorderApp::initialise(const juce::String &commandLine) {
         ffmpegMuxer->writeVideoFrame(data, stride, w, h, ts);
       } else if (recordingOverlayKind.load() == 1) {
         ffmpegMuxer->updatePipFrame(data, stride, w, h); // own lock: screen frames don't wait
-        writeCameraFile(data, stride, w, h, ts);
+        if (processed == nullptr) {
+          writeCameraFile(data, stride, w, h, ts);
+        } else { // the plain camera for the camera file
+          CVPixelBufferLockBaseAddress(raw, kCVPixelBufferLock_ReadOnly);
+          writeCameraFile(static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(raw)),
+                          static_cast<int>(CVPixelBufferGetBytesPerRow(raw)),
+                          static_cast<int>(CVPixelBufferGetWidth(raw)),
+                          static_cast<int>(CVPixelBufferGetHeight(raw)), ts);
+          CVPixelBufferUnlockBaseAddress(raw, kCVPixelBufferLock_ReadOnly);
+        }
       }
     }
 
@@ -405,10 +425,12 @@ void RecorderApp::initialise(const juce::String &commandLine) {
     } else if (previewOverlayKind.load() == 1) {
       if (now - lastPipPreviewMs.load() >= 1000.0 / DawCastPreview::kFps) {
         lastPipPreviewMs = now;
-        sendPreviewFrame(data, stride, w, h, true);
+        sendPreviewFrame(data, stride, w, h, true, hasAlpha);
       }
     }
     CVPixelBufferUnlockBaseAddress(pixbuf, kCVPixelBufferLock_ReadOnly);
+    if (processed != nullptr)
+      CVPixelBufferRelease(processed);
   });
 
   overlayRecorder->setErrorCallback([this](const juce::String &reason) {
@@ -500,7 +522,7 @@ void RecorderApp::writeScreenFrame(void *pixelBuffer, double ts) {
   const auto srcH = static_cast<int>(CVPixelBufferGetHeight(pixbuf));
   {
     juce::ScopedLock sl(muxerLock);
-    if (followMouse.load()) {
+    if (followMouse.load() || clickRipplesOn.load() || (collectAll && recordingActive.load())) {
       double bx = 0, by = 0, bw = 0, bh = 0;
       screenRecorder->getCaptureBounds(bx, by, bw, bh);
       if (bw > 0 && bh > 0) {
@@ -508,9 +530,30 @@ void RecorderApp::writeScreenFrame(void *pixelBuffer, double ts) {
         const CGPoint cursor = CGEventGetLocation(ev);
         CFRelease(ev);
         const double fx = (cursor.x - bx) / bw, fy = (cursor.y - by) / bh;
+        const bool onScreen = fx >= 0.0 && fx <= 1.0 && fy >= 0.0 && fy <= 1.0;
         // Mouse on another screen: hold the frame where it is.
-        if (fx >= 0.0 && fx <= 1.0 && fy >= 0.0 && fy <= 1.0)
+        if (onScreen)
           ffmpegMuxer->setFollowTarget(fx, fy, srcW / bw);
+        // CLICKS: the button's state, polled (no Input Monitoring permission needed).
+        const bool down = CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft);
+        const bool clicked = down && !mouseWasDown;
+        mouseWasDown = down;
+        if (clicked && onScreen && clickRipplesOn.load() && recordingActive.load())
+          ffmpegMuxer->noteClick(ts);
+        // COLLECT ALL: the mouse path, on the take's timeline (pauses removed)
+        if (collectAll && recordingActive.load() && onScreen) {
+          bool inPause = false;
+          const double pausedSecs = ffmpegMuxer->pausedBefore(ts, inPause);
+          if (!inPause) {
+            const juce::ScopedLock ml(mouseLock);
+            if (takeStartHost < 0.0)
+              takeStartHost = ts;
+            if (clicked || ts - lastMouseLogTs >= 1.0 / 30.0) {
+              lastMouseLogTs = ts;
+              mousePath.push_back({ts - takeStartHost - pausedSecs, (float)fx, (float)fy, down});
+            }
+          }
+        }
       }
     }
     if (recordingActive.load())
@@ -724,6 +767,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                             json["overlaySource"].toString() == "camera" && modeStr != "camera";
     const bool fullFile = static_cast<bool>(json["exportFullScreen"]) && static_cast<bool>(json["followMouse"]);
     const bool several = static_cast<bool>(json["exportWav"]) || cameraFile || fullFile || perAppExport ||
+                         static_cast<bool>(json["keepMaster"]) ||
                          static_cast<double>(json["trimLeadSeconds"]) > 0.0;
     if (static_cast<bool>(json["groupFolder"]) && several && !replayTake) {
       const auto folder = outputManager->getOutputDirectory().getNonexistentChildFile(fileBase, "", true);
@@ -773,6 +817,10 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     // (followEase stays per 1/60 s: the muxer scales it by real time)
     followMouse = muxSettings.followMouse && !fromCamera;
     muxSettings.cursorHighlight = static_cast<bool>(json["cursorHighlight"]) && followMouse.load();
+    // EXTRA > CLICKS
+    muxSettings.clickRipples = static_cast<bool>(json["clickRipples"]) && !fromCamera;
+    clickRipplesOn = muxSettings.clickRipples;
+    mouseWasDown = false;
     muxSettings.crop.zoom =
         json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
     const dawcast::SafeZone zone = dawcast::safeZoneFor(
@@ -812,6 +860,10 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
         json.hasProperty("pipSize") ? static_cast<double>(json["pipSize"]) : 0.3;
     muxSettings.pip.circle =
         json.hasProperty("pipCircle") ? static_cast<bool>(json["pipCircle"]) : true;
+    // EXTRA > CAMERA BG: Remove gives the camera alpha; CUTOUT drops the bubble's shape.
+    configureCameraBg(json);
+    muxSettings.pip.srcAlpha = overlayKind == 1 && static_cast<int>(json["camBg"]) == 2;
+    muxSettings.pip.cutout = overlayKind == 1 && static_cast<bool>(json["pipCutout"]) && muxSettings.pip.srcAlpha;
     if (json.hasProperty("pipPosX")) { // dragged in the preview
       muxSettings.pip.posX = static_cast<double>(json["pipPosX"]);
       muxSettings.pip.posY = static_cast<double>(json["pipPosY"]);
@@ -903,7 +955,70 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     }
     muxSettings.fadeInSeconds = static_cast<double>(json["fadeSeconds"]);
     fadeSeconds = muxSettings.fadeInSeconds;
+    lastTakeHadCards = false;
+
+    // EXTRA > BRAND KIT: lower third over the take, intro before it, end card after it.
+    brandKit = dawcast::BrandKit::fromVar(json["brandKitData"]);
+    brandLogo = {};
+    if (json.hasProperty("brandKitData") && !brandKit.isEmpty()) {
+      if (const juce::File lf(brandKit.logo); brandKit.logo.isNotEmpty() && lf.existsAsFile())
+        brandLogo = juce::ImageFileFormat::loadFrom(lf).convertedToFormat(juce::Image::ARGB);
+      brandZone = zone;
+      const auto kit = brandKit;
+      const auto logo = brandLogo;
+      // Draw with juce::Graphics straight onto the BGRA canvas (same byte order as ARGB).
+      auto withGraphics = [](uint8_t *canvas, int stride, int w, int y0, int h,
+                             const std::function<void(juce::Graphics &)> &draw) {
+        juce::Image img(juce::Image::ARGB, w, h, false, juce::SoftwareImageType());
+        {
+          juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
+          for (int y = 0; y < h; ++y)
+            std::memcpy(bd.getLinePointer(y), canvas + (size_t)(y0 + y) * (size_t)stride, (size_t)w * 4);
+        }
+        {
+          juce::Graphics g(img);
+          g.addTransform(juce::AffineTransform::translation(0.0f, (float)-y0));
+          draw(g);
+        }
+        const juce::Image::BitmapData bd(img, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < h; ++y) {
+          uint8_t *dst = canvas + (size_t)(y0 + y) * (size_t)stride;
+          std::memcpy(dst, bd.getLinePointer(y), (size_t)w * 4);
+          for (int x = 0; x < w; ++x)
+            dst[x * 4 + 3] = 255; // the canvas stays opaque
+        }
+      };
+      if (static_cast<bool>(json["lowerThird"]) && kit.name.trim().isNotEmpty()) {
+        muxSettings.brandLayer = [kit, z = zone, withGraphics](uint8_t *c, int stride, int w, int h, double t) {
+          const float amount = dawcast::brand::lowerThirdAmount(t);
+          if (amount <= 0.0f)
+            return;
+          // only the band where the lower third sits (bottom 40 %) is redrawn
+          const int y0 = (int)(h * 0.4);
+          withGraphics(c, stride, w, y0, h - y0, [&](juce::Graphics &g) {
+            dawcast::brand::drawLowerThird(g, {0.0f, 0.0f, (float)w, (float)h}, w, h, kit, z, amount);
+          });
+        };
+      }
+      if (static_cast<bool>(json["brandIntro"])) {
+        muxSettings.introSeconds = dawcast::brand::kIntroSeconds;
+        muxSettings.introCard = [kit, logo, withGraphics](uint8_t *c, int stride, int w, int h, double t) {
+          withGraphics(c, stride, w, 0, h, [&](juce::Graphics &g) {
+            dawcast::brand::drawIntroCard(g, {0.0f, 0.0f, (float)w, (float)h}, w, h, kit, logo, t);
+          });
+        };
+      }
+      if (static_cast<bool>(json["brandOutro"])) {
+        muxSettings.endSeconds = dawcast::brand::kEndSeconds;
+        muxSettings.endCard = [kit, logo, withGraphics](uint8_t *c, int stride, int w, int h, double t) {
+          withGraphics(c, stride, w, 0, h, [&](juce::Graphics &g) {
+            dawcast::brand::drawEndCard(g, {0.0f, 0.0f, (float)w, (float)h}, w, h, kit, logo, t);
+          });
+        };
+      }
+    }
     trimLeadSeconds = static_cast<double>(json["trimLeadSeconds"]);
+    lastTakeHadCards = muxSettings.introSeconds > 0.0 || muxSettings.endSeconds > 0.0;
 
     // Audio-synced visualizer.
     {
@@ -962,14 +1077,28 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       }
     }
     // Camera bubble → also its own file?
-    cameraFileWanted = static_cast<bool>(json["exportCamera"]) && overlayKind == 1 &&
+    // EXTRA > COLLECT ALL: everything needed to reframe the take later.
+    collectAll = static_cast<bool>(json["keepMaster"]) && !fromCamera;
+    cameraFileWanted = (static_cast<bool>(json["exportCamera"]) || collectAll) && overlayKind == 1 &&
                        !fromCamera && static_cast<double>(json["replaySeconds"]) <= 0.0;
     cameraMuxOpen = false;
     cameraFile = cameraFileWanted ? outputManager->uniqueFile(fileBase + " - CAMERA", "mp4")
                                   : juce::File();
     // Follow mode → also the plain full-screen recording (Fit, no text) for post.
-    fullFileWanted = static_cast<bool>(json["exportFullScreen"]) && followMouse.load() &&
+    fullFileWanted = ((static_cast<bool>(json["exportFullScreen"]) && followMouse.load()) || collectAll) &&
                      static_cast<double>(json["replaySeconds"]) <= 0.0;
+    {
+      const juce::ScopedLock ml(mouseLock);
+      mousePath.clear();
+      takeStartHost = lastMouseLogTs = -1.0;
+    }
+    mouseFile = collectAll ? outputManager->uniqueFile(fileBase + " - MOUSE", "json") : juce::File();
+    {
+      const juce::ScopedLock vl(voiceLock);
+      voiceWriter.reset();
+      voiceStartHost = -1.0;
+    }
+    voiceFile = juce::File();
     fullMuxOpen = false;
     fullLongSide = juce::jmax(kOutputWidth, kOutputHeight);
     fullFps = kOutputFps;
@@ -1051,6 +1180,21 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       *audioReceiver, *ffmpegMuxer, *effects, muxerLock, recStartSecs, sampleRate, micForTake,
       dawcast::duckDbFor(static_cast<int>(json["micDuck"])),
       static_cast<float>(static_cast<double>(json["micGainDb"])));
+  if (collectAll && micForTake != nullptr) { // COLLECT ALL: the dry voice
+    voiceFile = outputManager->uniqueFile(fileBase + " - VOICE", "wav");
+    juce::WavAudioFormat wavFmt;
+    auto stream = std::make_unique<juce::FileOutputStream>(voiceFile);
+    if (stream->openedOk())
+      if (auto *wr = wavFmt.createWriterFor(stream.get(), sampleRate > 0.0 ? sampleRate : 48000.0, 1, 24, {}, 0)) {
+        stream.release();
+        const juce::ScopedLock vl(voiceLock);
+        voiceWriter.reset(wr);
+      }
+    if (voiceWriter)
+      audioPump->voiceTap = [this](const float *m, int n, double t) { tapVoice(m, n, t); };
+    else
+      voiceFile = juce::File();
+  }
   audioPump->startThread();
 
   // ── ScreenRecorder 起動 ────────────────────────────────────────
@@ -1256,6 +1400,11 @@ void RecorderApp::stopCapture() {
     currentOutputFile.deleteFile();
     currentWavFile.deleteFile();
     fullFile.deleteFile();
+    {
+      const juce::ScopedLock vl(voiceLock);
+      voiceWriter.reset();
+    }
+    voiceFile.deleteFile();
     juce::Logger::writeToLog("DawBSRecorder: empty take discarded");
     if (ipcServer)
       ipcServer->sendStatus(R"({"status":"error","reason":"no_video_frames"})");
@@ -1266,6 +1415,8 @@ void RecorderApp::stopCapture() {
                            currentOutputFile.getFullPathName());
 
   if (perAppExport) {
+    juce::StringArray collected; // written next to the per-app files
+    finishCollectAll(collected);
     finishPerApp(tookSeconds);
     return;
   }
@@ -1283,6 +1434,7 @@ void RecorderApp::stopCapture() {
     extra.add(cameraFile.getFileName());
   if (fullFile.existsAsFile())
     extra.add(fullFile.getFileName());
+  finishCollectAll(extra);
   reportDone(currentOutputFile, extra);
   if (mp4Copy != juce::File()) {
     const auto mkv = currentOutputFile;
@@ -1292,7 +1444,10 @@ void RecorderApp::stopCapture() {
                                mp4Copy.getFullPathName());
     });
   }
-  if (!makeTrimmed(currentOutputFile, ffmpegMuxer->getLastEnergyLog(), wav) && wav != juce::File())
+  // Trim silence works on the take's own timeline: an intro / end card would
+  // shift it (and the end card is silent), so it's skipped for branded takes.
+  const bool branded = lastTakeHadCards;
+  if ((branded || !makeTrimmed(currentOutputFile, ffmpegMuxer->getLastEnergyLog(), wav)) && wav != juce::File())
     convertAudioAsync(wav);
 }
 
@@ -1654,7 +1809,68 @@ bool RecorderApp::writeWavSection(const juce::File &source, const juce::File &de
 
 // ─── Live preview ─────────────────────────────────────────────────
 
+void RecorderApp::configureCameraBg(const juce::var &json) {
+  if (cameraBg)
+    cameraBg->configure(static_cast<int>(json["camBg"]),
+                        json.hasProperty("camBgArgb") ? (juce::uint32)json["camBgArgb"].toString().getHexValue64()
+                                                      : 0xffffffffu,
+                        json["camBgImage"].toString());
+}
+
+void RecorderApp::tapVoice(const float *mono, int n, double hostSeconds) {
+  bool inPause = false;
+  ffmpegMuxer->pausedBefore(hostSeconds, inPause); // own lock
+  if (inPause)
+    return;
+  const juce::ScopedLock vl(voiceLock);
+  if (!voiceWriter)
+    return;
+  if (voiceStartHost < 0.0)
+    voiceStartHost = hostSeconds;
+  const float *chans[1] = {mono};
+  voiceWriter->writeFromFloatArrays(chans, 1, n);
+}
+
+void RecorderApp::finishCollectAll(juce::StringArray &extra) {
+  if (!collectAll)
+    return;
+  double voiceOffset = 0.0;
+  {
+    const juce::ScopedLock vl(voiceLock);
+    voiceWriter.reset(); // finishes the WAV header
+    if (voiceStartHost >= 0.0 && takeStartHost >= 0.0)
+      voiceOffset = voiceStartHost - takeStartHost;
+  }
+  if (voiceFile.existsAsFile())
+    extra.add(voiceFile.getFileName());
+  if (mouseFile == juce::File())
+    return;
+  // Mouse path + what was collected, for REFRAME in DawBSRecorder.
+  juce::String js;
+  js << "{\n  \"version\": 1,\n";
+  js << "  \"take\": " << juce::JSON::toString(currentOutputFile.getFileName()) << ",\n";
+  js << "  \"fullScreen\": " << juce::JSON::toString(fullFile.existsAsFile() ? fullFile.getFileName() : juce::String()) << ",\n";
+  js << "  \"camera\": " << juce::JSON::toString(cameraFile.existsAsFile() ? cameraFile.getFileName() : juce::String()) << ",\n";
+  js << "  \"voice\": " << juce::JSON::toString(voiceFile.existsAsFile() ? voiceFile.getFileName() : juce::String()) << ",\n";
+  js << "  \"voiceOffsetSeconds\": " << juce::String(voiceOffset, 4) << ",\n";
+  js << "  \"mouse\": [";
+  {
+    const juce::ScopedLock ml(mouseLock);
+    for (size_t i = 0; i < mousePath.size(); ++i) {
+      const auto &p = mousePath[i];
+      js << (i == 0 ? "\n    " : ",\n    ") << "[" << juce::String(p.t, 3) << ", " << juce::String(p.x, 4) << ", "
+         << juce::String(p.y, 4) << ", " << (p.down ? 1 : 0) << "]";
+    }
+    mousePath.clear();
+    mousePath.shrink_to_fit();
+  }
+  js << "\n  ]\n}\n";
+  if (mouseFile.replaceWithText(js))
+    extra.add(mouseFile.getFileName());
+}
+
 void RecorderApp::startPreview(const juce::var &json) {
+  configureCameraBg(json);
   const juce::String mode = json["captureMode"].toString();
   const juce::String bundleId = json["applicationBundleId"].toString();
   const auto windowId =
@@ -1855,7 +2071,7 @@ void RecorderApp::listSources() {
 }
 
 void RecorderApp::sendPreviewFrame(const uint8_t *bgra, int stride, int w,
-                                   int h, bool pipBubble) {
+                                   int h, bool pipBubble, bool withAlpha) {
   if (bgra == nullptr || w <= 0 || h <= 0 || !ipcServer ||
       !ipcServer->hasClient())
     return;
@@ -1865,23 +2081,34 @@ void RecorderApp::sendPreviewFrame(const uint8_t *bgra, int stride, int w,
   const int step = juce::jmax(1, (w + maxW - 1) / maxW);
   const int dw = juce::jmax(1, w / step), dh = juce::jmax(1, h / step);
 
-  juce::Image img(juce::Image::RGB, dw, dh, false, juce::SoftwareImageType());
+  juce::Image img(withAlpha ? juce::Image::ARGB : juce::Image::RGB, dw, dh, false, juce::SoftwareImageType());
   {
     juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
     for (int y = 0; y < dh; ++y) {
       const uint8_t *row = bgra + static_cast<size_t>(y * step) * static_cast<size_t>(stride);
       for (int x = 0; x < dw; ++x) {
         const uint8_t *src = row + static_cast<size_t>(x * step) * 4;
-        bd.setPixelColour(x, y, juce::Colour(src[2], src[1], src[0]));
+        if (withAlpha) // premultiplied in, so the PNG keeps the cut-out shape
+          bd.setPixelColour(x, y, juce::Colour(juce::PixelARGB(src[3], src[2], src[1], src[0])));
+        else
+          bd.setPixelColour(x, y, juce::Colour(src[2], src[1], src[0]));
       }
     }
   }
 
+  // Camera with its background removed: PNG keeps the transparency (the plugin
+  // reads either format).
   juce::MemoryOutputStream jpeg;
-  juce::JPEGImageFormat fmt;
-  fmt.setQuality(0.6f);
-  if (!fmt.writeImageToStream(img, jpeg))
-    return;
+  if (withAlpha) {
+    juce::PNGImageFormat png;
+    if (!png.writeImageToStream(img, jpeg))
+      return;
+  } else {
+    juce::JPEGImageFormat fmt;
+    fmt.setQuality(0.6f);
+    if (!fmt.writeImageToStream(img, jpeg))
+      return;
+  }
 
   juce::MemoryBlock msg(DawCastPreview::kHeaderSize + jpeg.getDataSize());
   DawCastPreview::writeHeader(static_cast<uint8_t *>(msg.getData()), dw, dh,

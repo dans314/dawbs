@@ -2,6 +2,7 @@
 // UserPrefs.h — settings that follow you across projects (skin, saved marks).
 // Stored in ~/Library/Application Support/DawBS/DawBS.settings.
 #include "QuickEdits.h"
+#include "Brand.h"
 #include <juce_data_structures/juce_data_structures.h>
 
 namespace dawcast {
@@ -125,6 +126,46 @@ inline void applyDefaultMark(QuickEdits &q) {
       m.applyTo(q);
       return;
     }
+}
+
+// ── Brand kits ──────────────────────────────────────────────────────────
+inline juce::Array<BrandKit> brandKits() {
+  juce::Array<BrandKit> out;
+  const auto v = juce::JSON::parse(userPrefs().getValue("brandKits", "[]"));
+  if (auto *a = v.getArray())
+    for (const auto &e : *a)
+      out.add(BrandKit::fromVar(e));
+  return out;
+}
+
+inline void storeBrandKits(const juce::Array<BrandKit> &kits) {
+  juce::Array<juce::var> a;
+  for (const auto &k : kits)
+    a.add(k.toVar());
+  userPrefs().setValue("brandKits", juce::JSON::toString(juce::var(a), true));
+  userPrefs().saveIfNeeded();
+}
+
+/** The kit called `name` (empty kit if none). */
+inline BrandKit brandKitNamed(const juce::String &name) {
+  for (const auto &k : brandKits())
+    if (k.name == name)
+      return k;
+  return {};
+}
+
+/** Saves or replaces (by name) a kit. */
+inline void saveBrandKit(const BrandKit &k, const juce::String &oldName = {}) {
+  auto kits = brandKits();
+  bool done = false;
+  for (auto &e : kits)
+    if (e.name == (oldName.isNotEmpty() ? oldName : k.name)) {
+      e = k;
+      done = true;
+    }
+  if (!done)
+    kits.add(k);
+  storeBrandKits(kits);
 }
 
 } // namespace dawcast

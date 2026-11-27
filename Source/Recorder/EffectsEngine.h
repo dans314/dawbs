@@ -35,10 +35,10 @@ private:
 
   Config config;
   std::mutex audioLock;
-  std::vector<float> ring; // mono, ~2 s
+  std::vector<float> ring, sideRing; // mono + side (L-R)/2, ~2 s
   size_t writePos = 0;
   double lastSampleTime = -1.0; // host time just after the newest sample
-  std::vector<float> window;
+  std::vector<float> window, sideWindow;
 
   dawcast::AudioVisualizer vis;
   double analysedAt = -1.0;

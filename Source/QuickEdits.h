@@ -18,7 +18,7 @@ inline void followParams(int speed, double &ease, double &deadZone) {
 
 struct QuickEdits {
   // Visualizer
-  int visStyle = 0;             ///< dawcast::VisStyle: 0 off, 1 bars, 2 wave, 3 pulse, 4 ferro, 5 ring, 6 mirror
+  int visStyle = 0;             ///< dawcast::VisStyle: 0 off, 1 bars, 2 wave, 3 pulse, 4 ferro, 5 ring, 6 mirror, 7 spectro, 8 scope, 9 terrain, 10 vinyl, 11 glow
   int visPosition = 0;          ///< 0 bottom, 1 middle, 2 top
   juce::uint32 visColour = 0xffa7d8d4;
   float visY = -1.0f;           ///< dragged vertical centre (fraction); < 0 = visPosition preset
@@ -67,6 +67,21 @@ struct QuickEdits {
   int micChannel = -1;          ///< input on that device (0-based); -1 = its default inputs mixed
   int micDuck = 2;              ///< 0 off, 1 light (-6 dB), 2 medium (-12), 3 heavy (-18)
   float micGainDb = 0.0f;       ///< -6 / 0 / +6 / +12
+  // ── EXTRA tab ──
+  bool clickRipples = false;    ///< a ring wherever you click
+  int camBg = 0;                ///< camera background: 0 off, 1 blur, 2 remove, 3 replace
+  juce::String camBgImage;      ///< replace: an image (empty = camBgColour)
+  int camBgColour = 0;          ///< replace: index into the brand colours
+  bool pipCutout = false;       ///< bubble shape: just you (needs camBg = remove)
+  /** CAMERA BG > Replace colour as ARGB (same 8 colours as the swatch rows). */
+  juce::uint32 camBgArgb() const {
+    static const juce::uint32 p[8] = {0xffffffff, 0xff000000, 0xffa7d8d4, 0xff3b8893,
+                                      0xffffd447, 0xffff6b5a, 0xffff8fc2, 0xffb7f171};
+    return p[juce::jlimit(0, 7, camBgColour)];
+  }
+  juce::String brandKit;        ///< saved kit name; empty = none
+  bool lowerThird = true, brandIntro = false, brandOutro = true; ///< used when a kit is picked
+  bool keepMaster = false;      ///< EXTRA > COLLECT ALL: keep the full screen, camera, voice, mouse path to reframe later
 
   juce::var toVar() const {
     auto *o = new juce::DynamicObject(); // NOSONAR - owned by juce::var
@@ -113,6 +128,16 @@ struct QuickEdits {
     o->setProperty("micChannel", micChannel);
     o->setProperty("micDuck", micDuck);
     o->setProperty("micGainDb", micGainDb);
+    o->setProperty("clickRipples", clickRipples);
+    o->setProperty("camBg", camBg);
+    o->setProperty("camBgImage", camBgImage);
+    o->setProperty("camBgColour", camBgColour);
+    o->setProperty("pipCutout", pipCutout);
+    o->setProperty("brandKit", brandKit);
+    o->setProperty("lowerThird", lowerThird);
+    o->setProperty("brandIntro", brandIntro);
+    o->setProperty("brandOutro", brandOutro);
+    o->setProperty("keepMaster", keepMaster);
     return juce::var(o);
   }
 
@@ -124,7 +149,7 @@ struct QuickEdits {
     auto d = [&](const char *k, double def) { return v.hasProperty(k) ? (double)v[k] : def; };
     auto b = [&](const char *k, bool def) { return v.hasProperty(k) ? (bool)v[k] : def; };
     auto s = [&](const char *k) { return v[k].toString(); };
-    q.visStyle = juce::jlimit(0, 7, i("visStyle", 0));
+    q.visStyle = juce::jlimit(0, 11, i("visStyle", 0)); // up to kVisGlow
     q.visPosition = juce::jlimit(0, 2, i("visPosition", 0));
     q.visY = (float)juce::jlimit(-1.0, 1.0, d("visY", -1.0));
     if (v.hasProperty("visColour"))
@@ -168,6 +193,16 @@ struct QuickEdits {
     q.micSource = juce::jlimit(0, 2, i("micSource", q.micDevice.isNotEmpty() ? 1 : 0));
     q.micDuck = juce::jlimit(0, 3, i("micDuck", 2));
     q.micGainDb = (float)juce::jlimit(-12.0, 12.0, d("micGainDb", 0.0));
+    q.clickRipples = b("clickRipples", false);
+    q.camBg = juce::jlimit(0, 3, i("camBg", 0));
+    q.camBgImage = s("camBgImage");
+    q.camBgColour = juce::jlimit(0, 7, i("camBgColour", 0));
+    q.pipCutout = b("pipCutout", false);
+    q.brandKit = s("brandKit");
+    q.lowerThird = b("lowerThird", true);
+    q.brandIntro = b("brandIntro", false);
+    q.brandOutro = b("brandOutro", true);
+    q.keepMaster = b("keepMaster", false);
     return q;
   }
 };

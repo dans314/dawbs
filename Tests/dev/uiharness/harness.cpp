@@ -46,11 +46,11 @@ static void snap(DawCastEditor& ed, const char* path) {
 #include "perf.inc"
 #include "mock13.inc"
 int main(int argc, char** argv) {
-  if (argc > 1) { juce::ScopedJuceInitialiser_GUI init; if (juce::String(argv[1]) == "perf") perfMain(); else if (juce::String(argv[1]) == "m13") m13(); else if (juce::String(argv[1]) == "site") site(); else if (juce::String(argv[1]) == "skinpref") skinPref(); else if (juce::String(argv[1]) == "sidechain") sidechainTest(); else if (juce::String(argv[1]) == "micrec") micRecordPage(); else mockMain(); return 0; }
+  if (argc > 1) { juce::ScopedJuceInitialiser_GUI init; if (juce::String(argv[1]) == "perf") perfMain(); else if (juce::String(argv[1]) == "m13") m13(); else if (juce::String(argv[1]) == "site") site(); else if (juce::String(argv[1]) == "skinpref") skinPref(); else if (juce::String(argv[1]) == "sidechain") sidechainTest(); else if (juce::String(argv[1]) == "micrec") micRecordPage(); else if (juce::String(argv[1]) == "extra") extraMock(); else if (juce::String(argv[1]) == "vis") visMock(); else mockMain(); return 0; }
   juce::ScopedJuceInitialiser_GUI init;
   sizeMain();
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
   { // ready: 9:16 fill, focus box, caption with outline, camera bubble
     DawCastProcessor p; p.recorderReady = true; p.currentSampleRate = 48000;
     p.overlayText = "new beat in progress";
@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
   }
   { // layers page: image bubble, bars visualizer, watermark, TikTok zone
     DawCastProcessor p; p.recorderReady = true; p.currentSampleRate = 48000; p.hostBpm = 140.0;
-    p.overlaySource = "image"; p.overlayFile = "Tests/dev/uiharness/fake_cam.png"; p.overlayImage = cam;
+    p.overlaySource = "image"; p.overlayFile = "/home/claude/uiharness/fake_cam.png"; p.overlayImage = cam;
     p.previewFrame = daw; p.previewSerial = 1; p.overlayText = "serum patch from scratch";
     auto q = p.getQuickEdits(); q.visStyle = 1; q.platform = 1;
     q.watermarkText = "@prodbyhaint"; q.watermarkCorner = 2; p.setQuickEdits(q);
