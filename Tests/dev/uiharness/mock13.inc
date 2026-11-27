@@ -1,7 +1,7 @@
 // v0.5.13 mockups
 static void m13() {
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
   juce::File("/tmp/m13").createDirectory();
   for (int dark = 0; dark < 2; ++dark) {
     const juce::String m = dark ? "dark" : "light";
@@ -50,8 +50,8 @@ static void m13() {
 }
 // Screens for the GitHub page (2x, current UI)
 static void site() {
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
   juce::File("/tmp/site").createDirectory();
   auto go = [&](DawCastEditor& ed, DawCastProcessor& p, const char* name) { shot(ed, p, juce::String("/tmp/site/") + name + ".png", 2.0f); };
   { // hero: recording, Layers, ferrofluid, camera bubble
@@ -80,8 +80,8 @@ static void site() {
 }
 // The skin from the user's prefs must fully apply on open (no applyTheme call here).
 static void skinPref() {
-  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
-  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("Tests/dev/uiharness/fake_cam.png"));
   dawcast::userPrefs().setValue("skin", 3); dawcast::userPrefs().setValue("dark", true); dawcast::userPrefs().saveIfNeeded();
   { DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); ed.setPage(3);
     shot(ed, p, "/tmp/skinpref_open.png", 0.6f); }

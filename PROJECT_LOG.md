@@ -2,7 +2,32 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-26 · version v0.5.15_
+_Last updated: 2026-11-26 · version v0.5.15 (on GitHub at commit e6226f5, and on the drive)_
+
+---
+
+## 0. Picking this up in a new chat
+
+**Paste this to start:**
+
+> I'm continuing work on DawBS, my macOS plug-in that records my DAW screen + master audio into social clips. The repo is https://github.com/dans314/dawbs. Read `PROJECT_LOG.md` there first; it has everything, including how I work and how to test. My Mac's external drive "Mementos" has the build copy at /Volumes/Mementos/DawBS/dawbs. Next I want: ...
+
+**What Claude should do at the start of the next session:**
+1. Clone https://github.com/dans314/dawbs. It's the source of truth and has the full history, including upstream DawCast.
+2. Read this file, then `TESTING.md` (top section = latest changes).
+3. Rebuild the Linux test rig from `Tests/dev/README.md`: JUCE, a minimal static FFmpeg, the UI harness, and the audio tests. A fresh cloud session has none of it.
+4. Ship as before (section 2, "Shipping a version"). Afterwards the user pushes to GitHub with `Mementos/DawBS/Push DawBS to GitHub.command`, because Claude's GitHub app has no push access to dans314/dawbs.
+
+**Status when this was written:**
+- v0.5.13 was built and tested by the user.
+- v0.5.14 (Follow lag fix, cursor-sized highlight, replay removed, mic + ducking) and v0.5.15 (mic from a DAW track via sidechain, choosing the exact interface input, skin remembered, Haint Blue) are shipped. The user said "everything else is solid" after v0.5.14, but v0.5.15 isn't built or tested on the Mac yet.
+- The recorder-side changes in v0.5.14 / v0.5.15 (`MicInput` per-input open, the `RecorderApp` pump mix, FrameRepeater gliding) were checked on Linux only as far as those parts compile there. If the Mac build fails, ask for `Mementos/DawBS/build-log.txt`.
+
+**Backups:**
+- GitHub: https://github.com/dans314/dawbs (main).
+- Drive: `Mementos/DawBS/dawbs-src-v0515.tgz`. The tarball includes `.git`, so the full history is inside.
+- Drive: `Mementos/DawBS/backups/dawbs-v0512-before-v0513`.
+- Loose copies of this file, `TESTING.md` and the manual PDF next to them in `Mementos/DawBS`.
 
 ---
 
@@ -91,7 +116,7 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 - `UI/Widgets.*`: the controls.
 - `UI/LogoData.h`: the embedded camera logo.
 
-## 4. The UI today (v0.5.13)
+## 4. The UI today (v0.5.13; later changes are in section 5)
 
 **Window:** 960×640 base, scalable (SIZE ▾, 125% default). It has three areas:
 - **Left:** LIVE PREVIEW (drag the focus box, scroll to zoom), a "REC: LIVE ▾" menu (Live / Freeze / Off while recording), and BIGGER PREVIEW (pop-out). Below them, the OUTPUT preview with its size, fps, codec and status notes.
@@ -230,6 +255,9 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 
 ## 7. Testing (Linux harness, in the cloud workspace)
 
+Everything needed to rebuild the rig is in the repo: `Tests/dev/` holds the harness sources, scenes, stub macOS headers, audio tests, fake screenshots, and a README with the exact build commands. The paths below are the ones used in the original sessions.
+
+
 - **UI harness:** `/home/claude/uiharness`. ASan build in `/home/claude/uiasan`.
   - `harness.cpp` uses `#define private public` and stubs the macOS bits.
   - `./harness` renders the default scenes; `./harness mock` renders the full mockup set to `/tmp/mock`; `./harness m13` renders the v0.5.13 mockups to `/tmp/m13` and runs the undo self-test; `./harness perf` runs the performance checks.
@@ -244,6 +272,20 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 
 ## 8. Open items / ideas
 
+- **Test v0.5.15 on the Mac:**
+  - MIC from a Bitwig track (sidechain chooser on DawBS's device; NOT ROUTED / ROUTED / SIGNAL).
+  - MIC from a specific interface input.
+  - The skin is remembered.
+  - The Follow lag fix and the cursor-sized highlight (v0.5.14).
+- **Dead code to delete once there's a Mac compile to check against:**
+  - the recorder's instant-replay code (ReplayTimer, `replay_save`, `rotateOutput` users);
+  - `RegionSelectorWindow` (region capture is no longer offered);
+  - `ReactiveFx` word pop (always off);
+  - the title card and fades in the muxer.
+- **Ideas the user has seen but not asked for:**
+  - a separate voice-only file for editing;
+  - a live mic level meter;
+  - a Windows port (plan in the chat: swap ScreenCaptureKit → Windows.Graphics.Capture, VideoToolbox → FFmpeg NVENC/QSV/AMF/MF, shm → CreateFileMapping, Carbon hotkeys → RegisterHotKey, AVFoundation → Media Foundation; VST3 + CLAP; CI build on GitHub Actions like Gullay's). The user said "DON'T BUILD IT" for now.
 - Confirm DAW undo in Bitwig and Ableton, the user's DAWs (he also has FL Studio projects).
 - MP3 export depends on Homebrew FFmpeg having LAME. Not tested on the Mac yet.
 - Possible next steps: rename the "Edit step" parameter if a host shows it oddly; allow naming saved marks; let the user save their own presets.

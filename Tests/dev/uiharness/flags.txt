@@ -1,0 +1,1 @@
+-std=c++17 -O1 -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -include /home/claude/uiharness/config.h -I/home/claude/juce/modules -I/home/claude/auditive-tokyo/dawcast/Source -I/home/claude/tests/stub -I/usr/include/freetype2 -I/usr/include/libpng16 
