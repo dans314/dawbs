@@ -30,7 +30,7 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.5.14";
+const char *kVersion = "v0.5.15";
 
 int captureIndexFor(const juce::String &mode) {
   // Screen first (it's the default), then DAW, Window, Camera.
@@ -139,7 +139,12 @@ juce::String skinLabel() {
 
 DawCastEditor::DawCastEditor(DawCastProcessor &p)
     : AudioProcessorEditor(&p), processorRef(p) {
-  dawcast::ui::applySkin(userPrefs().getIntValue("skin", 0), userPrefs().getBoolValue("dark", false));
+  // Skin: the user's last choice (DawBS.settings); if that file can't be read,
+  // the one saved with this project; first install: Haint Blue, light.
+  if (userPrefs().containsKey("skin"))
+    dawcast::ui::applySkin(userPrefs().getIntValue("skin", 0), userPrefs().getBoolValue("dark", false));
+  else
+    dawcast::ui::applySkin(juce::jmax(0, p.getSkin()), p.getSkinDark());
   lookAndFeel.refreshColours();
   setLookAndFeel(&lookAndFeel);
   content.setLookAndFeel(&lookAndFeel);
@@ -635,8 +640,8 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   };
   content.addChildComponent(audioFormatControl);
   // ── MIC: your voice over the track, with the track ducked while you talk
-  micButton.setTooltip("Record a microphone with the take, mixed over your master. Pick the mic and "
-                       "its level here; macOS asks for Microphone permission the first time.");
+  micButton.setTooltip("Your voice over the track. Pick a DAW track (route your vocal track into "
+                       "DawBS's sidechain), or an audio input and the exact input your mic is on.");
   micButton.onClick = [this] { requestMenu(PendingMenu::Mic); };
   content.addChildComponent(micButton);
   duckControl.setSelectedIndex(juce::jlimit(0, 3, quick.micDuck));
@@ -716,6 +721,8 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
   if (auto *c = getConstrainer())
     c->setFixedAspectRatio((double)kW / kH);
   setSize(startW, juce::roundToInt(startW * (double)kH / kW));
+  applyTheme(); // every control in the remembered skin from the first frame
+  processorRef.setSkin(dawcast::ui::currentSkin(), dawcast::ui::currentDark());
 }
 
 DawCastEditor::~DawCastEditor() {
@@ -1246,7 +1253,9 @@ void DawCastEditor::showSkinMenu() {
                        dawcast::ui::applySkin(skin, dark);
                        userPrefs().setValue("skin", skin);
                        userPrefs().setValue("dark", dark);
-                       userPrefs().saveIfNeeded();
+                       if (!userPrefs().save())
+                         juce::Logger::writeToLog("DawBS: couldn't save " + userPrefs().getFile().getFullPathName());
+                       safe->processorRef.setSkin(skin, dark); // also kept with the project
                        safe->applyTheme();
                      });
 }
@@ -1495,45 +1504,100 @@ void DawCastEditor::requestMenu(PendingMenu which) {
 
 void DawCastEditor::updateMicButton() {
   const auto q = processorRef.getQuickEdits();
-  juce::String t = q.micDevice.isEmpty() ? juce::String("MIC OFF") : q.micDevice.toUpperCase();
-  if (q.micDevice.isNotEmpty() && std::abs(q.micGainDb) > 0.01f)
+  const auto dot = juce::String::fromUTF8("  \xc2\xb7  ");
+  juce::String t;
+  if (q.micSource == 2) {
+    t = "DAW TRACK (SIDECHAIN)" + dot;
+    t << (!processorRef.isSidechainConnected() ? "NOT ROUTED"
+          : processorRef.isVoiceSignal()        ? "SIGNAL"
+                                                : "ROUTED");
+  } else if (q.micSource == 1 && q.micDevice.isNotEmpty()) {
+    t = q.micDevice.toUpperCase();
+    if (q.micChannel >= 0) {
+      juce::String in = "INPUT " + juce::String(q.micChannel + 1);
+      for (const auto &m : processorRef.getMics())
+        if (m["name"].toString() == q.micDevice)
+          if (auto *ins = m["inputs"].getArray(); ins != nullptr && q.micChannel < ins->size())
+            in = (*ins)[q.micChannel].toString().toUpperCase();
+      t << dot << in;
+    }
+  } else {
+    t = "MIC OFF";
+  }
+  if (q.micSource != 0 && std::abs(q.micGainDb) > 0.01f)
     t << "  (" << (q.micGainDb > 0 ? "+" : "") << juce::roundToInt(q.micGainDb) << " dB)";
-  micButton.setButtonText(t); // the button draws its own chevron
-  duckControl.setAlpha(q.micDevice.isEmpty() ? 0.5f : 1.0f);
+  if (t != micButton.getButtonText())
+    micButton.setButtonText(t); // the button draws its own chevron
+  duckControl.setAlpha(q.micSource == 0 ? 0.5f : 1.0f);
 }
 
 void DawCastEditor::showMicMenu() {
   const auto mics = processorRef.getMics();
   const auto q = processorRef.getQuickEdits();
   juce::PopupMenu menu, level;
-  menu.addSectionHeader("RECORD A MIC WITH THE TAKE");
-  menu.addItem(1, "Off", true, q.micDevice.isEmpty());
-  for (int i = 0; i < mics.size(); ++i)
-    menu.addItem(100 + i, mics[i], true, mics[i] == q.micDevice);
-  if (q.micDevice.isNotEmpty() && !mics.contains(q.micDevice))
+  menu.addSectionHeader("YOUR VOICE IN THE TAKE");
+  menu.addItem(1, "Off", true, q.micSource == 0);
+  menu.addItem(2, "From a DAW track (sidechain)", true, q.micSource == 2);
+  menu.addSectionHeader("OR AN AUDIO INPUT");
+  // id = 1000 + device * 100 + (channel + 1); channel -1 = default inputs mixed
+  for (int d = 0; d < juce::jmin(80, mics.size()); ++d) {
+    const auto &m = mics.getReference(d);
+    const juce::String name = m.isObject() ? m["name"].toString() : m.toString();
+    const auto *ins = m["inputs"].getArray();
+    const bool isCur = q.micSource == 1 && name == q.micDevice;
+    if (ins == nullptr || ins->size() <= 1) {
+      menu.addItem(1000 + d * 100, name, true, isCur);
+      continue;
+    }
+    juce::PopupMenu sub;
+    for (int c = 0; c < juce::jmin(98, ins->size()); ++c) {
+      juce::String label = (*ins)[c].toString();
+      if (label.isEmpty())
+        label = "Input " + juce::String(c + 1);
+      sub.addItem(1000 + d * 100 + c + 1, label, true, isCur && q.micChannel == c);
+    }
+    sub.addSeparator();
+    sub.addItem(1000 + d * 100, "Inputs 1 + 2 mixed", true, isCur && q.micChannel < 0);
+    menu.addSubMenu(name, sub, true, nullptr, isCur);
+  }
+  if (q.micSource == 1 && q.micDevice.isNotEmpty() &&
+      std::none_of(mics.begin(), mics.end(), [&](const juce::var &m) {
+        return (m.isObject() ? m["name"].toString() : m.toString()) == q.micDevice;
+      }))
     menu.addItem(-1, q.micDevice + "  (not connected)", false, true);
   if (mics.isEmpty())
-    menu.addItem(-1, "No microphones found", false);
+    menu.addItem(-1, "No audio inputs found", false);
   static const float gains[] = {-6.0f, 0.0f, 6.0f, 12.0f};
   for (int i = 0; i < 4; ++i)
     level.addItem(200 + i, (gains[i] > 0 ? "+" : "") + juce::String((int)gains[i]) + " dB", true,
                   std::abs(q.micGainDb - gains[i]) < 0.01f);
   menu.addSeparator();
-  menu.addSubMenu("Mic level", level);
+  menu.addSubMenu("Voice level", level);
   menu.setLookAndFeel(&getLookAndFeel());
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&micButton),
                      [safe = juce::Component::SafePointer<DawCastEditor>(this), mics](int id) {
                        if (safe == nullptr || id <= 0)
                          return;
                        safe->editQuick([&](dawcast::QuickEdits &qq) {
-                         if (id == 1)
-                           qq.micDevice = {};
-                         else if (id >= 100 && id < 200)
-                           qq.micDevice = mics[id - 100];
-                         else if (id >= 200)
+                         if (id == 1) {
+                           qq.micSource = 0;
+                         } else if (id == 2) {
+                           qq.micSource = 2;
+                         } else if (id >= 200 && id < 300) {
                            qq.micGainDb = gains[id - 200];
+                         } else if (id >= 1000) {
+                           const int d = (id - 1000) / 100, c = (id - 1000) % 100 - 1;
+                           const auto &m = mics.getReference(d);
+                           qq.micSource = 1;
+                           qq.micDevice = m.isObject() ? m["name"].toString() : m.toString();
+                           qq.micChannel = c;
+                         }
                        });
                        safe->updateMicButton();
+                       if (id == 2 && !safe->processorRef.isSidechainConnected())
+                         safe->processorRef.showStatus(
+                             "Now route your vocal track into DawBS's sidechain. In Bitwig: open DawBS on the "
+                             "master, click the sidechain selector in its device header and pick the vocal track.");
                      });
 }
 
@@ -2003,6 +2067,8 @@ void DawCastEditor::timerCallback() {
 }
 
 void DawCastEditor::slowUpdate() {
+  if (page == kExportPage)
+    updateMicButton(); // sidechain: not routed / routed / signal
   const bool rec = processorRef.isRecording();
   const bool stopping = processorRef.isStopping();
   const bool ready = processorRef.isRecorderReady();

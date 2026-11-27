@@ -1,24 +1,33 @@
 #include "MicInput.h"
+#include <algorithm>
 #include <cmath>
 
 MicInput::MicInput() = default;
 
 MicInput::~MicInput() { close(); }
 
-juce::StringArray MicInput::listInputs() {
-  juce::StringArray names;
+std::vector<MicInput::InputDevice> MicInput::listInputs() {
+  std::vector<InputDevice> out;
   juce::AudioDeviceManager dm;
   juce::OwnedArray<juce::AudioIODeviceType> types;
   dm.createAudioDeviceTypes(types);
   for (auto *t : types) {
     t->scanForDevices();
-    for (const auto &n : t->getDeviceNames(true))
-      names.addIfNotAlreadyThere(n);
+    for (const auto &n : t->getDeviceNames(true)) {
+      if (std::any_of(out.begin(), out.end(), [&](const InputDevice &d) { return d.name == n; }))
+        continue;
+      InputDevice d;
+      d.name = n;
+      // Creating the device object doesn't open it: it only reads its inputs.
+      if (std::unique_ptr<juce::AudioIODevice> dev{t->createDevice({}, n)})
+        d.channels = dev->getInputChannelNames();
+      out.push_back(d);
+    }
   }
-  return names;
+  return out;
 }
 
-bool MicInput::open(const juce::String &deviceName) {
+bool MicInput::open(const juce::String &deviceName, int channel) {
   close();
   manager = std::make_unique<juce::AudioDeviceManager>();
   // 2 inputs max (a stereo interface pair is summed to mono), no outputs.
@@ -31,7 +40,11 @@ bool MicInput::open(const juce::String &deviceName) {
   auto setup = manager->getAudioDeviceSetup();
   setup.inputDeviceName = deviceName;
   setup.outputDeviceName = {};
-  setup.useDefaultInputChannels = true;
+  setup.useDefaultInputChannels = channel < 0;
+  if (channel >= 0) { // just the input the mic is plugged into
+    setup.inputChannels.clear();
+    setup.inputChannels.setBit(channel);
+  }
   setup.useDefaultOutputChannels = false;
   setup.outputChannels.clear();
   const juce::String err2 = manager->setAudioDeviceSetup(setup, true);
@@ -42,7 +55,7 @@ bool MicInput::open(const juce::String &deviceName) {
   }
   manager->addAudioCallback(this);
   opened = true;
-  juce::Logger::writeToLog("DawBS mic: " + deviceName + " at " +
+  juce::Logger::writeToLog("DawBS mic: " + deviceName + (channel >= 0 ? " input " + juce::String(channel + 1) : juce::String()) + " at " +
                            juce::String(manager->getCurrentAudioDevice()->getCurrentSampleRate()) + " Hz");
   return true;
 }

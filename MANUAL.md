@@ -1,6 +1,6 @@
 # DawBS Manual
 
-**Version 0.5.14** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
+**Version 0.5.15** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
 
 DawBS records your DAW's screen, master audio and (if you want) your voice straight into clips that are ready to post: TikTok, Instagram Reels and posts, YouTube Shorts and regular YouTube. Put it on your master channel, press record, and you get a finished video, with no screen recorder, virtual audio device or routing.
 
@@ -59,7 +59,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 
 1. Rescan plug-ins in your DAW.
 2. Put **DawBS** on the **master channel**, as the last plug-in.
-3. Open its window. The footer should read **v0.5.14** and the dot on the right turns to **READY** once the recorder is running.
+3. Open its window. The footer should read **v0.5.15** and the dot on the right turns to **READY** once the recorder is running.
 4. The first time you record, macOS asks for **Screen Recording** permission for *DawBSRecorder*. Allow it in System Settings → Privacy & Security → Screen Recording, then press record again.
 
 ## 3. Your first clip in one minute
@@ -99,7 +99,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 - **Version, sample rate and tempo.**
 - **↶ UNDO / REDO ↷** (see [Undo](#9-undo-and-redo)).
 - **PRESETS ▾**: ready-made setups.
-- **SKIN ▾**: 10 colour skins, each in light and dark. Your choice follows you to every project.
+- **SKIN ▾**: 10 colour skins, each in light and dark. It starts as **Haint Blue**, light. DawBS remembers your last choice in every project and every new instance.
 - **SIZE ▾**: window size from 50% to 200%.
 - **The status dot:** STARTING, READY, COUNTDOWN, REC, PAUSED or FINISHING.
 
@@ -236,16 +236,22 @@ The line under it estimates MB per minute for your settings.
 - **FLAC:** lossless, about a third of WAV's size.
 - **MP3 320:** small. This needs FFmpeg's LAME encoder, which Homebrew's FFmpeg includes. If it's missing, DawBS keeps the WAV.
 
-**MIC:** talk over your track.
-- Click the mic button and pick any microphone or audio-interface input your Mac sees: built-in, USB, an interface input or AirPods. **Off** turns it off. **Mic level** sets the voice at −6, 0, +6 or +12 dB.
-- Your voice is mixed over the master in every file: the video, the separate audio, the full-screen file and the trimmed copy.
-- The mic opens only while you record, so the orange mic dot in the menu bar shows only during takes. The first time, macOS asks for **Microphone** permission for *DawBSRecorder*.
-- **DUCK** is sidechain ducking. While you talk, the master drops so your voice is clear; when you stop, it comes back in about half a second. A short pause between words doesn't bring it back.
+**MIC:** talk over your track. Click the mic button and choose where your voice comes from.
+
+- **From a DAW track (sidechain).** Best when your mic already has a track in your DAW, with your own EQ or compression on it.
+  1. Choose **From a DAW track (sidechain)**.
+  2. In your DAW, route the vocal track into DawBS's sidechain input. In **Bitwig**, open DawBS on the master and use the **sidechain chooser** in its device header to pick your vocal track. Most DAWs with VST3 or AU sidechain inputs have a similar chooser.
+  3. The button shows **NOT ROUTED**, **ROUTED** or **SIGNAL** (sound is coming in), so you can check before you record.
+  4. Keep the vocal track out of the master itself, for example by sending its output to an unused output. Otherwise your voice is in the master too, gets ducked along with the music, and is heard twice in the take.
+- **An audio input.** For a mic that's plugged in but has no track. Pick your audio interface, then the exact input your mic is on, for example *Input 2*. Devices with one input show no submenu. *Inputs 1 + 2 mixed* sums the first two. The mic opens only while you record, and the first time macOS asks for **Microphone** permission for *DawBSRecorder*.
+- **Off.**
+- **Voice level:** −6, 0, +6 or +12 dB.
+- **DUCK** is sidechain ducking. While you talk, the master drops so your voice is clear. When you stop, it comes back within about half a second. A short pause between words doesn't bring it back.
   - **Off:** no ducking.
   - **Light:** −6 dB.
   - **Medium:** −12 dB (the default).
   - **Heavy:** −18 dB, for talking over loud mixes.
-- Ducking only affects the recording. What you hear in your DAW doesn't change, and quiet room noise doesn't trigger it.
+- Your voice is in every file the take makes, and only the recording is ducked. What you hear in your DAW doesn't change, and quiet room noise doesn't trigger the ducking.
 - Wear headphones, or the mic picks up your speakers.
 
 **ADDITIONAL EXPORTS**
@@ -365,7 +371,11 @@ Allow **DawBSRecorder** in System Settings → Privacy & Security → **Screen R
 DawBS has to be on the **master** channel, as the last plug-in. GAIN changes only the recording; check the meter while you play.
 
 **My voice isn't in the take.**
-Check EXPORT → MIC shows your mic, not MIC OFF. If the note under the output preview says the mic couldn't open, allow **DawBSRecorder** in System Settings → Privacy & Security → **Microphone**, then record again. A mic shown as "not connected" was unplugged; pick it again once it's back.
+- **With From a DAW track:** the MIC button must say ROUTED or SIGNAL, not NOT ROUTED. Route the vocal track into DawBS's sidechain (see EXPORT → MIC), and check the track is actually getting signal: arm or monitor it.
+- **With an audio input:** check you picked the right input on your interface. If the note under the output preview says the mic couldn't open, allow **DawBSRecorder** in System Settings → Privacy & Security → **Microphone**, then record again. A mic shown as "not connected" was unplugged; pick it again once it's back.
+
+**My voice gets quieter along with the music.**
+The vocal track is also playing through the master, so DawBS ducks it with the music. Send the vocal track's output somewhere other than the master and let it reach DawBS only through the sidechain.
 
 **I hear my track twice, or an echo, in the voice.**
 The mic is picking up your speakers. Use headphones, or set DUCK to Heavy.

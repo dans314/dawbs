@@ -39,7 +39,7 @@ struct Skin {
 
 inline const std::array<Skin, 10> &skins() {
   static const std::array<Skin, 10> list{{
-      {"Haint (default)", 0xff3b8893, 0xff3b8893, 0xff143b41},
+      {"Haint Blue", 0xff3b8893, 0xff3b8893, 0xff143b41},
       {"Porch Coral", 0xffc4573c, 0xffd9694c, 0xff3a1f19},
       {"Magnolia Green", 0xff2f6b55, 0xff3a7d63, 0xff142a22},
       {"Indigo Dye", 0xff3f4f96, 0xff4b5ca8, 0xff181d3a},

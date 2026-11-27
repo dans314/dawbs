@@ -1039,7 +1039,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   if (const juce::String micName = json["micDevice"].toString(); micName.isNotEmpty()) {
     if (!micInput)
       micInput = std::make_unique<MicInput>();
-    if (micInput->open(micName)) {
+    const int micChannel = json.hasProperty("micChannel") ? static_cast<int>(json["micChannel"]) : -1;
+    if (micInput->open(micName, micChannel)) {
       micInput->startTake();
       micForTake = micInput.get();
     } else {
@@ -1836,8 +1837,15 @@ void RecorderApp::listSources() {
     juce::MessageManager::callAsync([this, replyVar] {
       // Microphones (Core Audio inputs), listed on the message thread.
       juce::Array<juce::var> micList;
-      for (const auto &m : MicInput::listInputs())
-        micList.add(m);
+      for (const auto &m : MicInput::listInputs()) {
+        juce::DynamicObject::Ptr o(new juce::DynamicObject());
+        o->setProperty("name", m.name);
+        juce::Array<juce::var> ins;
+        for (const auto &c : m.channels)
+          ins.add(c);
+        o->setProperty("inputs", ins);
+        micList.add(juce::var(o.get()));
+      }
       if (auto *o = replyVar.getDynamicObject())
         o->setProperty("mics", micList);
       if (ipcServer)

@@ -21,7 +21,7 @@ DawBS is a free macOS plug-in (VST3 / AU / CLAP) for your master channel. Press 
   - Captions in 10 fonts with a full style panel.
   - An @handle or logo watermark, with saved marks.
   - You drag layers on the output preview, with snap to grid.
-- **Voice:** record any mic over the track, with sidechain ducking (the master dips while you talk).
+- **Voice:** your vocal track from the DAW (through DawBS's sidechain input) or any audio-interface input, mixed over the track with sidechain ducking (the master dips while you talk).
 - **Export:**
   - H.265, H.264 or ProRes.
   - MP4, crash-safe MKV, or MKV + MP4.
@@ -34,7 +34,7 @@ DawBS is a free macOS plug-in (VST3 / AU / CLAP) for your master channel. Press 
   - Undo and redo from your DAW.
   - Count-in, DAW sync and global shortcuts.
   - Pause and resume.
-  - 10 skins, light and dark.
+  - 10 skins, light and dark (Haint Blue by default, and DawBS remembers your choice).
 
 ## Quick start
 

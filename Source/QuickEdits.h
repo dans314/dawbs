@@ -62,7 +62,9 @@ struct QuickEdits {
   bool cursorHighlight = false; ///< Follow: a ring around the mouse in the video
   bool exportCamera = false;    ///< also save the camera feed as its own video
   // Voice mic (recorded by the recorder app) + ducking of the master under it
-  juce::String micDevice;       ///< Core Audio input name; empty = no mic
+  int micSource = 0;            ///< 0 off, 1 an audio input (micDevice / micChannel), 2 a DAW track (sidechain)
+  juce::String micDevice;       ///< Core Audio input name
+  int micChannel = -1;          ///< input on that device (0-based); -1 = its default inputs mixed
   int micDuck = 2;              ///< 0 off, 1 light (-6 dB), 2 medium (-12), 3 heavy (-18)
   float micGainDb = 0.0f;       ///< -6 / 0 / +6 / +12
 
@@ -106,7 +108,9 @@ struct QuickEdits {
     o->setProperty("layerSnap", layerSnap);
     o->setProperty("cursorHighlight", cursorHighlight);
     o->setProperty("exportCamera", exportCamera);
+    o->setProperty("micSource", micSource);
     o->setProperty("micDevice", micDevice);
+    o->setProperty("micChannel", micChannel);
     o->setProperty("micDuck", micDuck);
     o->setProperty("micGainDb", micGainDb);
     return juce::var(o);
@@ -160,6 +164,8 @@ struct QuickEdits {
     q.cursorHighlight = b("cursorHighlight", false);
     q.exportCamera = b("exportCamera", false);
     q.micDevice = s("micDevice");
+    q.micChannel = juce::jlimit(-1, 63, i("micChannel", -1));
+    q.micSource = juce::jlimit(0, 2, i("micSource", q.micDevice.isNotEmpty() ? 1 : 0));
     q.micDuck = juce::jlimit(0, 3, i("micDuck", 2));
     q.micGainDb = (float)juce::jlimit(-12.0, 12.0, d("micGainDb", 0.0));
     return q;

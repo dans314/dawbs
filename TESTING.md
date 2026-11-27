@@ -1,4 +1,20 @@
-# DawBS v0.5.14 — test list
+# DawBS v0.5.15 — test list
+
+## New in v0.5.15: check first
+
+1. **MIC from a Bitwig track.**
+   1. Export → MIC → **From a DAW track (sidechain)**.
+   2. In Bitwig, on DawBS's device on the master, pick your vocal track in the sidechain chooser.
+   3. The MIC button should change from NOT ROUTED to ROUTED, and to SIGNAL when you speak.
+   4. Record, talk over a loop, and check the take: your voice is on top and the loop dips while you talk.
+   - Keep the vocal track's own output out of the master, or the voice is ducked and doubled.
+   - Your DAW's playback isn't changed, only the recording.
+2. **MIC from an interface input.** Under your interface, the MIC menu now lists each input (Input 1, Input 2, ...). Pick the one your mic is on and record a take.
+3. **Skin is remembered.**
+   - Pick a skin, close the project, reopen it (or add DawBS to a new project): the same skin comes back on every control.
+   - A first install starts as **Haint Blue** (renamed from Haint).
+   - If it ever doesn't stick, send plugin.log: it now notes when the settings file can't be saved.
+
 
 ## New in v0.5.14: check first
 

@@ -62,7 +62,7 @@ static void site() {
     DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(0); go(ed, p, "record"); }
   { DawCastProcessor p; prep(p, daw, cam); auto q = p.getQuickEdits(); q.visStyle = 7; q.visPosition = 0; p.setQuickEdits(q);
     DawCastEditor ed(p); dawcast::ui::applySkin(3, true); ed.applyTheme(); ed.setPage(1); go(ed, p, "layers-dark"); }
-  { DawCastProcessor p; prep(p, daw, cam); p.formatPreset = 1; auto q = p.getQuickEdits(); q.container = 2; q.micDevice = "Shure MV7"; q.micDuck = 2; q.exportWav = true; q.audioFormat = 2; q.trimLeadSeconds = 5; q.platform = 7; p.setQuickEdits(q);
+  { DawCastProcessor p; prep(p, daw, cam); p.formatPreset = 1; auto q = p.getQuickEdits(); q.container = 2; q.micSource = 1; q.micDevice = "Scarlett 4i4 USB"; q.micChannel = 1; q.micDuck = 2; q.exportWav = true; q.audioFormat = 2; q.trimLeadSeconds = 5; q.platform = 7; p.setQuickEdits(q);
     DawCastEditor ed(p); dawcast::ui::applySkin(0, false); ed.applyTheme(); ed.setPage(3); go(ed, p, "export"); }
   { DawCastProcessor p; prep(p, daw, cam); auto q = p.getQuickEdits(); q.visStyle = 5; q.visPosition = 1; p.setQuickEdits(q); p.formatPreset = 4;
     DawCastEditor ed(p); dawcast::ui::applySkin(9, false); ed.applyTheme(); ed.setPage(1); go(ed, p, "ring-azalea"); }
@@ -77,4 +77,52 @@ static void site() {
     DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); dawcast::ui::applySkin(s, dark); ed.applyTheme(); ed.setPage(0);
     shot(ed, p, "/tmp/site/skin_" + juce::String(s) + "_" + juce::String(dark) + ".png", 0.5f);
   }
+}
+// The skin from the user's prefs must fully apply on open (no applyTheme call here).
+static void skinPref() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  dawcast::userPrefs().setValue("skin", 3); dawcast::userPrefs().setValue("dark", true); dawcast::userPrefs().saveIfNeeded();
+  { DawCastProcessor p; prep(p, daw, cam); DawCastEditor ed(p); ed.setPage(3);
+    shot(ed, p, "/tmp/skinpref_open.png", 0.6f); }
+  dawcast::userPrefs().setValue("skin", 0); dawcast::userPrefs().setValue("dark", false); dawcast::userPrefs().saveIfNeeded();
+}
+// MIC from a DAW track: sidechain voice mixed + master ducked, in the recording only.
+extern std::vector<float> gRecL, gRecR;
+static void sidechainTest() {
+  bool ok = true;
+  DawCastProcessor p;
+  auto layout = p.getBusesLayout();
+  layout.inputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+  printf("SC: layout accepted %d\n", (int)p.setBusesLayout(layout));
+  p.prepareToPlay(48000.0, 512);
+  auto q = p.getQuickEdits(); q.micSource = 2; q.micDuck = 2; q.micGainDb = 0; p.setQuickEdits(q);
+  p.recordingActive = true;
+  juce::MidiBuffer midi; juce::AudioBuffer<float> buf(4, 512);
+  const int blocks = 48000 * 4 / 512; long n0 = 0; double maxOutErr = 0;
+  for (int b = 0; b < blocks; ++b) {
+    for (int i = 0; i < 512; ++i) {
+      const long t = n0 + i;
+      const float music = 0.4f * (float)std::sin(2 * M_PI * 110.0 * t / 48000.0);
+      const bool talk = t > 48000 && t < 48000 * 2;
+      const float voice = talk ? 0.25f * (float)std::sin(2 * M_PI * 330.0 * t / 48000.0) : 0.0f;
+      buf.setSample(0, i, music); buf.setSample(1, i, music); buf.setSample(2, i, voice); buf.setSample(3, i, voice);
+    }
+    juce::AudioBuffer<float> before; before.makeCopyOf(buf);
+    p.processBlock(buf, midi);
+    for (int i = 0; i < 512; ++i) maxOutErr = std::max(maxOutErr, (double)std::abs(buf.getSample(0, i) - before.getSample(0, i)));
+    n0 += 512;
+  }
+  auto rms = [&](long a, long b, float f) { double c = 0, s = 0; for (long i = a; i < b; ++i) { c += gRecL[i] * std::cos(2 * M_PI * f * i / 48000.0); s += gRecL[i] * std::sin(2 * M_PI * f * i / 48000.0); } return 2.0 * std::sqrt(c * c + s * s) / (b - a); };
+  const double musicBefore = rms(24000, 47000, 110), musicDuring = rms(48000 + 12000, 96000 - 2000, 110), voiceDuring = rms(48000 + 12000, 96000 - 2000, 330), musicAfter = rms(96000 + 60000, 192000, 110);
+  printf("SC: recording got %zu samples; music %.3f before, %.3f while talking (%.1f dB), %.3f after; voice %.3f; DAW output changed by %.6f\n",
+         gRecL.size(), musicBefore, musicDuring, 20 * std::log10(musicDuring / musicBefore), musicAfter, voiceDuring, maxOutErr);
+  ok &= std::abs(20 * std::log10(musicDuring / musicBefore) + 12.0) < 0.6 && std::abs(voiceDuring - 0.25) < 0.01 && musicAfter > 0.39 && maxOutErr == 0.0;
+  // not routed: plain master, no voice
+  gRecL.clear(); gRecR.clear(); layout.inputBuses.getReference(1) = juce::AudioChannelSet::disabled(); p.setBusesLayout(layout);
+  juce::AudioBuffer<float> b2(2, 512); for (int i = 0; i < 512; ++i) { b2.setSample(0, i, 0.3f); b2.setSample(1, i, 0.3f); }
+  p.processBlock(b2, midi);
+  printf("SC: not routed -> connected %d, sample %.3f (want 0.300)\n", (int)p.isSidechainConnected(), gRecL.empty() ? -1.0f : gRecL[100]);
+  ok &= !p.isSidechainConnected() && !gRecL.empty() && std::abs(gRecL[100] - 0.3f) < 1e-6;
+  puts(ok ? "SIDECHAIN PASS" : "SIDECHAIN FAIL");
 }

@@ -18,7 +18,10 @@ DawCastProcessor::DawCastProcessor()
     : AudioProcessor(
           BusesProperties()
               .withInput("Input", juce::AudioChannelSet::stereo(), true)
-              .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
+              .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+              // Voice from a DAW track (MIC > From a DAW track): route your vocal
+              // track into this sidechain. Only the recording hears it.
+              .withInput("Voice (sidechain)", juce::AudioChannelSet::stereo(), false)) {
   outputPath = juce::File::getSpecialLocation(juce::File::userMoviesDirectory)
                    .getChildFile("DawBS")
                    .getFullPathName();
@@ -123,9 +126,24 @@ DawCastProcessor::~DawCastProcessor() {
   }
 }
 
+bool DawCastProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const {
+  const auto in = layouts.getMainInputChannelSet(), out = layouts.getMainOutputChannelSet();
+  if (in != out || (out != juce::AudioChannelSet::stereo() && out != juce::AudioChannelSet::mono()))
+    return false;
+  if (layouts.inputBuses.size() > 1) { // the voice sidechain: off, mono or stereo
+    const auto sc = layouts.inputBuses[1];
+    return sc.isDisabled() || sc == juce::AudioChannelSet::mono() || sc == juce::AudioChannelSet::stereo();
+  }
+  return true;
+}
+
 void DawCastProcessor::prepareToPlay(double sampleRate,
-                                     int /*samplesPerBlock*/) {
+                                     int samplesPerBlock) {
   currentSampleRate = sampleRate;
+  // Voice from a DAW track: mixed + ducked into the recording only.
+  recordMix.setSize(2, juce::jmax(64, samplesPerBlock), false, false, true);
+  voiceMono.assign((size_t)juce::jmax(64, samplesPerBlock), 0.0f);
+  voiceDucker.prepare(sampleRate);
 
   // 共有メモリを初期化（失敗してもローカルバッファにフォールバック）
   ringBuffer.initSharedMemory();
@@ -199,9 +217,46 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
     }
   }
 
+  // Voice from a DAW track (sidechain): level for the UI, and a note that it's connected.
+  auto *scBus = getBusCount(true) > 1 ? getBus(true, 1) : nullptr;
+  const bool scOn = scBus != nullptr && scBus->isEnabled() && scBus->getNumberOfChannels() > 0;
+  sidechainConnected.store(scOn);
+  juce::AudioBuffer<float> voice;
+  if (scOn) {
+    voice = getBusBuffer(buffer, true, 1);
+    float m = 0.0f;
+    for (int ch = 0; ch < voice.getNumChannels(); ++ch)
+      m = juce::jmax(m, voice.getMagnitude(ch, 0, n));
+    if (m > 0.001f) // above -60 dBFS: something is coming in
+      lastVoiceMs.store(juce::Time::getMillisecondCounter());
+  }
+
   // 入力バッファをそのままスルーしつつ、録画中のみリングバッファに書き込む
-  if (recordingActive.load())
-    ringBuffer.write(buffer, buffer.getNumSamples(), gain, limiterOn.load());
+  // (the DAW's own output is never changed)
+  if (recordingActive.load()) {
+    auto main = getBusBuffer(buffer, true, 0);
+    if (micSourceRt.load() == 2 && scOn && n <= recordMix.getNumSamples() &&
+        n <= (int)voiceMono.size() && main.getNumChannels() > 0) {
+      // Mix the voice over the master, ducking the master while you talk.
+      for (int ch = 0; ch < 2; ++ch)
+        recordMix.copyFrom(ch, 0, main, juce::jmin(ch, main.getNumChannels() - 1), 0, n);
+      recordMix.applyGain(0, n, gain);
+      const int vch = voice.getNumChannels();
+      for (int i = 0; i < n; ++i) {
+        float v = 0.0f;
+        for (int ch = 0; ch < vch; ++ch)
+          v += voice.getSample(ch, i);
+        voiceMono[(size_t)i] = v / (float)vch;
+      }
+      voiceDucker.setParams(duckDbRt.load(), micGainRt.load());
+      voiceDucker.process(recordMix.getArrayOfWritePointers(), 2, voiceMono.data(), n);
+      ringBuffer.write(recordMix, n, 1.0f, limiterOn.load());
+    } else {
+      ringBuffer.write(main, n, gain, limiterOn.load());
+    }
+  } else {
+    voiceDucker.reset();
+  }
 }
 
 juce::AudioProcessorEditor *DawCastProcessor::createEditor() {
@@ -225,6 +280,8 @@ void DawCastProcessor::getStateInformation(juce::MemoryBlock &destData) {
   xml->setAttribute("overlaySource", overlaySource);
   xml->setAttribute("overlayFile", overlayFile);
   xml->setAttribute("editorWidth", editorWidth);
+  xml->setAttribute("skin", skin);
+  xml->setAttribute("skinDark", skinDark ? 1 : 0);
   xml->setAttribute("inputGainDb", (double)inputGainDb.load());
   xml->setAttribute("limiter", limiterOn.load() ? 1 : 0);
   xml->setAttribute("displayId", juce::String(displayId));
@@ -274,6 +331,8 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
       overlaySource = "off"; // window / screen overlays were removed
     setOverlayFile(xml->getStringAttribute("overlayFile"));
     editorWidth = xml->getIntAttribute("editorWidth", editorWidth);
+    skin = xml->getIntAttribute("skin", skin);
+    skinDark = xml->getIntAttribute("skinDark", skinDark ? 1 : 0) != 0;
     setInputGainDb((float)xml->getDoubleAttribute("inputGainDb", 0.0));
     limiterOn.store(xml->getIntAttribute("limiter", 1) != 0);
     displayId = xml->getStringAttribute("displayId", "0").getLargeIntValue();
@@ -281,6 +340,9 @@ void DawCastProcessor::setStateInformation(const void *data, // NOSONAR - requir
     snapToGrid = xml->getIntAttribute("snapToGrid", 0) != 0;
     if (xml->hasAttribute("quickEdits"))
       quickEdits = dawcast::QuickEdits::fromVar(juce::JSON::parse(xml->getStringAttribute("quickEdits")));
+    micSourceRt.store(quickEdits.micSource);
+    duckDbRt.store(dawcast::duckDbFor(quickEdits.micDuck));
+    micGainRt.store(quickEdits.micGainDb);
     setPipCorner(xml->getIntAttribute("pipCorner", pipCorner));
     pipPosX = xml->getDoubleAttribute("pipPosX", -1.0);
     pipPosY = xml->getDoubleAttribute("pipPosY", -1.0);
@@ -318,7 +380,9 @@ juce::MemoryBlock DawCastProcessor::editSnapshot() const {
   juce::MemoryBlock m;
   const_cast<DawCastProcessor *>(this)->getStateInformation(m);
   if (auto xml = getXmlFromBinary(m.getData(), (int)m.getSize())) {
-    xml->removeAttribute("editorWidth"); // window size isn't an edit
+    xml->removeAttribute("editorWidth"); // window size and skin aren't edits
+    xml->removeAttribute("skin");
+    xml->removeAttribute("skinDark");
     juce::MemoryBlock out;
     copyXmlToBinary(*xml, out);
     return out;
@@ -466,6 +530,8 @@ void DawCastProcessor::startRecording(const IPCClient::StartParams &params) {
   p.pipEnabled = getPipEnabled();
   p.extras = quickEdits.toVar();
   if (auto *ex = p.extras.getDynamicObject()) {
+    if (quickEdits.micSource != 1) // off, or the voice comes in through the sidechain
+      ex->setProperty("micDevice", juce::String());
     ex->setProperty("overlaySource", getPipEnabled() ? overlaySource : juce::String("off"));
     ex->setProperty("overlayFile", overlayFile);
     double aspect = 0.75; // camera 4:3
@@ -673,6 +739,10 @@ void DawCastProcessor::startRecordingFromSettings() {
     setStatusMessage("Pick a window first (Record > Source > Window).", true);
     return;
   }
+  if (quickEdits.micSource == 2 && !sidechainConnected.load())
+    setStatusMessage("MIC is set to a DAW track, but nothing is routed into DawBS's sidechain yet, so "
+                     "this take has no voice. In Bitwig: DawBS's device header > sidechain > pick your vocal track.",
+                     true);
   IPCClient::StartParams params;
   params.sampleRate = currentSampleRate;
   params.captureMode = captureMode == "region" ? juce::String("display") : captureMode;
@@ -819,8 +889,7 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
         sourceDisplays = *d;
       sourceMics.clear();
       if (auto *m = v["mics"].getArray())
-        for (const auto &e : *m)
-          sourceMics.add(e.toString());
+        sourceMics = *m; // {name, inputs[]} (or plain names from an older recorder)
     }
     ++sourcesSerial;
   } else if (status == "warning") {
@@ -948,7 +1017,7 @@ void DawCastProcessor::getSources(juce::Array<juce::var> &windows,
   cameras = sourceCameras;
 }
 
-juce::StringArray DawCastProcessor::getMics() const {
+juce::Array<juce::var> DawCastProcessor::getMics() const {
   const juce::SpinLock::ScopedLockType sl(uiLock);
   return sourceMics;
 }

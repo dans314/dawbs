@@ -4,6 +4,7 @@
 #include "DSP/RecorderAppLauncher.h"
 #include "Caption.h"
 #include "QuickEdits.h"
+#include "Recorder/VoiceDuck.h"
 #include <array>
 #include <atomic>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -24,6 +25,7 @@ public:
 
   juce::AudioProcessorEditor *createEditor() override;
   bool hasEditor() const override { return true; }
+  bool isBusesLayoutSupported(const BusesLayout &layouts) const override;
 
   const juce::String getName() const override { return JucePlugin_Name; } // NOSONAR - base class signature requires const return type
 
@@ -71,6 +73,9 @@ public:
   void setQuickEdits(const dawcast::QuickEdits &q) {
     const bool keysChanged = q.hotkeys != quickEdits.hotkeys;
     quickEdits = q;
+    micSourceRt.store(q.micSource); // the audio thread reads these, not quickEdits
+    duckDbRt.store(dawcast::duckDbFor(q.micDuck));
+    micGainRt.store(q.micGainDb);
     if (keysChanged)
       sendHotkeys();
   }
@@ -208,8 +213,14 @@ public:
   /** serial increments each time a new list arrives. */
   void getSources(juce::Array<juce::var> &windows, juce::Array<juce::var> &cameras,
                   int &serial) const;
-  /** Microphones the recorder can open (arrive with the sources). */
-  juce::StringArray getMics() const;
+  /** Audio inputs the recorder can open: {name, inputs[]} (arrive with the sources). */
+  juce::Array<juce::var> getMics() const;
+  /** MIC from a DAW track: is a track routed into the sidechain, and is it
+   *  sending sound (within the last 2 s)? */
+  bool isSidechainConnected() const noexcept { return sidechainConnected.load(); }
+  bool isVoiceSignal() const noexcept {
+    return juce::Time::getMillisecondCounter() - lastVoiceMs.load() < 2000;
+  }
 
   // ── Camera bubble (picture-in-picture) ────────────────────
   /** Overlay bubble on top of the main source: "off" | "camera" | "image" | "video" */
@@ -270,6 +281,11 @@ public:
     cropCentreY = juce::jlimit(0.0, 1.0, cy);
     cropZoom = juce::jlimit(0.1, 1.0, zoom);
   }
+
+  /** Skin (also saved user-wide; this copy travels with the project). */
+  int getSkin() const noexcept { return skin; }
+  bool getSkinDark() const noexcept { return skinDark; }
+  void setSkin(int s, bool dark) noexcept { skin = s; skinDark = dark; }
 
   /** Editor width the user last scaled the window to. */
   int getEditorWidth() const noexcept { return editorWidth; }
@@ -350,6 +366,8 @@ private:
   juce::Rectangle<double> captureBounds;
   juce::Image overlayImage;
   int editorWidth{0};
+  int skin{0};
+  bool skinDark{false};
   std::atomic<bool> paused{false};
   std::atomic<float> inputGainDb{0.0f};
   std::atomic<bool> limiterOn{true};
@@ -371,7 +389,15 @@ private:
   bool pipCircle{true};
   dawcast::TextStyle textStyle;
   juce::Array<juce::var> sourceWindows, sourceCameras;
-  juce::StringArray sourceMics;
+  juce::Array<juce::var> sourceMics;
+  // Voice from a DAW track (sidechain bus), mixed + ducked into the recording
+  juce::AudioBuffer<float> recordMix;
+  std::vector<float> voiceMono;
+  dawcast::VoiceDucker voiceDucker;
+  std::atomic<int> micSourceRt{0};
+  std::atomic<float> duckDbRt{-12.0f}, micGainRt{0.0f};
+  std::atomic<bool> sidechainConnected{false};
+  std::atomic<juce::uint32> lastVoiceMs{0};
   std::atomic<int> sourcesSerial{0};
   juce::Image pipPreviewFrame;
   bool framingFill{true};

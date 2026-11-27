@@ -22,8 +22,8 @@ public:
     detRelease = coeff(0.120);
     // Master gain: dips quickly when you start talking, comes back gently.
     gainAttack = coeff(0.040);
-    gainRelease = coeff(0.450);
-    holdSamples = (int)(0.25 * sr); // keep it down through short pauses between words
+    gainRelease = coeff(0.150);
+    holdSamples = (int)(0.25 * sr); // keep it down through short pauses between words (back up ~0.6 s after you stop)
     reset();
   }
   void reset() {

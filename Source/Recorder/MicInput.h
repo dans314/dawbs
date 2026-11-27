@@ -14,11 +14,16 @@ public:
   MicInput();
   ~MicInput() override;
 
-  /** Input device names (for the plugin's menu). Message thread. */
-  static juce::StringArray listInputs();
+  struct InputDevice {
+    juce::String name;          ///< device (e.g. "Scarlett 4i4 USB")
+    juce::StringArray channels; ///< its inputs (e.g. "Input 1", "Input 2", ...)
+  };
+  /** Input devices and their channels (for the plugin's menu). Message thread. */
+  static std::vector<InputDevice> listInputs();
 
-  /** Opens `deviceName` (an entry from listInputs). Message thread. */
-  bool open(const juce::String &deviceName);
+  /** Opens `deviceName`; `channel` = one input (0-based), or -1 for the
+   *  device's default inputs mixed to mono. Message thread. */
+  bool open(const juce::String &deviceName, int channel = -1);
   void close();
   bool isOpen() const noexcept { return opened.load(); }
   double deviceRate() const noexcept { return devRate.load(); }

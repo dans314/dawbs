@@ -2,7 +2,7 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-26 · version v0.5.14_
+_Last updated: 2026-11-26 · version v0.5.15_
 
 ---
 
@@ -123,7 +123,7 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
     - SIZE (Small / Medium / High / Max, with MB/min).
     - FPS (60 / 30).
     - AUDIO (Off / WAV / FLAC / MP3 320).
-    - MIC (device + level menu; DUCK Off / Light / Medium / Heavy).
+    - MIC (From a DAW track (sidechain) or an audio input + input channel, voice level; DUCK Off / Light / Medium / Heavy).
     - ADDITIONAL EXPORTS (camera file, one folder per take).
     - TRIM (silence trim copy: Off / 2 / 5 / 10 s).
 - **Footer:** version | kHz | BPM, ↶ UNDO, REDO ↷, PRESETS ▾ (hover panel), SKIN ▾ (10 skins × light/dark), SIZE ▾, state dot.
@@ -191,6 +191,19 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
     - Gone from the plug-in: UI row, processor logic, record-button replay mode, the two replay presets (now 17), and the docs and site.
     - `QuickEdits::replaySeconds` is always 0. The recorder's replay code (`RecorderApp` ReplayTimer / `replay_save`, `FFmpegMuxer::rotateOutput`) is still there but nothing reaches it; delete it once a Mac compile can verify.
 
+- **v0.5.15:**
+  - **MIC from a DAW track:** the plug-in has a second input bus, "Voice (sidechain)", which is off until routed; `isBusesLayoutSupported` allows it off, mono or stereo.
+    - With `micSource == 2`, `processBlock` copies the master (×gain) into `recordMix`, mixes the mono sidechain over it with a `VoiceDucker`, and writes that to the ring. The DAW's output is untouched.
+    - The audio thread reads `micSourceRt`, `duckDbRt` and `micGainRt` atomics, which `setQuickEdits` and `setStateInformation` mirror.
+    - The UI shows NOT ROUTED / ROUTED / SIGNAL (`isSidechainConnected`, `isVoiceSignal`).
+    - Harness test: `./harness sidechain`. It checks −12.0 dB ducking, the voice level, an untouched DAW output, and plain master when not routed.
+  - **MIC from a specific interface input:** `MicInput::listInputs()` returns devices with their input channel names, and the sources JSON carries `"mics": [{name, inputs[]}]`. `MicInput::open(name, channel)` opens just that input. Settings: `QuickEdits::micSource` (0 off / 1 input / 2 sidechain) and `micChannel`. The recorder only opens a device when `micSource == 1`.
+  - **Ducker release** is faster: 150 ms after a 250 ms hold, so it's back within about 0.6 s.
+  - **Skin:**
+    - `applyTheme()` now runs at the end of the editor constructor.
+    - The skin is also saved in the project state (fallback when DawBS.settings has no "skin" key), and is left out of undo snapshots.
+    - A settings save failure is logged.
+    - "Haint" is renamed "Haint Blue" (index 0, the first-install default).
 ## 6. How the trickier features work
 
 **DAW undo (v0.5.13)** lives in `PluginProcessor`: `pollEditHistory`, `undo`, `redo`, `parameterValueChanged`.
