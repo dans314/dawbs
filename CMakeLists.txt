@@ -117,6 +117,7 @@ target_sources(DawCastRecorder
         Source/Recorder/VideoFileSource.cpp
         Source/Recorder/HotKeys.mm
         Source/Recorder/SessionDetect.mm
+        Source/Recorder/AudioExport.cpp
 )
 
 target_compile_definitions(DawCastRecorder

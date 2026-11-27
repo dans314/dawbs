@@ -226,6 +226,35 @@ struct Overlay {
 };
 
 /** Composite a premultiplied overlay over a BGRA canvas of the same size. */
+// ─── Mouse highlight ────────────────────────────────────────────
+
+/** Ring radius as a fraction of the canvas's short side. */
+constexpr double kCursorRingRadius = 0.03;
+
+/** A soft filled disc + ring around (cx, cy) on a BGRA canvas, anti-aliased. */
+inline void drawCursorRing(uint8_t *canvas, int stride, int w, int h, double cx, double cy,
+                           const uint8_t bgr[3]) {
+  const double r = kCursorRingRadius * std::min(w, h);
+  const double thick = std::max(2.0, r * 0.16);
+  const int x0 = std::max(0, (int)(cx - r - thick - 1)), x1 = std::min(w - 1, (int)(cx + r + thick + 1));
+  const int y0 = std::max(0, (int)(cy - r - thick - 1)), y1 = std::min(h - 1, (int)(cy + r + thick + 1));
+  for (int y = y0; y <= y1; ++y) {
+    uint8_t *row = canvas + (size_t)y * (size_t)stride;
+    for (int x = x0; x <= x1; ++x) {
+      const double dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = std::sqrt(dx * dx + dy * dy);
+      const double fill = std::clamp(r - d + 0.5, 0.0, 1.0) * 0.22;                 // soft disc
+      const double ring = std::clamp(thick * 0.5 - std::abs(d - r) + 0.5, 0.0, 1.0) * 0.95; // outline
+      const double a = std::max(fill, ring);
+      if (a <= 0.0)
+        continue;
+      uint8_t *p = row + (size_t)x * 4;
+      const int ai = (int)(a * 256.0);
+      for (int c = 0; c < 3; ++c)
+        p[c] = (uint8_t)(p[c] + (((bgr[c] - p[c]) * ai) >> 8));
+    }
+  }
+}
+
 /** An overlay (full canvas or a band of rows) that belongs on a w x h canvas. */
 inline bool overlayFits(const Overlay &o, int w, int h) {
   return !o.empty() && o.width == w && o.originY >= 0 && o.originY + o.height <= h;

@@ -313,7 +313,9 @@ bool FFmpegMuxer::open(const Settings &settings) {
       return false;
     }
     impl->videoStream->time_base = vc->time_base;
-    if (vc->codec_id == AV_CODEC_ID_HEVC) // 'hvc1' so QuickTime, iPhone + the apps play it
+    if (vc->codec_id == AV_CODEC_ID_HEVC && fmt->oformat != nullptr &&
+        (juce::String(fmt->oformat->name).contains("mp4") || juce::String(fmt->oformat->name).contains("mov")))
+      // 'hvc1' so QuickTime, iPhone + the apps play it (MP4 / MOV only; MKV has no such tag)
       impl->videoStream->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
 
     // ビデオフレームバッファ確保
@@ -763,6 +765,18 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   // 3) audio-reactive layers + live badges (visualizer, BPM ...)
   if (st.frameEffects)
     st.frameEffects(impl->canvas.data(), impl->canvasStride, outW, outH, timestampSeconds);
+
+  // 3b) mouse highlight (Follow): a ring where the cursor is in the zoomed frame
+  if (st.cursorHighlight && fill && impl->followTargetX >= 0.0 && plan.srcCrop.w > 0 && plan.srcCrop.h > 0) {
+    const double px = st.sourceCrop.mapX(impl->followTargetX) * srcWidth;
+    const double py = st.sourceCrop.mapY(impl->followTargetY) * srcHeight;
+    const double cx = plan.dst.x + (px - plan.srcCrop.x) * plan.dst.w / plan.srcCrop.w;
+    const double cy = plan.dst.y + (py - plan.srcCrop.y) * plan.dst.h / plan.srcCrop.h;
+    if (cx >= plan.dst.x && cx < plan.dst.x + plan.dst.w && cy >= plan.dst.y && cy < plan.dst.y + plan.dst.h) {
+      static const uint8_t haintBgr[3] = {0xd4, 0xd8, 0xa7};
+      dawcast::drawCursorRing(impl->canvas.data(), impl->canvasStride, outW, outH, cx, cy, haintBgr);
+    }
+  }
 
   // 4) static overlay: caption + watermark
   const auto &overlay = st.overlay;

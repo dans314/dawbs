@@ -95,7 +95,7 @@ private:
   void updateSizeLink();
 
   // Page tabs
-  dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Text", "Export"}};
+  dawcast::ui::SegmentedControl pageTabs{{"Record", "Layers", "Export"}}; ///< Text lives on Layers now
   int page = kRecordPage;
   bool previewPausedForTake = false; ///< Freeze / Off while recording: skip preview work
   int laidOutW = 0, laidOutH = 0; ///< output size the left column was laid out for
@@ -155,13 +155,21 @@ private:
   void choosePlatform(int platform);
   static juce::String platformName(int platform);
   juce::TextEditor nameEditor;
-  dawcast::ui::SegmentedControl codecControl{{"H.265 MP4", "H.264 MP4", "ProRes MOV"}}; ///< smallest -> largest;
+  dawcast::ui::SegmentedControl codecControl{{"H.265", "H.264", "ProRes"}}; ///< smallest -> largest;
   dawcast::ui::SegmentedControl fpsControl{{"60 fps", "30 fps"}};
   dawcast::ui::SegmentedControl sizeModeControl{{"Small", "Medium", "High", "Max"}};
   dawcast::ui::OutlineButton folderButton{"", true};
   dawcast::ui::ToggleTag wavTag{"AUDIO WAV"};
-  dawcast::ui::ToggleTag fullFileTag{"ALSO SAVE THE FULL SCREEN"};
-  dawcast::ui::ToggleTag groupTag{"PUT A TAKE'S FILES IN ONE FOLDER"};
+  dawcast::ui::ToggleTag fullFileTag{"FULL SCREEN FILE"};
+  dawcast::ui::ToggleTag groupTag{"ONE FOLDER PER TAKE"};
+  dawcast::ui::ToggleTag highlightTag{"HIGHLIGHT MOUSE"};
+  dawcast::ui::ToggleTag layerSnapTag{"SNAP LAYERS TO GRID"};
+  dawcast::ui::SegmentedControl containerControl{{"MP4", "MKV", "MKV + MP4"}};
+  dawcast::ui::SegmentedControl audioFormatControl{{"Off", "WAV", "FLAC", "MP3 320"}};
+  dawcast::ui::TextLink presetLink{"", true}; ///< footer: presets
+  void showPresetMenu();
+  void applyPreset(int index);
+  void syncControlsFromProcessor(); ///< after a preset: every control shows the new settings
   dawcast::ui::TextLink recPreviewLink{""}; ///< live preview while recording: live / freeze / off
   void showRecPreviewMenu();
   dawcast::ui::ToggleTag cameraFileTag{"CAMERA FILE"};

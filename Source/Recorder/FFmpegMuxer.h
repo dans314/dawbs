@@ -41,6 +41,7 @@ public:
     dawcast::CropBox crop;
     /** Fill only: move the focus box after the mouse (see setFollowTarget). */
     bool followMouse = false;
+    bool cursorHighlight = false; ///< Follow: a ring around the mouse
     double followEase = 0.09, followDeadZone = 0.2; ///< speed (see dawcast::followParams)
     /** Optional full-canvas overlay (caption text), burned into every frame.
      *  Must be width x height; ignored otherwise. */

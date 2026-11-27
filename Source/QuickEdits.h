@@ -52,7 +52,11 @@ struct QuickEdits {
   // Export
   int platform = kUniversal;    ///< safe-area template, or kAllApps = one file per app
   juce::String fileName;        ///< custom file name; empty = "<session> <bpm>BPM - DAWBS"
-  bool exportWav = false;       ///< also save the recorded audio as a WAV
+  bool exportWav = false;       ///< also save the recorded audio (format: audioFormat)
+  int audioFormat = 1;          ///< 1 WAV (24-bit), 2 FLAC (24-bit), 3 MP3 320 kbps
+  int container = 0;            ///< 0 MP4, 1 MKV (crash-safe), 2 MKV + an MP4 copy
+  bool layerSnap = false;       ///< dragged layers (bubble, text, visual, mark) snap to a grid
+  bool cursorHighlight = false; ///< Follow: a ring around the mouse in the video
   bool exportCamera = false;    ///< also save the camera feed as its own video
 
   juce::var toVar() const {
@@ -90,6 +94,10 @@ struct QuickEdits {
     o->setProperty("platform", juce::String(platformKey(platform)));
     o->setProperty("fileName", fileName);
     o->setProperty("exportWav", exportWav);
+    o->setProperty("audioFormat", audioFormat);
+    o->setProperty("container", container);
+    o->setProperty("layerSnap", layerSnap);
+    o->setProperty("cursorHighlight", cursorHighlight);
     o->setProperty("exportCamera", exportCamera);
     return juce::var(o);
   }
@@ -113,7 +121,7 @@ struct QuickEdits {
     q.watermarkOpacity = (float)juce::jlimit(0.1, 1.0, d("watermarkOpacity", 0.8));
     q.titleText = s("titleText");
     q.titleSeconds = juce::jlimit(0.0, 5.0, d("titleSeconds", 0.0));
-    q.fadeSeconds = juce::jlimit(0.0, 3.0, d("fadeSeconds", 0.0));
+    q.fadeSeconds = 0.0; // fade in / out was removed (v0.5.12)
     q.trimLeadSeconds = juce::jlimit(0.0, 30.0, d("trimLeadSeconds", 0.0));
     q.replaySeconds = juce::jlimit(0.0, 120.0, d("replaySeconds", 0.0));
     q.followDaw = b("followDaw", false);
@@ -136,6 +144,10 @@ struct QuickEdits {
     q.platform = platformFromString(s("platform").toStdString());
     q.fileName = s("fileName");
     q.exportWav = b("exportWav", false);
+    q.audioFormat = juce::jlimit(1, 3, i("audioFormat", 1));
+    q.container = juce::jlimit(0, 2, i("container", 0));
+    q.layerSnap = b("layerSnap", false);
+    q.cursorHighlight = b("cursorHighlight", false);
     q.exportCamera = b("exportCamera", false);
     return q;
   }

@@ -267,6 +267,8 @@ public:
   void setPreviewWanted(bool wanted);
   /** Re-checks what the preview should show (call when recording starts / stops). */
   void refreshPreviewStream() { syncPreview(); }
+  /** A note under the output preview (e.g. which preset was applied). */
+  void showStatus(const juce::String &msg) { setStatusMessage(msg, false); }
   /** Latest preview frame (may be invalid). serial changes per new frame. */
   juce::Image getPreviewFrame(int &serial) const;
   juce::String getPreviewMessage() const;
@@ -297,7 +299,7 @@ private:
   std::atomic<bool> recorderReady{false};
   std::atomic<juce::int64> recordingStartMs{0};
   juce::String outputPath;
-  juce::String captureMode{"application"}; // the DAW's own windows by default
+  juce::String captureMode{"display"}; // the whole screen by default (v0.5.12)
   bool useProRes{false};
   int formatPreset{kVertical};
   int quality{1080};

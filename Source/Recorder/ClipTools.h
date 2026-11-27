@@ -4,7 +4,10 @@
 // segments, keep the last N seconds) and for "best part" clips.
 
 #include <juce_core/juce_core.h>
+#include <functional>
 #include <vector>
+
+struct AVCodec; // FFmpeg
 
 namespace ClipTools {
 
@@ -51,5 +54,18 @@ bool keepSegments(const juce::File &input, const juce::File &output,
  *  values sampled every `stepSeconds`. */
 double loudestWindow(const std::vector<float> &rms, double stepSeconds,
                      double windowSeconds);
+
+/**
+ * Encodes interleaved-or-planar float PCM to an MP3 file (CBR, e.g. 320 kbps)
+ * with FFmpeg's LAME encoder. `read` fills up to `max` frames per channel into
+ * `planes` and returns how many it wrote (0 = end). Returns false if no MP3
+ * encoder is available or the file can't be written.
+ */
+bool encodeMp3(const juce::File &output, int sampleRate, int channels, int kbps,
+               const std::function<int(float *const *planes, int max)> &read);
+
+/** The encoder loop behind encodeMp3, for any audio encoder + container (tests use AAC). */
+bool encodeAudio(const juce::File &output, const AVCodec *codec, const char *container, int sampleRate,
+                 int channels, int kbps, const std::function<int(float *const *planes, int max)> &read);
 
 } // namespace ClipTools

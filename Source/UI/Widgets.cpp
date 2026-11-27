@@ -736,6 +736,32 @@ void FramePreview::paint(juce::Graphics &g) {
                                                       (float)juce::roundToInt(frame.getY())));
   }
 
+  // While dragging with SNAP on: show the grid the layers snap to.
+  if (dragWhat != DragWhat::None && snapLayers) {
+    for (int k = 1; k < 12; ++k) {
+      const bool major = k % 4 == 0 || k == 6; // thirds + centre
+      g.setColour(colours::haint.withAlpha(major ? 0.55f : 0.22f));
+      const float x = frame.getX() + frame.getWidth() * (float)k / 12.0f;
+      const float y = frame.getY() + frame.getHeight() * (float)k / 12.0f;
+      g.drawVerticalLine(juce::roundToInt(x), frame.getY(), frame.getBottom());
+      g.drawHorizontalLine(juce::roundToInt(y), frame.getX(), frame.getRight());
+    }
+  }
+  // Mouse highlight (Follow): the same ring the recorder draws.
+  if (cursorShown && fill) {
+    const auto r = dawcast::cropRectFor(source.isValid() ? source.getWidth() : 16, source.isValid() ? source.getHeight() : 9,
+                                        outW, outH, crop);
+    const double sw = source.isValid() ? source.getWidth() : 16, sh = source.isValid() ? source.getHeight() : 9;
+    const double px = (cursorX * sw - r.x) / juce::jmax(1.0, (double)r.w), py = (cursorY * sh - r.y) / juce::jmax(1.0, (double)r.h);
+    if (px >= 0.0 && px <= 1.0 && py >= 0.0 && py <= 1.0) {
+      const float cx = frame.getX() + (float)px * frame.getWidth(), cy = frame.getY() + (float)py * frame.getHeight();
+      const float rad = (float)(dawcast::kCursorRingRadius * juce::jmin(outW, outH)) * frame.getWidth() / (float)outW;
+      g.setColour(colours::haint.withAlpha(0.22f));
+      g.fillEllipse(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
+      g.setColour(colours::haint.withAlpha(0.95f));
+      g.drawEllipse(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f, juce::jmax(1.5f, rad * 0.16f));
+    }
+  }
   // While dragging: outline what's being moved.
   if (dragWhat != DragWhat::None) {
     const auto b = boxFor(dragWhat);
@@ -788,8 +814,12 @@ void FramePreview::mouseDrag(const juce::MouseEvent &e) {
   if (dragWhat == DragWhat::None)
     return;
   const auto c = toCanvas(e.position) + dragOffset; // new element centre
-  const double fx = juce::jlimit(0.0, 1.0, (double)c.x / outW);
-  const double fy = juce::jlimit(0.0, 1.0, (double)c.y / outH);
+  double fx = juce::jlimit(0.0, 1.0, (double)c.x / outW);
+  double fy = juce::jlimit(0.0, 1.0, (double)c.y / outH);
+  if (snapLayers) { // centre on the grid
+    fx = std::round(fx * 12.0) / 12.0;
+    fy = std::round(fy * 12.0) / 12.0;
+  }
   if (dragWhat == DragWhat::Pip && onPipMoved)
     onPipMoved(fx, fy);
   else if (dragWhat == DragWhat::Caption && onCaptionMoved)

@@ -1,6 +1,7 @@
 #include "RecorderApp.h"
 #include "../ExportOptions.h"
 #include "SessionDetect.h"
+#include "AudioExport.h"
 #include "../SharedAudio.h"
 #include "AudioReceiver.h"
 #include "CameraRecorder.h"
@@ -712,7 +713,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       }
     }
   }
-  currentOutputFile = outputManager->uniqueFile(fileBase, proResOut ? "mov" : "mp4");
+  containerSel = juce::jlimit(0, 2, static_cast<int>(json["container"]));
+  currentOutputFile = outputManager->uniqueFile(fileBase, proResOut ? "mov" : containerSel > 0 ? "mkv" : "mp4");
   masterFile = juce::File();
   pendingVariants.clear();
   if (perAppExport) // clean master, finished per app after the take
@@ -750,6 +752,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
                           muxSettings.followDeadZone);
     muxSettings.followEase = dawcast::easeForFps(muxSettings.followEase, kOutputFps);
     followMouse = muxSettings.followMouse && !fromCamera;
+    muxSettings.cursorHighlight = static_cast<bool>(json["cursorHighlight"]) && followMouse.load();
     muxSettings.crop.zoom =
         json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
     const dawcast::SafeZone zone = dawcast::safeZoneFor(
@@ -906,6 +909,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
 
     // WAV of exactly what goes into the video (and the replay audio ring).
     exportWav = static_cast<bool>(json["exportWav"]);
+    audioFormatSel = json.hasProperty("audioFormat") ? juce::jlimit(1, 3, static_cast<int>(json["audioFormat"])) : 1;
     {
       const juce::ScopedLock wl(wavLock);
       wavWriter.reset();
@@ -1112,8 +1116,10 @@ void RecorderApp::saveReplay() {
     const double total = ClipTools::totalDuration(done);
     const bool ok = ClipTools::joinAndTrim(done, out, juce::jmax(0.0, total - secs), secs);
     juce::MessageManager::callAsync([this, ok, out] {
-      if (ok && exportWav) // same length as the clip, from the lossless ring
+      if (ok && exportWav) { // same length as the clip, from the lossless ring
         writeReplayWav(out.withFileExtension("wav"), ClipTools::totalDuration({out}));
+        convertAudioAsync(out.withFileExtension("wav"));
+      }
       replaySaving = false;
       juce::DynamicObject::Ptr obj(new juce::DynamicObject());
       obj->setProperty("status", ok ? "replay_saved" : "error");
@@ -1225,15 +1231,47 @@ void RecorderApp::stopCapture() {
     return;
   }
   juce::StringArray extra;
-  if (currentWavFile.existsAsFile())
-    extra.add(currentWavFile.getFileName());
+  const juce::File wav = currentWavFile.existsAsFile() ? currentWavFile : juce::File();
+  // MKV + MP4: an upload-ready MP4 copy of the crash-safe MKV (stream copy, no re-encode).
+  juce::File mp4Copy;
+  if (containerSel == 2 && currentOutputFile.hasFileExtension("mkv")) {
+    mp4Copy = outputManager->uniqueFile(currentOutputFile.getFileNameWithoutExtension(), "mp4");
+    extra.add(mp4Copy.getFileName());
+  }
+  if (wav != juce::File())
+    extra.add(audioOutName(wav).getFileName());
   if (cameraFile.existsAsFile())
     extra.add(cameraFile.getFileName());
   if (fullFile.existsAsFile())
     extra.add(fullFile.getFileName());
   reportDone(currentOutputFile, extra);
-  makeTrimmed(currentOutputFile, ffmpegMuxer->getLastEnergyLog(),
-              currentWavFile.existsAsFile() ? currentWavFile : juce::File());
+  if (mp4Copy != juce::File()) {
+    const auto mkv = currentOutputFile;
+    juce::Thread::launch([mkv, mp4Copy] {
+      const bool ok = ClipTools::joinAndTrim({mkv}, mp4Copy, 0.0, 0.0);
+      juce::Logger::writeToLog("DawBSRecorder: MP4 copy " + juce::String(ok ? "saved " : "FAILED ") +
+                               mp4Copy.getFullPathName());
+    });
+  }
+  if (!makeTrimmed(currentOutputFile, ffmpegMuxer->getLastEnergyLog(), wav) && wav != juce::File())
+    convertAudioAsync(wav);
+}
+
+juce::File RecorderApp::audioOutName(const juce::File &wav) const {
+  return audioFormatSel == 2 ? wav.withFileExtension("flac")
+         : audioFormatSel == 3 ? wav.withFileExtension("mp3")
+                               : wav;
+}
+
+juce::File RecorderApp::convertAudio(const juce::File &wav, int format) {
+  return AudioExport::convert(wav, format);
+}
+
+void RecorderApp::convertAudioAsync(const juce::File &wav) {
+  if (audioFormatSel <= 1 || !wav.existsAsFile())
+    return;
+  const int fmt = audioFormatSel;
+  juce::Thread::launch([wav, fmt] { convertAudio(wav, fmt); });
 }
 
 void RecorderApp::reportDone(const juce::File &take, const juce::StringArray &extra) {
@@ -1251,10 +1289,10 @@ void RecorderApp::reportDone(const juce::File &take, const juce::StringArray &ex
 
 // Trim silence: a second copy with the silent stretches cut out, keeping
 // `trimLeadSeconds` before each spot where sound comes back (no re-encode).
-void RecorderApp::makeTrimmed(const juce::File &take, const std::vector<float> &energy,
+bool RecorderApp::makeTrimmed(const juce::File &take, const std::vector<float> &energy,
                               const juce::File &wavSource) {
   if (trimLeadSeconds <= 0.0 || energy.empty())
-    return;
+    return false;
   const double total = energy.size() * 0.5;
   const auto wanted = ClipTools::soundSegments(energy, 0.5, trimLeadSeconds);
   double kept = 0.0;
@@ -1265,11 +1303,12 @@ void RecorderApp::makeTrimmed(const juce::File &take, const std::vector<float> &
       ipcServer->sendStatus(wanted.empty()
                                 ? R"({"status":"trim_skipped","why":"all silence"})"
                                 : R"({"status":"trim_skipped","why":"no silence to cut"})");
-    return;
+    return false;
   }
   const auto out = outputManager->uniqueFile(take.getFileNameWithoutExtension() + " - TRIMMED",
                                              take.getFileExtension().substring(1));
-  juce::Thread::launch([this, take, out, wanted, wavSource, total] {
+  const int audioFmt = audioFormatSel;
+  juce::Thread::launch([this, take, out, wanted, wavSource, total, audioFmt] {
     std::vector<ClipTools::Segment> actual;
     const bool ok = ClipTools::keepSegments(take, out, wanted, &actual);
     double kept = 0.0;
@@ -1280,6 +1319,10 @@ void RecorderApp::makeTrimmed(const juce::File &take, const std::vector<float> &
     }
     if (ok && wavSource.existsAsFile())
       writeWavParts(wavSource, out.withFileExtension("wav"), parts);
+    // done reading the WAVs: now turn them into FLAC / MP3 if chosen
+    if (ok && wavSource.existsAsFile())
+      convertAudio(out.withFileExtension("wav"), audioFmt);
+    convertAudio(wavSource, audioFmt);
     const double cut = juce::jmax(0.0, total - kept);
     juce::MessageManager::callAsync([this, ok, out, cut] {
       if (!ipcServer)
@@ -1295,6 +1338,7 @@ void RecorderApp::makeTrimmed(const juce::File &take, const std::vector<float> &
       ipcServer->sendStatus(juce::JSON::toString(juce::var(o.get()), true));
     });
   });
+  return true;
 }
 
 bool RecorderApp::writeWavParts(const juce::File &source, const juce::File &dest,
@@ -1367,16 +1411,21 @@ void RecorderApp::finishPerApp(double tookSeconds) {
         if (variants[i].output.existsAsFile())
           extra.add(variants[i].output.getFileName());
       if (wav.existsAsFile())
-        extra.add(wav.getFileName());
+        extra.add(audioOutName(wav).getFileName());
       if (cameraFile.existsAsFile())
         extra.add(cameraFile.getFileName());
       if (fullFile.existsAsFile())
         extra.add(fullFile.getFileName());
       reportDone(variants.front().output, extra);
+      bool wavHandled = false; // a trim job converts the WAV itself once it's read
       for (size_t i = 0; i < variants.size(); ++i)
-        if (variants[i].output.existsAsFile())
-          makeTrimmed(variants[i].output, energy,
-                      i == 0 && wav.existsAsFile() ? wav : juce::File());
+        if (variants[i].output.existsAsFile()) {
+          const bool started = makeTrimmed(variants[i].output, energy,
+                                           i == 0 && wav.existsAsFile() ? wav : juce::File());
+          wavHandled |= started && i == 0;
+        }
+      if (!wavHandled && wav.existsAsFile())
+        convertAudioAsync(wav);
     });
   });
 }

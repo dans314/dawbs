@@ -1,4 +1,19 @@
-# DawBS v0.5.11 — test list
+# DawBS v0.5.12 — test list
+
+## New in v0.5.12: check first
+
+1. **PRESETS ▾** (footer, left of SKIN): 11 setups. Each one sets Record + Layers + Export in one go.
+   - **#1 "16:9 Follow + every export":** 16:9 Follow with the mouse highlight, plus the full-screen file, camera file, WAV, trimmed copy and MKV + MP4, all in one folder.
+   - The other 10: TikTok / Reels beat clip, All 3 apps, Instagram feed post (4:5), YouTube tutorial (full screen), Long cook-up session, Plugin / sound design close-up, Mixing walkthrough + face cam, Jam session (replay 60 s), Light mode (older Macs), Edit-ready master (ProRes).
+   - After you pick one, the note under the output preview says what it set.
+2. **SOURCE** now starts on **Screen** for new instances. Saved projects keep their own choice.
+3. **HIGHLIGHT MOUSE** (Record → Framing, shows with Follow): a soft haint-blue ring around your cursor in the video and the preview.
+4. **Layers page now holds the text controls too**, so there are three tabs: Record / Layers / Export. **GRID → SNAP LAYERS TO GRID**: dragged bubble, caption, visual and watermark snap to a 12×12 grid (thirds, quarters, centre). The grid shows while you drag.
+5. **FADE is removed.**
+6. **Export page:**
+   - **FILE TYPE:** MP4 / MKV / MKV + MP4. MKV survives a crash but Instagram, TikTok and QuickTime don't take it. "MKV + MP4" also makes an upload-ready MP4 copy. Hover each button for details.
+   - **AUDIO:** Off / WAV / FLAC / MP3 320. FLAC is 24-bit lossless at about a third of WAV's size. MP3 is 320 kbps.
+   - Check that one take of each plays, especially MP3; it needs FFmpeg's LAME encoder, and Homebrew's FFmpeg includes it. Without it DawBS keeps the WAV, and recorder.log says so.
 
 ## New in v0.5.11: check first
 

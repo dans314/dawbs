@@ -144,7 +144,16 @@ private:
   void finishPerApp(double tookSeconds);
   void reportDone(const juce::File &take, const juce::StringArray &extra);
   /** Trim silence: saves "<take> - TRIMMED" with silent stretches cut out. */
-  void makeTrimmed(const juce::File &take, const std::vector<float> &energy,
+  // ── Audio file format + container (v0.5.12) ──
+  int audioFormatSel = 1; ///< 1 WAV, 2 FLAC, 3 MP3 320
+  int containerSel = 0;   ///< 0 MP4, 1 MKV, 2 MKV + MP4 copy
+  /** Where a recorded WAV ends up after conversion (same name, new extension). */
+  juce::File audioOutName(const juce::File &wav) const;
+  /** Blocking: WAV -> FLAC / MP3 (deletes the WAV on success). Background threads only. */
+  static juce::File convertAudio(const juce::File &wav, int format);
+  void convertAudioAsync(const juce::File &wav);
+  /** Returns true if a trim job started (it then converts `wavSource` itself when done). */
+  bool makeTrimmed(const juce::File &take, const std::vector<float> &energy,
                    const juce::File &wavSource);
   bool writeWavParts(const juce::File &source, const juce::File &dest,
                      const std::vector<std::pair<double, double>> &parts);

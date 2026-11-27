@@ -131,6 +131,14 @@ public:
   void setVisualizer(const dawcast::AudioVisualizer *vis) { visualizer = vis; repaint(); }
   /** Audio-reactive extras, animated from the visualizer's live analysis. */
   void setReactive(const dawcast::ReactiveFx &f) { fx = f; repaint(); }
+  /** Dragged layers snap their centre to a 12 x 12 grid (thirds, quarters, middle). */
+  void setSnap(bool s) { snapLayers = s; }
+  /** Follow + highlight: where the mouse is, as a fraction of the (cropped) source. */
+  void setCursor(bool show, double fx, double fy) {
+    if (show != cursorShown || std::abs(fx - cursorX) > 1e-4 || std::abs(fy - cursorY) > 1e-4) {
+      cursorShown = show; cursorX = fx; cursorY = fy; repaint();
+    }
+  }
   /** App template: safe area for text / bubble + the app's UI drawn as guides. */
   void setPlatform(int p) { if (p != platform) { platform = p; repaint(); } }
   void setShowGuides(bool g) { if (g != guides) { guides = g; repaint(); } }
@@ -164,6 +172,8 @@ private:
   dawcast::PipSettings pip;
   const dawcast::AudioVisualizer *visualizer = nullptr;
   dawcast::ReactiveFx fx;
+  bool snapLayers = false, cursorShown = false;
+  double cursorX = 0.5, cursorY = 0.5;
   juce::Image baseCache, comp, textCache; ///< cached screen picture, scratch, text layer
   juce::String baseCacheKey, textCacheKey;
   juce::uint64 sourceSerial = 0, wmLogoSerial = 0;

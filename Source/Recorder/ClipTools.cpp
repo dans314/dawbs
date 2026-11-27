@@ -8,6 +8,14 @@ extern "C" {
 }
 
 namespace ClipTools {
+
+namespace {
+/** MP4 / MOV need the 'hvc1' tag for HEVC to play in QuickTime; MKV must not get it. */
+bool isMp4Family(const AVFormatContext *f) {
+  const juce::String n(f && f->oformat ? f->oformat->name : "");
+  return n.contains("mp4") || n.contains("mov");
+}
+} // namespace
 namespace {
 
 struct Input {
@@ -93,8 +101,8 @@ bool joinAndTrim(const std::vector<juce::File> &inputs, const juce::File &output
   for (unsigned i = 0; i < first.fmt->nb_streams; ++i) {
     AVStream *os = avformat_new_stream(out, nullptr);
     avcodec_parameters_copy(os->codecpar, first.fmt->streams[i]->codecpar);
-    os->codecpar->codec_tag = os->codecpar->codec_id == AV_CODEC_ID_HEVC
-                                  ? MKTAG('h', 'v', 'c', '1') // QuickTime / iPhone
+    os->codecpar->codec_tag = os->codecpar->codec_id == AV_CODEC_ID_HEVC && isMp4Family(out)
+                                  ? MKTAG('h', 'v', 'c', '1') // QuickTime / iPhone (MP4 / MOV only)
                                   : 0;
     os->time_base = first.fmt->streams[i]->time_base;
   }
@@ -226,8 +234,8 @@ bool keepSegments(const juce::File &input, const juce::File &output,
   for (unsigned i = 0; i < in.fmt->nb_streams; ++i) {
     AVStream *os = avformat_new_stream(out, nullptr);
     avcodec_parameters_copy(os->codecpar, in.fmt->streams[i]->codecpar);
-    os->codecpar->codec_tag = os->codecpar->codec_id == AV_CODEC_ID_HEVC
-                                  ? MKTAG('h', 'v', 'c', '1') // QuickTime / iPhone
+    os->codecpar->codec_tag = os->codecpar->codec_id == AV_CODEC_ID_HEVC && isMp4Family(out)
+                                  ? MKTAG('h', 'v', 'c', '1') // QuickTime / iPhone (MP4 / MOV only)
                                   : 0;
     os->time_base = in.fmt->streams[i]->time_base;
   }
@@ -313,6 +321,118 @@ double loudestWindow(const std::vector<float> &rms, double stepSeconds,
     }
   }
   return bestAt * stepSeconds;
+}
+
+bool encodeMp3(const juce::File &output, int sampleRate, int channels, int kbps,
+               const std::function<int(float *const *planes, int max)> &read) {
+  const AVCodec *codec = avcodec_find_encoder_by_name("libmp3lame");
+  if (codec == nullptr)
+    codec = avcodec_find_encoder(AV_CODEC_ID_MP3);
+  return encodeAudio(output, codec, "mp3", sampleRate, channels, kbps, read);
+}
+
+bool encodeAudio(const juce::File &output, const AVCodec *codec, const char *container, int sampleRate,
+                 int channels, int kbps, const std::function<int(float *const *planes, int max)> &read) {
+  if (codec == nullptr || channels < 1 || sampleRate <= 0)
+    return false;
+  const auto path = output.getFullPathName().toStdString();
+  AVFormatContext *fmt = nullptr;
+  if (avformat_alloc_output_context2(&fmt, nullptr, container, path.c_str()) < 0 || fmt == nullptr)
+    return false;
+  AVCodecContext *ctx = avcodec_alloc_context3(codec);
+  AVStream *st = avformat_new_stream(fmt, nullptr);
+  AVFrame *frame = av_frame_alloc();
+  AVPacket *pkt = av_packet_alloc();
+  bool ok = ctx && st && frame && pkt;
+  if (ok) {
+    const AVSampleFormat *fmts = nullptr;
+    int nFmts = 0;
+    ctx->sample_fmt = AV_SAMPLE_FMT_FLTP;
+    if (avcodec_get_supported_config(nullptr, codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
+                                     reinterpret_cast<const void **>(&fmts), &nFmts) == 0 && nFmts > 0) {
+      bool hasFltp = false;
+      for (int k = 0; k < nFmts; ++k)
+        hasFltp |= fmts[k] == AV_SAMPLE_FMT_FLTP;
+      ctx->sample_fmt = hasFltp ? AV_SAMPLE_FMT_FLTP : fmts[0];
+    }
+    ctx->sample_rate = sampleRate;
+    av_channel_layout_default(&ctx->ch_layout, std::min(channels, 2));
+    ctx->bit_rate = (int64_t)kbps * 1000;
+    ctx->time_base = {1, sampleRate};
+    if (fmt->oformat->flags & AVFMT_GLOBALHEADER)
+      ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    ok = ctx->sample_fmt == AV_SAMPLE_FMT_FLTP || ctx->sample_fmt == AV_SAMPLE_FMT_S16P ||
+         ctx->sample_fmt == AV_SAMPLE_FMT_S32P;
+    ok = ok && avcodec_open2(ctx, codec, nullptr) >= 0 && avcodec_parameters_from_context(st->codecpar, ctx) >= 0;
+    if (ok)
+      st->time_base = ctx->time_base;
+    ok = ok && avio_open(&fmt->pb, path.c_str(), AVIO_FLAG_WRITE) >= 0;
+    ok = ok && avformat_write_header(fmt, nullptr) >= 0;
+  }
+  auto drain = [&](AVFrame *f) {
+    if (avcodec_send_frame(ctx, f) < 0)
+      return false;
+    while (avcodec_receive_packet(ctx, pkt) >= 0) {
+      av_packet_rescale_ts(pkt, ctx->time_base, st->time_base);
+      pkt->stream_index = st->index;
+      if (av_interleaved_write_frame(fmt, pkt) < 0)
+        return false;
+    }
+    return true;
+  };
+  if (ok) {
+    const int chOut = ctx->ch_layout.nb_channels;
+    const int n = ctx->frame_size > 0 ? ctx->frame_size : 1152;
+    std::vector<std::vector<float>> buf((size_t)std::max(chOut, channels), std::vector<float>((size_t)n));
+    std::vector<float *> ptrs;
+    for (auto &b : buf)
+      ptrs.push_back(b.data());
+    int64_t pts = 0;
+    for (;;) {
+      const int got = read(ptrs.data(), n);
+      if (got <= 0)
+        break;
+      frame->nb_samples = got;
+      frame->format = ctx->sample_fmt;
+      frame->sample_rate = sampleRate;
+      av_channel_layout_copy(&frame->ch_layout, &ctx->ch_layout);
+      if (av_frame_get_buffer(frame, 0) < 0) {
+        ok = false;
+        break;
+      }
+      for (int c = 0; c < chOut; ++c) {
+        const float *src = buf[(size_t)std::min(c, channels - 1)].data();
+        for (int i = 0; i < got; ++i) {
+          const float v = std::clamp(src[i], -1.0f, 1.0f);
+          if (ctx->sample_fmt == AV_SAMPLE_FMT_FLTP)
+            ((float *)frame->data[c])[i] = v;
+          else if (ctx->sample_fmt == AV_SAMPLE_FMT_S16P)
+            ((int16_t *)frame->data[c])[i] = (int16_t)std::lround(v * 32767.0f);
+          else
+            ((int32_t *)frame->data[c])[i] = (int32_t)std::lround((double)v * 2147483647.0);
+        }
+      }
+      frame->pts = pts;
+      pts += got;
+      if (!drain(frame)) {
+        ok = false;
+        break;
+      }
+      av_frame_unref(frame);
+    }
+    ok = ok && drain(nullptr);
+    if (ok)
+      av_write_trailer(fmt);
+  }
+  av_packet_free(&pkt);
+  av_frame_free(&frame);
+  avcodec_free_context(&ctx);
+  if (fmt != nullptr && fmt->pb != nullptr)
+    avio_closep(&fmt->pb);
+  avformat_free_context(fmt);
+  if (!ok)
+    output.deleteFile();
+  return ok;
 }
 
 } // namespace ClipTools
