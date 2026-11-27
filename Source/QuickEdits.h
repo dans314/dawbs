@@ -82,6 +82,7 @@ struct QuickEdits {
   juce::String brandKit;        ///< saved kit name; empty = none
   bool lowerThird = true, brandIntro = false, brandOutro = true; ///< used when a kit is picked
   bool keepMaster = false;      ///< EXTRA > COLLECT ALL: keep the full screen, camera, voice, mouse path to reframe later
+  bool safeZones = true;        ///< EXTRA > SAFE ZONES: keep text / bubble / @handle clear of the app's UI (estimates)
 
   juce::var toVar() const {
     auto *o = new juce::DynamicObject(); // NOSONAR - owned by juce::var
@@ -138,6 +139,7 @@ struct QuickEdits {
     o->setProperty("brandIntro", brandIntro);
     o->setProperty("brandOutro", brandOutro);
     o->setProperty("keepMaster", keepMaster);
+    o->setProperty("safeZones", safeZones);
     return juce::var(o);
   }
 
@@ -203,6 +205,7 @@ struct QuickEdits {
     q.brandIntro = b("brandIntro", false);
     q.brandOutro = b("brandOutro", true);
     q.keepMaster = b("keepMaster", false);
+    q.safeZones = b("safeZones", true);
     return q;
   }
 };

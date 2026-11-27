@@ -1,4 +1,9 @@
-# DawBS v0.6.1 — test list
+# DawBS v0.6.2 — test list
+
+## New in v0.6.2: check first
+
+1. **EXTRA → SAFE ZONES** (bottom of the tab). Off: the dashed guides disappear, and text, @handle and bubble move to their normal spots in the output preview and in a test take. On: back as before. The note mentions the areas are estimates.
+2. **EXTRA spacing:** less empty space between BRAND KIT and COLLECT ALL.
 
 ## New in v0.6.1: check first
 

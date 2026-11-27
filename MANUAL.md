@@ -1,6 +1,6 @@
 # DawBS Manual
 
-**Version 0.6.1** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
+**Version 0.6.2** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
 
 DawBS records your DAW's screen, master audio and (if you want) your voice straight into clips that are ready to post: TikTok, Instagram Reels and posts, YouTube Shorts and regular YouTube. Put it on your master channel, press record, and you get a finished video, with no screen recorder, virtual audio device or routing.
 
@@ -60,7 +60,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 
 1. Rescan plug-ins in your DAW.
 2. Put **DawBS** on the **master channel**, as the last plug-in.
-3. Open its window. The footer should read **v0.6.1** and the dot on the right turns to **READY** once the recorder is running.
+3. Open its window. The footer should read **v0.6.2** and the dot on the right turns to **READY** once the recorder is running.
 4. The first time you record, macOS asks for **Screen Recording** permission for *DawBSRecorder*. Allow it in System Settings → Privacy & Security → Screen Recording, then press record again.
 
 ## 3. Your first clip in one minute
@@ -221,7 +221,7 @@ The bubble always stays clear of the app buttons for the platform picked in POST
 **POST TO:** where the clip is going.
 - The choices are TikTok, Instagram Reel, YouTube Shorts, Instagram Story, Instagram post (4:5), YouTube video (16:9), Any vertical app, or **All 3**. All 3 gives one finished file each for TikTok, Reels and Shorts from a single take.
 - Your pick sets the right shape and keeps text, the watermark and the bubble out from under the app's buttons and captions.
-- The dashed line in the output preview is the safe area. The sides are the same on the left and right; the notch in its lower right is the app's like / comment / share buttons. Centred text stays centred and narrows where it would reach the buttons. A bubble in a top corner sits as close to the edge on the right as on the left; in a bottom-right corner it stays clear of the buttons.
+- The dashed line in the output preview is the safe area (an estimate; turn it off in EXTRA → SAFE ZONES). The sides are the same on the left and right; the notch in its lower right is the app's like / comment / share buttons. Centred text stays centred and narrows where it would reach the buttons. A bubble in a top corner sits as close to the edge on the right as on the left; in a bottom-right corner it stays clear of the buttons.
 
 **NAME:**
 - Leave it empty and files are named after your DAW project and tempo, for example `Night Drive 140BPM - DAWBS.mp4`. DawBS reads the project name from the DAW's window title, the files it has open, or Spotlight.
@@ -293,6 +293,11 @@ The line under it estimates MB per minute for your settings.
 - **Ctrl+Opt:** R records or stops, P pauses.
 - **Cmd+Opt:** R records or stops, P pauses.
 - **F13/F14:** F13 records or stops, F14 pauses.
+
+**SAFE ZONES:** on by default.
+- *On:* text, your @handle and the camera bubble stay clear of the buttons and captions of the app picked in Export → POST TO, and the output preview shows where those are.
+- *Off:* no safe areas. Layers sit at their normal places, even where an app's buttons would cover them, and the guides are hidden.
+- The safe areas are **estimates**. The apps move their buttons now and then, so check your clip in the app before you post.
 
 ## 9. Presets
 

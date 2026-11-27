@@ -188,6 +188,7 @@ private:
   dawcast::ui::ToggleTag lowerThirdTag{"LOWER THIRD"}, introTag{"INTRO"}, outroTag{"END CARD"};
   dawcast::ui::TextLink kitPreviewLink{"", false};
   dawcast::ui::SegmentedControl masterControl{{"Off", "On"}};
+  dawcast::ui::SegmentedControl safeZoneControl{{"Off", "On"}}; ///< EXTRA > SAFE ZONES
   void showKitMenu();
   void editKit(const juce::String &name); ///< "" = new kit
   void updateExtraControls();

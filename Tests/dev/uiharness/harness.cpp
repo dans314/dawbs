@@ -47,7 +47,7 @@ static void snap(DawCastEditor& ed, const char* path) {
 #include "mock13.inc"
 __attribute__((weak)) void popoutMock();
 int main(int argc, char** argv) {
-  if (argc > 1) { juce::ScopedJuceInitialiser_GUI init; if (juce::String(argv[1]) == "perf") perfMain(); else if (juce::String(argv[1]) == "m13") m13(); else if (juce::String(argv[1]) == "site") site(); else if (juce::String(argv[1]) == "skinpref") skinPref(); else if (juce::String(argv[1]) == "sidechain") sidechainTest(); else if (juce::String(argv[1]) == "micrec") micRecordPage(); else if (juce::String(argv[1]) == "extra") extraMock(); else if (juce::String(argv[1]) == "vis") visMock(); else if (juce::String(argv[1]) == "v061") { v061Mock(); v061Extra(); } else if (juce::String(argv[1]) == "popout") { if (popoutMock) popoutMock(); } else mockMain(); return 0; }
+  if (argc > 1) { juce::ScopedJuceInitialiser_GUI init; if (juce::String(argv[1]) == "perf") perfMain(); else if (juce::String(argv[1]) == "m13") m13(); else if (juce::String(argv[1]) == "site") site(); else if (juce::String(argv[1]) == "skinpref") skinPref(); else if (juce::String(argv[1]) == "sidechain") sidechainTest(); else if (juce::String(argv[1]) == "micrec") micRecordPage(); else if (juce::String(argv[1]) == "extra") extraMock(); else if (juce::String(argv[1]) == "vis") visMock(); else if (juce::String(argv[1]) == "v061") { v061Mock(); v061Extra(); } else if (juce::String(argv[1]) == "safe") safeZoneMock(); else if (juce::String(argv[1]) == "popout") { if (popoutMock) popoutMock(); } else mockMain(); return 0; }
   juce::ScopedJuceInitialiser_GUI init;
   sizeMain();
   auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));

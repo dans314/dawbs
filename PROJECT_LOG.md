@@ -2,7 +2,7 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-27 · version v0.6.1 (v0.6.0 built and working on the Mac; v0.6.1 = small tweaks; GitHub after the user runs the push script)_
+_Last updated: 2026-11-27 · version v0.6.2 (v0.6.0 built and working on the Mac; v0.6.1/v0.6.2 = small tweaks; GitHub after the user runs the push script)_
 
 ---
 
@@ -251,6 +251,8 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
   - BIGGER PREVIEW: SIZE S / M / L (output gets 1/3, 1/2, 2/3; `popoutOutputSize` in DawBS.settings); the window opens up to 1000 px tall.
   - Tests: layout_test rail checks, harness `v061` scene + `harness_pop popout` (Tests/dev/uiharness/pop_tu.cpp), all scenes + ASan clean.
 
+- **v0.6.2:** EXTRA → SAFE ZONES Off/On (`QuickEdits::safeZones`, default on; start JSON `safeZones`). Off = `SafeZone{}` everywhere: `FramePreview::setSafeZones` (no layout zone, no guides), RecorderApp text / bubble / per-app layers and the lower third. The hint says the areas are estimates. BRAND KIT row 170 → 138. Harness scene `safe`.
+
 ## 6. How the trickier features work
 
 **DAW undo (v0.5.13)** lives in `PluginProcessor`: `pollEditHistory`, `undo`, `redo`, `parameterValueChanged`.
@@ -294,7 +296,7 @@ Everything needed to rebuild the rig is in the repo: `Tests/dev/` holds the harn
 
 ## 8. Open items / ideas
 
-- **Test v0.6.1 on the Mac** (TESTING.md "New in v0.6.1"). v0.6.0 builds and runs on the Mac; the user saw the EXTRA features working (lower third, Vinyl, camera bubble).
+- **Test v0.6.2 / v0.6.1 on the Mac** (TESTING.md "New in v0.6.2" and "New in v0.6.1"). v0.6.0 builds and runs on the Mac; the user saw the EXTRA features working (lower third, Vinyl, camera bubble).
 - **EXTRA drop 2 (next):** REFRAME window in DawBSRecorder (reads `- MOUSE.json`, re-crops `- FULL SCREEN.mp4` into any shape, adds camera + voice), and auto captions (whisper.cpp "Fast" model, SRT + burn-in at reframe export, a review list to fix words).
 - **Test v0.5.15 on the Mac:**
   - MIC from a Bitwig track (sidechain chooser on DawBS's device; NOT ROUTED / ROUTED / SIGNAL).

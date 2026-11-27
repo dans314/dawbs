@@ -823,8 +823,12 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     mouseWasDown = false;
     muxSettings.crop.zoom =
         json.hasProperty("cropZoom") ? (double)json["cropZoom"] : 1.0;
-    const dawcast::SafeZone zone = dawcast::safeZoneFor(
-        platform == dawcast::kAllApps ? dawcast::kUniversal : platform, kOutputWidth, kOutputHeight);
+    // EXTRA > SAFE ZONES off: no app safe areas at all.
+    const bool safeZonesOn = !json.hasProperty("safeZones") || static_cast<bool>(json["safeZones"]);
+    const dawcast::SafeZone zone =
+        safeZonesOn ? dawcast::safeZoneFor(platform == dawcast::kAllApps ? dawcast::kUniversal : platform,
+                                           kOutputWidth, kOutputHeight)
+                    : dawcast::SafeZone{};
     const juce::String overlaySrc = json["overlaySource"].toString();
     const juce::File overlayFile(json["overlayFile"].toString());
     int overlayKind = overlaySrc == "camera" ? (fromCamera ? 0 : 1)
@@ -868,7 +872,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       muxSettings.pip.posX = static_cast<double>(json["pipPosX"]);
       muxSettings.pip.posY = static_cast<double>(json["pipPosY"]);
     }
-    if (const auto bz = dawcast::bubbleZoneFor(platform, kOutputWidth, kOutputHeight); bz.active()) {
+    if (const auto bz = dawcast::bubbleZoneFor(platform, kOutputWidth, kOutputHeight); safeZonesOn && bz.active()) {
       muxSettings.pip.safeTop = bz.top;
       muxSettings.pip.safeBottom = bz.bottom;
       muxSettings.pip.safeLeft = bz.left;
@@ -921,7 +925,7 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
       if (perAppExport) {
         // Master stays clean; each app gets its own text layer afterwards.
         for (int app : {dawcast::kTikTok, dawcast::kReels, dawcast::kShorts}) {
-          const auto z = dawcast::safeZoneFor(app, W, H);
+          const auto z = safeZonesOn ? dawcast::safeZoneFor(app, W, H) : dawcast::SafeZone{};
           Reburn::Variant v;
           v.output = outputManager->uniqueFile(fileBase + " - " + dawcast::platformLabel(app), "mp4");
           v.overlay = staticLayer(z);

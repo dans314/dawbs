@@ -30,7 +30,7 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.6.1";
+const char *kVersion = "v0.6.2";
 
 int captureIndexFor(const juce::String &mode) {
   // Screen first (it's the default), then DAW, Window, Camera.
@@ -755,9 +755,17 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
                                  "Collect all: also keeps the full screen, the camera, your voice and the mouse path, so you "
                                  "can reframe the take later in DawBSRecorder (about 20-55 MB a minute)."});
   masterControl.onChange = [this](int i) { editQuick([i](dawcast::QuickEdits &q) { q.keepMaster = i == 1; }); };
+  safeZoneControl.setItemTooltips({"Off: text, the @handle and the bubble can go anywhere; no app guides in the preview.",
+                                   "On: they stay clear of the app's buttons and captions (estimates), "
+                                   "and the output preview shows where those are."});
+  safeZoneControl.onChange = [this](int i) {
+    editQuick([i](dawcast::QuickEdits &q) { q.safeZones = i == 1; });
+    layoutContent(); // the hint changes
+    content.repaint();
+  };
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &clicksControl, &camBgControl, &camBgSwatches, &camBgImageButton, &kitButton, &lowerThirdTag,
-           &introTag, &outroTag, &kitPreviewLink, &masterControl})
+           &introTag, &outroTag, &kitPreviewLink, &masterControl, &safeZoneControl})
     content.addChildComponent(*c);
   updateExtraControls();
   presetLink.setButtonText(juce::String::fromUTF8("PRESETS \xe2\x96\xbe"));
@@ -850,7 +858,7 @@ void DawCastEditor::setPage(int p) {
              ext = p == kExtraPage;
   for (juce::Component *c : std::initializer_list<juce::Component *>{
            &clicksControl, &camBgControl, &kitButton, &lowerThirdTag, &introTag, &outroTag,
-           &kitPreviewLink, &masterControl})
+           &kitPreviewLink, &masterControl, &safeZoneControl})
     c->setVisible(ext);
   const bool replaceBg = ext && processorRef.getQuickEdits().camBg == 3;
   camBgSwatches.setVisible(replaceBg);
@@ -1814,6 +1822,7 @@ void DawCastEditor::updateExtraControls() {
     kitLogoImage = f.existsAsFile() ? juce::ImageFileFormat::loadFrom(f) : juce::Image();
   }
   masterControl.setSelectedIndex(q.keepMaster ? 1 : 0);
+  safeZoneControl.setSelectedIndex(q.safeZones ? 1 : 0);
 }
 
 void DawCastEditor::showKitMenu() {
@@ -2113,6 +2122,7 @@ void DawCastEditor::applyPreviewState(LivePreview &live, FramePreview &out) {
   out.setFormat(w, h);
   out.setFill(fill);
   out.setPlatform(q.platform);
+  out.setSafeZones(q.safeZones);
   out.setCaption(processorRef.getOverlayText(), processorRef.getTextStyle());
 
   dawcast::PipSettings pip;
@@ -3062,7 +3072,7 @@ void DawCastEditor::layoutContent() {
     }
     {
       // roomier than the other rows: the EXTRA page has space to spare
-      auto rr = row("BRAND KIT", 170).reduced(0, 4);
+      auto rr = row("BRAND KIT", 138).reduced(0, 4);
       kitButton.setBounds(rr.removeFromTop(30));
       rr.removeFromTop(14);
       auto l2 = rr.removeFromTop(30);
@@ -3093,6 +3103,17 @@ void DawCastEditor::layoutContent() {
       keysControl.setBounds(rr.removeFromTop(28));
       rr.removeFromTop(3);
       rowHints.add({keyHints[juce::jlimit(0, 3, processorRef.getQuickEdits().hotkeys)], rr});
+    }
+    {
+      auto rr = row("SAFE ZONES", 86).reduced(0, 4);
+      safeZoneControl.setBounds(rr.removeFromTop(26));
+      rr.removeFromTop(3);
+      rowHints.add({processorRef.getQuickEdits().safeZones
+                        ? "Text, @handle and bubble stay clear of the app's buttons and captions (POST TO picks the app). "
+                          "The areas are estimates: apps move their buttons, so check in the app before you post."
+                        : "Off: no safe areas. Layers can sit under the app's buttons. "
+                          "(The areas are estimates when on.)",
+                    rr});
     }
   }
 }

@@ -599,8 +599,9 @@ void FramePreview::paint(juce::Graphics &g) {
   const auto box = getLocalBounds().toFloat().reduced(1.0f);
   const auto frame = fitAspect(box, (float)outW, (float)outH);
   const float radius = juce::jmin(8.0f, frame.getWidth() * 0.06f);
-  const auto zone = dawcast::safeZoneFor(
-      platform == dawcast::kAllApps ? dawcast::kUniversal : platform, outW, outH);
+  const auto zone = safeZonesOn ? dawcast::safeZoneFor(platform == dawcast::kAllApps ? dawcast::kUniversal : platform,
+                                                       outW, outH)
+                                : dawcast::SafeZone{};
 
   g.saveState();
   juce::Path clipPath;
@@ -660,7 +661,7 @@ void FramePreview::paint(juce::Graphics &g) {
   }
 
   const float sx = frame.getWidth() / (float)outW;
-  if (guides)
+  if (guides && safeZonesOn)
     drawAppGuides(g, frame);
 
   // Overlay bubble — same geometry the muxer uses.

@@ -294,3 +294,14 @@ static void v061Extra() {
   DawCastEditor ed(p); dawcast::ui::applySkin(4, false); ed.applyTheme(); ed.updateExtraControls(); ed.refreshPreview(); ed.setPage(DawCastEditor::kExtraPage);
   snapAfter(ed, p, "/tmp/v061/4_extra_shortcuts.png", {});
 }
+static void safeZoneMock() {
+  auto daw = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_daw.png"));
+  auto cam = juce::ImageFileFormat::loadFrom(juce::File("/home/claude/uiharness/fake_cam.png"));
+  for (int on = 0; on < 2; ++on) {
+    DawCastProcessor p; prep(p, daw, cam); p.followMouse = true; p.setCrop(0.5, 0.5, 0.6); p.pipCorner = 3;
+    auto q = p.getQuickEdits(); q.safeZones = on; q.watermarkText = "@otiskanno"; q.watermarkCorner = 1; p.setQuickEdits(q);
+    p.setOverlayText("new beat in progress"); { auto ts = p.getTextStyle(); ts.posY = 0.9f; p.setTextStyle(ts); }
+    DawCastEditor ed(p); dawcast::ui::applySkin(4, false); ed.applyTheme(); ed.updateExtraControls(); ed.refreshPreview(); ed.setPage(DawCastEditor::kExtraPage);
+    snapAfter(ed, p, "/tmp/v061/5_safe_zones_" + juce::String(on ? "on" : "off") + ".png", {});
+  }
+}

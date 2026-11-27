@@ -152,6 +152,8 @@ public:
   /** App template: safe area for text / bubble + the app's UI drawn as guides. */
   void setPlatform(int p) { if (p != platform) { platform = p; repaint(); } }
   void setShowGuides(bool g) { if (g != guides) { guides = g; repaint(); } }
+  /** EXTRA > SAFE ZONES off: no app safe areas (layout) and no guides. */
+  void setSafeZones(bool on) { if (on != safeZonesOn) { safeZonesOn = on; repaint(); } }
   /** Free drag: the camera bubble (centre x, y as fractions), the
    *  visualizer and the caption (vertical centre as a fraction). */
   std::function<void(double, double)> onPipMoved;
@@ -204,7 +206,7 @@ private:
   juce::Point<float> dragOffset; // pointer to element centre, canvas pixels
   juce::Point<float> toCanvas(juce::Point<float> p) const;
   DragWhat hitTest(juce::Point<float> canvasPos) const;
-  bool guides = true;
+  bool guides = true, safeZonesOn = true;
   void drawAppGuides(juce::Graphics &, juce::Rectangle<float> frame) const;
   juce::String wmText, titleText;
   int wmCorner = 3;
