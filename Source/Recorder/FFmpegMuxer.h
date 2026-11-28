@@ -43,7 +43,7 @@ public:
     bool followMouse = false;
     bool cursorHighlight = false; ///< Follow: a ring around the mouse
     bool clickRipples = false;    ///< EXTRA > CLICKS: a ring where you click (see noteClick)
-    double followEase = 0.09, followDeadZone = 0.2; ///< speed (see dawcast::followParams)
+    double followOmega = 8.5, followDeadZone = 0.09; ///< spring speed + dead zone (see dawcast::followParams)
     /** Optional full-canvas overlay (caption text), burned into every frame.
      *  Must be width x height; ignored otherwise. */
     std::shared_ptr<const dawcast::Overlay> overlay;

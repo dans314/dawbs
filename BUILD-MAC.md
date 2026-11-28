@@ -26,11 +26,11 @@ If macOS asks whether codesign may use the key, enter your login password and cl
 ### By hand
 
 ```bash
-cmake -S . -B ~/DawBSBuild -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug -DFFMPEG_PREFIX="$(brew --prefix ffmpeg)"
+cmake -S . -B ~/DawBSBuild -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DFFMPEG_PREFIX="$(brew --prefix ffmpeg)"
 cmake --build ~/DawBSBuild --target DawCastPlugin_All DawCastPlugin_CLAP -j "$(sysctl -n hw.ncpu)"
 ```
 
-The plug-in bundles end up in `~/DawBSBuild/DawCastPlugin_artefacts/Debug/`. The CMake target names keep the original DawCast names; the products are called DawBS. To use a JUCE checkout you already have, pass `-DJUCE_PATH=/path/to/JUCE`.
+The plug-in bundles end up in `~/DawBSBuild/DawCastPlugin_artefacts/Release/`. The CMake target names keep the original DawCast names; the products are called DawBS. To use a JUCE checkout you already have, pass `-DJUCE_PATH=/path/to/JUCE`.
 
 ## 3. First recording
 

@@ -1,4 +1,10 @@
-# DawBS v0.6.4 — test list
+# DawBS v0.6.5 — test list
+
+## New in v0.6.5: check first (Follow + performance)
+
+1. **The build is now Release** (optimised). Run `Build DawBS.command` as usual, quit and reopen Bitwig, footer **v0.6.5**.
+2. **Follow:** try Slow, Medium and Fast. The frame should ease into motion and ease out (no snap at the start, no shaking while you hover), and a slow drift should glide, not step. Fast should still keep up with quick mouse moves.
+3. **CPU:** in a heavy session, compare Bitwig's DSP meter with DawBS on the master, window closed, before and after (close the DawBS window while you mix: it does less then).
 
 ## New in v0.6.4 / v0.6.3: check first (sound / picture sync)
 

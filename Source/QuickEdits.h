@@ -11,9 +11,14 @@ namespace dawcast {
 /** Follow speed -> easing per 1/60 s and dead zone (fraction of the half box).
  *  Settles (95 %) in about 0.75 s slow, 0.3 s medium, 0.15 s fast; applied per
  *  second of real time (see followEaseFor), not per frame. */
-inline void followParams(int speed, double &ease, double &deadZone) {
-  ease = speed == 0 ? 0.065 : speed == 2 ? 0.30 : 0.15;
-  deadZone = speed == 0 ? 0.16 : speed == 2 ? 0.04 : 0.08;
+/** Follow speed (0 slow, 1 normal, 2 fast) → spring stiffness `omega` (rad/s:
+ *  higher = faster; the frame settles in about 4.7 / omega s) and dead zone.
+ *  v0.6.5: a critically damped spring (dawcast::followSpring) replaced the
+ *  plain ease, so the frame speeds up and slows down smoothly instead of
+ *  jumping into motion. */
+inline void followParams(int speed, double &omega, double &deadZone) {
+  omega = speed == 0 ? 5.0 : speed == 2 ? 13.0 : 8.5;
+  deadZone = speed == 0 ? 0.16 : speed == 2 ? 0.05 : 0.09;
 }
 
 struct QuickEdits {

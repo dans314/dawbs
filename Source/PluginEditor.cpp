@@ -158,6 +158,7 @@ juce::String skinLabel() {
 
 DawCastEditor::DawCastEditor(DawCastProcessor &p)
     : AudioProcessorEditor(&p), processorRef(p) {
+  p.editorsOpen.fetch_add(1);
   // Skin: the user's last choice (DawBS.settings); if that file can't be read,
   // the one saved with this project; first install: Haint Blue, light.
   if (userPrefs().containsKey("skin"))
@@ -841,6 +842,7 @@ DawCastEditor::DawCastEditor(DawCastProcessor &p)
 }
 
 DawCastEditor::~DawCastEditor() {
+  processorRef.editorsOpen.fetch_sub(1);
   stopTimer();
   popout.reset();
   processorRef.setPreviewWanted(false);
@@ -2361,16 +2363,16 @@ void DawCastEditor::timerCallback() {
         processorRef.getOutputSize(w, h);
         const auto &f = livePreview.getFrame();
         followCrop.zoom = livePreview.getCrop().zoom;
-        double ease = 0.09, dead = 0.2;
-        dawcast::followParams(processorRef.getQuickEdits().followSpeed, ease, dead);
+        double omega = 8.5, dead = 0.09;
+        dawcast::followParams(processorRef.getQuickEdits().followSpeed, omega, dead);
         const double nowMs = juce::Time::getMillisecondCounterHiRes();
-        ease = dawcast::followEaseFor(ease, lastFollowMs > 0.0 ? (nowMs - lastFollowMs) / 1000.0 : 1.0 / 30.0);
-        lastFollowMs = nowMs; // eased by real time, like the recorder
+        const double dt = lastFollowMs > 0.0 ? (nowMs - lastFollowMs) / 1000.0 : 1.0 / 30.0;
+        lastFollowMs = nowMs; // by real time, like the recorder
         const auto qc = processorRef.getQuickEdits();
         const dawcast::SourceCrop sc{qc.cropL, qc.cropT, qc.cropR, qc.cropB};
-        followCrop = dawcast::followStep(followCrop, sc.mapX((m.x - area.getX()) / area.getWidth()),
-                                         sc.mapY((m.y - area.getY()) / area.getHeight()), f.getWidth(),
-                                         f.getHeight(), w, h, ease, dead);
+        followCrop = dawcast::followSpring(followCrop, followState, sc.mapX((m.x - area.getX()) / area.getWidth()),
+                                           sc.mapY((m.y - area.getY()) / area.getHeight()), f.getWidth(),
+                                           f.getHeight(), w, h, omega, dead, dt);
         livePreview.showCropPosition(followCrop);
         outputPreview.setSource(frame, followCrop);
         outputPreview.setCursor(qc.cursorHighlight, sc.mapX((m.x - area.getX()) / area.getWidth()),

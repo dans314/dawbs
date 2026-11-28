@@ -1,6 +1,6 @@
 # DawBS Manual
 
-**Version 0.6.4** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
+**Version 0.6.5** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
 
 DawBS records your DAW's screen, master audio and (if you want) your voice straight into clips that are ready to post: TikTok, Instagram Reels and posts, YouTube Shorts and regular YouTube. Put it on your master channel, press record, and you get a finished video, with no screen recorder, virtual audio device or routing.
 
@@ -60,7 +60,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 
 1. Rescan plug-ins in your DAW.
 2. Put **DawBS** on the **master channel**, as the last plug-in.
-3. Open its window. The footer should read **v0.6.4** and the dot on the right turns to **READY** once the recorder is running.
+3. Open its window. The footer should read **v0.6.5** and the dot on the right turns to **READY** once the recorder is running.
 4. The first time you record, macOS asks for **Screen Recording** permission for *DawBSRecorder*. Allow it in System Settings → Privacy & Security → Screen Recording, then press record again.
 
 ## 3. Your first clip in one minute
@@ -127,7 +127,7 @@ Hover over almost any control for a short explanation.
 **FRAMING:** how the screen fits into the frame.
 - **Focus.** You place a box (drag it on the live preview, scroll to zoom). Use it for one part of the screen, such as a synth or the piano roll.
 - **Follow.** The box glides after your mouse while you record, like a camera operator. It adds three more options:
-  - **SPEED** (slow, medium, fast) sets how quickly it catches up with the mouse: about 0.75 s, 0.3 s or 0.15 s. Slow feels calmer.
+  - **SPEED** (slow, medium, fast) sets how quickly it catches up with the mouse: it settles in about 0.9 s, 0.5 s or 0.35 s. The frame eases into motion and eases out again, so even Fast stays smooth. Slow feels calmer.
   - **FULL SCREEN FILE** also saves the whole screen as a second video, so in editing you have both the zoomed take and the overview.
   - **HIGHLIGHT MOUSE** draws a soft ring around your cursor, just a little bigger than the arrow, so viewers can follow it.
 - **Fit.** The whole screen, with bars if the shapes differ.

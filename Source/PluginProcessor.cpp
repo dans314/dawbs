@@ -176,7 +176,11 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
   // recording gain, before the limiter: shows when the input is too hot.
   const int n = buffer.getNumSamples();
   const float gainDb = inputGainDb.load();
-  const float gain = gainDb == 0.0f ? 1.0f : std::pow(10.0f, gainDb / 20.0f);
+  if (gainDb != cachedGainDb) { // pow() only when the gain moves
+    cachedGainDb = gainDb;
+    cachedGain = gainDb == 0.0f ? 1.0f : std::pow(10.0f, gainDb / 20.0f);
+  }
+  const float gain = cachedGain;
   for (int ch = 0; ch < juce::jmin(2, buffer.getNumChannels()); ++ch) {
     const float m = buffer.getMagnitude(ch, 0, n) * gain;
     if (m >= 0.999f)
@@ -187,17 +191,19 @@ void DawCastProcessor::processBlock(juce::AudioBuffer<float> &buffer,
     }
   }
 
-  // Mono copy for the editor's live visualizer preview.
-  {
+  // Mid / side copy for the editor's live visualizer preview (only while
+  // the window is open).
+  if (editorsOpen.load(std::memory_order_relaxed) > 0 && buffer.getNumChannels() > 0) {
     int w = previewWrite.load(std::memory_order_relaxed);
-    const int chans = juce::jmin(2, buffer.getNumChannels());
+    const int size = (int)previewAudio.size();
+    const float *l = buffer.getReadPointer(0);
+    const float *r = buffer.getNumChannels() > 1 ? buffer.getReadPointer(1) : l;
+    const float half = 0.5f * gain;
     for (int i = 0; i < n; ++i) {
-      float v = 0.0f;
-      for (int ch = 0; ch < chans; ++ch)
-        v += buffer.getSample(ch, i);
-      previewAudio[(size_t)w] = chans > 0 ? gain * v / (float)chans : 0.0f;
-      previewSide[(size_t)w] = chans > 1 ? gain * 0.5f * (buffer.getSample(0, i) - buffer.getSample(1, i)) : 0.0f;
-      w = (w + 1) % (int)previewAudio.size();
+      previewAudio[(size_t)w] = half * (l[i] + r[i]);
+      previewSide[(size_t)w] = half * (l[i] - r[i]);
+      if (++w == size)
+        w = 0;
     }
     previewWrite.store(w, std::memory_order_release);
   }

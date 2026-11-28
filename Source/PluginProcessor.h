@@ -386,6 +386,12 @@ private:
   std::atomic<int> hostBeatsPerBar{4};
   std::array<float, 8192> previewAudio{}, previewSide{}; // mid + side (L-R)/2 for the vectorscope
   std::atomic<int> previewWrite{0};
+public:
+  /** Editors open (the preview audio copy is skipped while none is: saves
+   *  work on the master of a heavy session). */
+  std::atomic<int> editorsOpen{0};
+private:
+  float cachedGainDb = 0.0f, cachedGain = 1.0f; // audio thread only
   void handleAsyncUpdate() override; // DAW play / stop → auto record
   int pipCorner{1};
   double pipPosX{-1.0}, pipPosY{-1.0};

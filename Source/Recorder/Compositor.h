@@ -172,6 +172,55 @@ inline CropBox followStep(CropBox box, double cursorX, double cursorY, int srcW,
   return box;
 }
 
+/** Velocity of the Follow frame between steps (fraction of the source / s). */
+struct FollowState {
+  double vx = 0.0, vy = 0.0;
+  bool moving() const { return std::abs(vx) > 1e-4 || std::abs(vy) > 1e-4; }
+};
+
+/**
+ * One step of "follow the mouse" as a critically damped spring: the frame
+ * glides toward the nearest position that puts the cursor back inside the
+ * centre `deadZone`, accelerating and slowing down smoothly (no jump into
+ * motion, no overshoot). `omega` sets the speed (see followParams); `dt` is
+ * the real time since the last step, so uneven frame timing doesn't change
+ * the speed. Exact solution of the spring: stable for any dt.
+ */
+inline CropBox followSpring(CropBox box, FollowState &st, double cursorX, double cursorY, int srcW, int srcH,
+                            int outW, int outH, double omega, double deadZone, double dt) {
+  const CropRectF r = cropRectFor(srcW, srcH, outW, outH, box);
+  if (r.w <= 0 || r.h <= 0)
+    return box;
+  const double cx = (r.x + r.w * 0.5) / srcW, cy = (r.y + r.h * 0.5) / srcH;
+  const double halfW = r.w * 0.5 / srcW * deadZone, halfH = r.h * 0.5 / srcH * deadZone;
+  double tx = cx, ty = cy;
+  if (cursorX > cx + halfW) tx = cursorX - halfW;
+  else if (cursorX < cx - halfW) tx = cursorX + halfW;
+  if (cursorY > cy + halfH) ty = cursorY - halfH;
+  else if (cursorY < cy - halfH) ty = cursorY + halfH;
+  // Cursor outside the frame altogether: stiffer, so it's never lost for long.
+  if (std::abs(cursorX - cx) > r.w * 0.5 / srcW || std::abs(cursorY - cy) > r.h * 0.5 / srcH)
+    omega *= 1.6;
+  dt = std::clamp(dt, 0.0, 0.1);
+  const double e = std::exp(-omega * dt);
+  auto spring = [&](double x, double target, double &v) {
+    const double d = x - target, k = (v + omega * d) * dt;
+    v = (v - omega * k) * e;
+    return target + (d + k) * e;
+  };
+  box.centreX = spring(cx, tx, st.vx);
+  box.centreY = spring(cy, ty, st.vy);
+  // Normalise so the stored centre matches the clamped box; at an edge the
+  // frame stops (no velocity left to push into the wall).
+  const CropRectF n = cropRectFor(srcW, srcH, outW, outH, box);
+  const double nx = (n.x + n.w * 0.5) / srcW, ny = (n.y + n.h * 0.5) / srcH;
+  if (std::abs(nx - box.centreX) > 1e-9) st.vx = 0.0;
+  if (std::abs(ny - box.centreY) > 1e-9) st.vy = 0.0;
+  box.centreX = nx;
+  box.centreY = ny;
+  return box;
+}
+
 /** Framing plan for a user CropBox (Fill with a chosen focus area). */
 inline FramingPlan planCrop(int srcW, int srcH, int outW, int outH,
                             const CropBox &box) {

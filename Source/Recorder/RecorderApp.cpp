@@ -814,9 +814,8 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
     muxSettings.sourceCrop = {static_cast<double>(json["cropL"]), static_cast<double>(json["cropT"]),
                               static_cast<double>(json["cropR"]), static_cast<double>(json["cropB"])};
     fullSourceCrop = muxSettings.sourceCrop;
-    dawcast::followParams(json.hasProperty("followSpeed") ? static_cast<int>(json["followSpeed"]) : 1, muxSettings.followEase,
+    dawcast::followParams(json.hasProperty("followSpeed") ? static_cast<int>(json["followSpeed"]) : 1, muxSettings.followOmega,
                           muxSettings.followDeadZone);
-    // (followEase stays per 1/60 s: the muxer scales it by real time)
     followMouse = muxSettings.followMouse && !fromCamera;
     muxSettings.cursorHighlight = static_cast<bool>(json["cursorHighlight"]) && followMouse.load();
     // EXTRA > CLICKS

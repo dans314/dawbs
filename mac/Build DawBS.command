@@ -30,7 +30,9 @@ step "Configure (downloads JUCE on first run)"
 if [ -f "$BUILD/CMakeCache.txt" ] && grep -q "CMAKE_GENERATOR:INTERNAL=Xcode" "$BUILD/CMakeCache.txt"; then
   rm -rf "$BUILD"
 fi
-cmake -S "$SRC" -B "$BUILD" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug \
+# Release (v0.6.5): optimised code, no debug checks. DawBS sits on the master
+# of heavy sessions, and a Debug build costs several times the CPU.
+cmake -S "$SRC" -B "$BUILD" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
   -DCMAKE_OSX_SYSROOT="$SDK" -DFFMPEG_PREFIX="$FF" || fail "cmake configure"
 
@@ -44,8 +46,8 @@ pkill -x DawCastRecorder 2>/dev/null && echo "stopped old DawCast recorder(s)"
 true
 
 step "Install to /Library/Audio/Plug-Ins (asks for your Mac password)"
-ART="$BUILD/DawCastPlugin_artefacts/Debug"
-CLAP_SRC="$(find "$BUILD/DawCastPlugin_artefacts" -maxdepth 3 -name '*.clap' -type d | head -1)"
+ART="$BUILD/DawCastPlugin_artefacts/Release"
+CLAP_SRC="$(find "$ART" -maxdepth 2 -name '*.clap' -type d | head -1)"
 [ -d "$ART/VST3/DawBS.vst3" ] || fail "VST3 not built"
 [ -d "$ART/AU/DawBS.component" ] || fail "AU not built"
 [ -n "$CLAP_SRC" ] || fail "CLAP not built"

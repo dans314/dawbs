@@ -236,6 +236,7 @@ private:
   int tick = 0;
   int lastCaptureIndex = 0, lastOverlayIndex = 0;
   dawcast::CropBox followCrop;
+  dawcast::FollowState followState; ///< follow preview: the frame's velocity (spring)
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawCastEditor)
 };

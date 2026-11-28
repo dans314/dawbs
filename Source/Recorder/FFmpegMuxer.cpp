@@ -110,6 +110,8 @@ struct FFmpegMuxer::Impl {
   double followTargetX = -1.0, followTargetY = -1.0; // cursor, fraction of source
   double followPxPerPt = 2.0;   // capture pixels per screen point (Retina = 2)
   double followLastTs = -1.0;   // host time of the last follow step
+  dawcast::FollowState followState; // the frame's velocity (spring)
+  std::vector<uint8_t> followBuf;   // sub-pixel Follow: the scaled window before the shift
   std::atomic<bool> followMoving{false}; // the frame is still catching up
   std::map<std::array<int, 4>, SwsContext *> scalers; // (srcW, srcH, dstW, dstH)
   SwsContext *scaler(int sw, int sh, int dw, int dh);
@@ -646,6 +648,7 @@ void FFmpegMuxer::close() {
   impl->plan = {};
   impl->followTargetX = impl->followTargetY = -1.0;
   impl->followLastTs = -1.0;
+  impl->followState = {};
   impl->followMoving = false;
   if (impl->pipSws) {
     sws_freeContext(impl->pipSws);
@@ -802,11 +805,12 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
     const double dt = impl->followLastTs < 0.0 ? 1.0 / 60.0 : timestampSeconds - impl->followLastTs;
     impl->followLastTs = timestampSeconds;
     const auto before = impl->settings.crop;
-    impl->settings.crop = dawcast::followStep(impl->settings.crop, st.sourceCrop.mapX(impl->followTargetX),
-                                              st.sourceCrop.mapY(impl->followTargetY), srcWidth, srcHeight,
-                                              mainArea.w, mainArea.h, dawcast::followEaseFor(st.followEase, dt),
-                                              st.followDeadZone);
-    impl->followMoving = std::abs(impl->settings.crop.centreX - before.centreX) > 2e-5 ||
+    impl->settings.crop = dawcast::followSpring(impl->settings.crop, impl->followState,
+                                                st.sourceCrop.mapX(impl->followTargetX),
+                                                st.sourceCrop.mapY(impl->followTargetY), srcWidth, srcHeight,
+                                                mainArea.w, mainArea.h, st.followOmega, st.followDeadZone, dt);
+    impl->followMoving = impl->followState.moving() ||
+                         std::abs(impl->settings.crop.centreX - before.centreX) > 2e-5 ||
                          std::abs(impl->settings.crop.centreY - before.centreY) > 2e-5;
   }
 
@@ -827,15 +831,56 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
     impl->swsSrcWidth = srcWidth;
     impl->swsSrcHeight = srcHeight;
   }
+  // Follow: the crop moves by fractions of a pixel each frame. Cropping on
+  // whole (4-px aligned) source pixels made a slow glide step visibly, so
+  // scale a slightly bigger window and shift it by the remainder (1 output px
+  // steps). The window keeps its size while the zoom stays, so the scaler is
+  // reused; the extra cost is one copy of the frame.
+  bool subPixelDone = false;
+  if (fill && st.followMouse) {
+    const auto r = dawcast::cropRectFor(srcWidth, srcHeight, mainArea.w, mainArea.h, impl->settings.crop);
+    const int w0 = std::min(srcWidth & ~1, (static_cast<int>(std::ceil(r.w)) + 13) & ~1);
+    const int h0 = std::min(srcHeight & ~1, (static_cast<int>(std::ceil(r.h)) + 3) & ~1);
+    if (r.w > 0 && r.h > 0 && w0 < srcWidth - 4 && h0 < srcHeight - 2) {
+      const double s = plan.dst.w / r.w;
+      int x0 = (static_cast<int>(std::floor(r.x)) - 1) & ~3;
+      x0 = std::clamp(x0, 0, (srcWidth - w0) & ~3);
+      const int y0 = std::clamp(static_cast<int>(std::floor(r.y)), 0, srcHeight - h0);
+      const int W0 = static_cast<int>(std::lround(w0 * s)), H0 = static_cast<int>(std::lround(h0 * s));
+      const int offX = static_cast<int>(std::lround((r.x - x0) * s)), offY = static_cast<int>(std::lround((r.y - y0) * s));
+      SwsContext *sw0 = (W0 >= plan.dst.w && H0 >= plan.dst.h) ? impl->scaler(w0, h0, W0, H0) : nullptr;
+      if (sw0 != nullptr && offX >= 0 && offY >= 0 && offX + plan.dst.w <= W0 && offY + plan.dst.h <= H0 &&
+          av_frame_make_writable(impl->videoFrame) >= 0) {
+        impl->followBuf.resize(static_cast<size_t>(W0) * static_cast<size_t>(H0) * 4);
+        const uint8_t *src0 = pixelData + static_cast<ptrdiff_t>(y0) * stride + static_cast<ptrdiff_t>(x0) * 4;
+        const std::array<const uint8_t *, 4> sd = {src0, nullptr, nullptr, nullptr};
+        const std::array<int, 4> sl = {stride, 0, 0, 0};
+        std::array<uint8_t *, 4> dd = {impl->followBuf.data(), nullptr, nullptr, nullptr};
+        const std::array<int, 4> dl = {W0 * 4, 0, 0, 0};
+        scalePlanes(sw0, sd.data(), sl.data(), w0, h0, AV_PIX_FMT_BGRA, dd.data(), dl.data(), W0, H0, AV_PIX_FMT_BGRA);
+        for (int y = 0; y < plan.dst.h; ++y)
+          std::memcpy(impl->canvas.data() + static_cast<size_t>(plan.dst.y + y) * static_cast<size_t>(impl->canvasStride) +
+                          static_cast<size_t>(plan.dst.x) * 4,
+                      impl->followBuf.data() + (static_cast<size_t>(offY + y) * static_cast<size_t>(W0) +
+                                                static_cast<size_t>(offX)) * 4,
+                      static_cast<size_t>(plan.dst.w) * 4);
+        // what the frame shows, for the cursor ring / ripples
+        plan.srcCrop = {static_cast<int>(std::lround(r.x)), static_cast<int>(std::lround(r.y)),
+                        static_cast<int>(std::lround(r.w)), static_cast<int>(std::lround(r.h))};
+        subPixelDone = true;
+      }
+    }
+  }
   impl->plan = plan;
-  SwsContext *sws = impl->scaler(plan.srcCrop.w, plan.srcCrop.h, plan.dst.w, plan.dst.h);
-  if (!sws)
+  SwsContext *sws = subPixelDone ? nullptr : impl->scaler(plan.srcCrop.w, plan.srcCrop.h, plan.dst.w, plan.dst.h);
+  if (!sws && !subPixelDone)
     return;
 
-  if (av_frame_make_writable(impl->videoFrame) < 0)
+  if (!subPixelDone && av_frame_make_writable(impl->videoFrame) < 0)
     return;
 
   // 1) crop → canvas (at the dst rect)
+  if (!subPixelDone) {
   const auto &crop = plan.srcCrop;
   const uint8_t *cropPtr = pixelData + static_cast<ptrdiff_t>(crop.y) * stride +
                            static_cast<ptrdiff_t>(crop.x) * 4;
@@ -848,6 +893,7 @@ void FFmpegMuxer::writeVideoFrame(const uint8_t *pixelData, int stride,
   const std::array<int, 4> dstLinesize = {impl->canvasStride, 0, 0, 0};
   scalePlanes(sws, srcData.data(), srcLinesize.data(), crop.w, crop.h, AV_PIX_FMT_BGRA, dstData.data(),
               dstLinesize.data(), plan.dst.w, plan.dst.h, AV_PIX_FMT_BGRA);
+  }
 
   // 1b) audio-reactive state (word pop)
   dawcast::ReactiveFrame rf;
