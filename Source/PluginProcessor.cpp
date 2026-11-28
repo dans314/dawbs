@@ -1,3 +1,4 @@
+#include "Version.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "PreviewProtocol.h"
@@ -819,6 +820,13 @@ void DawCastProcessor::handleStatus(const juce::String &json) {
 
   if (status == "ready") {
     recorderReady.store(true);
+    // After an update the DAW can keep the old plug-in loaded while the new
+    // recorder starts (or the reverse): say so instead of recording wrongly.
+    if (const juce::String rv = v["version"].toString(); rv != DAWBS_VERSION) {
+      juce::Logger::writeToLog("DawBS: version mismatch: plug-in " DAWBS_VERSION ", recorder " +
+                               (rv.isEmpty() ? juce::String("(older)") : rv));
+      setStatusMessage("DawBS was updated: quit and reopen your DAW so the new version runs.", true);
+    }
     juce::MessageManager::callAsync([this, aliveFlag = alive] {
       if (aliveFlag->load())
         sendHotkeys();

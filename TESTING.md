@@ -1,7 +1,8 @@
-# DawBS v0.6.3 — test list
+# DawBS v0.6.4 — test list
 
-## New in v0.6.3: check first (sound / picture sync)
+## New in v0.6.4 / v0.6.3: check first (sound / picture sync)
 
+0. **Quit Bitwig completely after installing, then reopen it.** Bitwig keeps the old plug-in loaded until it restarts. The footer should read **v0.6.4**. If the plug-in and recorder don't match, DawBS now says "DawBS was updated: quit and reopen your DAW".
 1. Record 20–30 s while you click Bitwig's play or solo buttons on a kick (any preset). In the take, the kick should start on the frame where you click, not bars earlier.
 2. Try it with a heavier setup too (camera bubble, Collect All, brand intro).
 3. After a take, `~/Library/Logs/DawBS/recorder.log` has a line "audio opened … ms after record was pressed". Send it if anything is still off: it shows how long the start took (the sound is lined up either way now).

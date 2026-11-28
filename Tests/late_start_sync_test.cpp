@@ -32,16 +32,23 @@ static void decodeAll(const char *path, std::vector<float> &l, std::vector<doubl
 int main() {
   av_log_set_level(AV_LOG_QUIET);
   int bad = 0;
-  for (double lateOpen : {0.0, 3.0, 25.0}) { // recorder opens the ring this long after the press (25 s > ring)
+  struct Case { double lateOpen; bool intro; bool pause; double secs; const char *name; };
+  const Case cases[] = {{0.0, false, false, 30, "on time"}, {3.0, false, false, 30, "3 s late"}, {7.0, false, false, 30, "7 s late (the reported ~4 bars)"},
+                        {25.0, false, false, 30, "25 s late (more than the ring)"}, {7.0, true, false, 30, "7 s late + brand intro"},
+                        {7.0, false, true, 30, "7 s late + pause 10-13 s"}, {2.0, true, true, 600, "10 min take, intro + pause"}};
+  for (const auto &cs : cases) {
+    const double lateOpen = cs.lateOpen;
     AudioRingBuffer ring; ring.initSharedMemory();
     { juce::AudioBuffer<float> junk(2, 4800); junk.clear(); for (int i = 0; i < 20; ++i) ring.write(junk, 4800); } // earlier takes
     ring.setRecordingStart();
     const double sr = 48000, HOST0 = 500.0; // host time of the record press
-    const long total = (long)(sr * 30);
-    auto sample = [&](long n) { // quiet tone + a click 2.0 s and 27.0 s after the press
-      const long c1 = (long)(sr * 2.0), c2 = (long)(sr * 27.0);
-      const bool click = (n >= c1 && n < c1 + 48) || (n >= c2 && n < c2 + 48);
+    const long total = (long)(sr * cs.secs);
+    // clicks (and matching white frames) every 5 s from 2 s on
+    auto isEvent = [&](double t) { const double m = std::fmod(t - 2.0, 5.0); return t >= 2.0 && m >= 0.0 && m < 0.001 * 1.0; };
+    auto sample = [&](long n) { const double t = n / sr; const double m = std::fmod(t - 2.0, 5.0);
+      const bool click = t >= 2.0 && m < 48 / sr;
       return click ? 0.9f : 0.02f * (float)std::sin(2 * M_PI * 200 * n / sr); };
+    (void)isEvent;
     // the plugin keeps writing while the recorder is still starting up
     long written = 0;
     juce::AudioBuffer<float> b(2, 480);
@@ -50,7 +57,10 @@ int main() {
     writeUpTo((long)(lateOpen * sr));
     AudioReceiver rx; rx.open("x");
     FFmpegMuxer mux; FFmpegMuxer::Settings s; s.outputFile = juce::File("/tmp/late_open.mp4"); s.width = 320; s.height = 568; s.fps = 30;
-    s.sampleRate = 48000; s.numChannels = 2; s.testVideoEncoder = "mpeg4"; mux.open(s);
+    s.sampleRate = 48000; s.numChannels = 2; s.testVideoEncoder = "mpeg4";
+    if (cs.intro) { s.introSeconds = 1.6; s.introCard = [](uint8_t *c, int st, int w, int h, double) { for (int y = 0; y < h; ++y) std::memset(c + y * st, 30, (size_t)w * 4); }; }
+    mux.open(s);
+    bool paused = false, resumed = false;
     long samplesRead = rx.samplesSkippedAtOpen(); // as in AudioPumpThread
     juce::AudioBuffer<float> rb(2, 1024);
     std::vector<uint8_t> grey(640 * 360 * 4, 80), white(640 * 360 * 4, 255);
@@ -61,7 +71,10 @@ int main() {
       int got;
       while ((got = rx.read(rb, 1024)) > 0) { juce::AudioBuffer<float> c(rb.getArrayOfWritePointers(), 2, got);
         mux.writeAudioSamples(c, HOST0 + samplesRead / sr); samplesRead += got; }
-      while (vf / 30.0 <= upto / sr - 0.05) { const double t = vf / 30.0; const bool flash = std::abs(t - 2.0) < 0.01 || std::abs(t - 27.0) < 0.01;
+      if (cs.pause && !paused && upto / sr >= 10.0) { mux.pause(HOST0 + upto / sr); paused = true; }
+      if (cs.pause && paused && !resumed && upto / sr >= 13.0) { mux.resume(HOST0 + upto / sr); resumed = true; }
+      while (vf / 30.0 <= upto / sr - 0.05) { const double t = vf / 30.0; const double m = std::fmod(t - 2.0, 5.0);
+        const bool flash = t >= 1.99 && (m < 0.01 || m > 4.99);
         mux.writeVideoFrame((flash ? white : grey).data(), 640 * 4, 640, 360, HOST0 + t); ++vf; }
     }
     mux.close();
@@ -69,11 +82,11 @@ int main() {
     decodeAll("/tmp/late_open.mp4", l, bright, firstPts);
     // the click(s) that are in the file vs the flash frame(s)
     std::vector<double> clicks; for (size_t i = 0; i < l.size(); ++i) if (l[i] > 0.5) { clicks.push_back(i / sr); i += (size_t)(sr * 0.5); }
-    printf("ring opened %4.1f s late: skipped %ld samples; flashes at", lateOpen, (long)rx.samplesSkippedAtOpen());
-    for (double t : bright) printf(" %.3f", t); printf(" s, clicks at"); for (double t : clicks) printf(" %.3f", t); printf(" s\n");
     // every flash in the file needs its click at the same time (within a video frame)
-    int matched = 0;
-    for (double t : bright) for (double c : clicks) if (std::abs(c - t) < 0.034) ++matched;
+    int matched = 0; double worst = 0;
+    for (double t : bright) { double best = 1e9; for (double c : clicks) best = std::min(best, std::abs(c - t)); worst = std::max(worst, best); if (best < 0.034) ++matched; }
+    printf("%-36s skipped %7ld | %3zu flashes, %3zu clicks, worst offset %6.1f ms\n", cs.name, (long)rx.samplesSkippedAtOpen(),
+           bright.size(), clicks.size(), worst * 1000);
     if (bright.empty() || matched != (int)bright.size()) { ++bad; printf("FAIL: sound and picture out of sync\n"); }
   }
   printf(bad ? "LATE START FAIL\n" : "LATE START PASS\n");

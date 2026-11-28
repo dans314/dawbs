@@ -1,3 +1,4 @@
+#include "../Version.h"
 #include "IPCServer.h"
 #include <juce_events/juce_events.h>
 
@@ -42,7 +43,7 @@ public:
     currentConn = conn;
     juce::Logger::writeToLog("IPCServer: plugin connected");
     // プラグインに準備完了を通知（REC ボタンのグレイアウト解除に使われる）
-    juce::String ready = R"({"status":"ready"})";
+    juce::String ready = R"({"status":"ready","version":")" + juce::String(DAWBS_VERSION) + R"("})";
     juce::MemoryBlock block(ready.toRawUTF8(), ready.getNumBytesAsUTF8());
     conn->sendMessage(block);
   }

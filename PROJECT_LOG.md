@@ -2,7 +2,7 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-27 · version v0.6.3 (A/V sync fix; v0.6.0–0.6.2 built and working on the Mac; GitHub after the user runs the push script)_
+_Last updated: 2026-11-27 · version v0.6.4 (A/V sync fix + deep sync tests + version check; v0.6.0–0.6.2 built and working on the Mac; GitHub after the user runs the push script)_
 
 ---
 
@@ -258,6 +258,11 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
   - **Fix:** `SharedAudio.h` v3 (`dawbs_audio_shm_v3`): `totalWritten` and `recordingStartTotal` counters; ring 262144 → 1048576 samples (~21.8 s @ 48 kHz, 8 MB). `AudioReceiver::open` starts at the record press; if that's older than the ring holds, `samplesSkippedAtOpen()` counts the lost part and the pump starts its sample count there, so timestamps stay true. The muxer already drops audio from before the first video frame.
   - **Test:** `Tests/late_start_sync_test.cpp` (LATE START PASS: ring opened 0 s, 3 s and 25 s late, the click lands on the flash frame). The v0.6.2 receiver fails it (click 3.000 s early). AUDIO STRESS, BRAND, SIDECHAIN still pass.
   - The recorder now logs "audio opened N ms after record was pressed" to show how slow the start is.
+
+- **v0.6.4 — "still buggy" after v0.6.3, deep bug test:**
+  - The logs showed no take recorded with v0.6.3: the build finished at 11:54 and Bitwig still had the 11:20 plug-in loaded (2 MB v2 ring). Bitwig keeps the old plug-in until it restarts.
+  - Added `Source/Version.h` (`DAWBS_VERSION`, shared by plug-in and recorder). The recorder's `ready` message carries it; the plug-in logs a mismatch and shows "DawBS was updated: quit and reopen your DAW so the new version runs."
+  - Deep sync tests, all passing: `Tests/late_start_sync_test.cpp` (on time, 3 s, 7 s, 25 s late; 7 s late + brand intro; 7 s late + pause; a 10-minute take with intro + pause: 118 click/flash pairs, worst offset 0.0 ms) and `Tests/clip_sync_test.cpp` (the files made after a take: MKV take, its MP4 copy, the silence-trimmed copy and an "All apps" per-app re-encode, all within one frame). The v0.6.2 receiver fails the late-start test (sound 3.000 s early per 3 s of slow start). AUDIO STRESS, BRAND, SIDECHAIN, layout, harness + ASan all pass.
 
 ## 6. How the trickier features work
 

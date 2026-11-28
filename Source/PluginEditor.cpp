@@ -3,6 +3,7 @@
 #include "UI/LogoData.h"
 #include "Presets.h"
 #include "UserPrefs.h"
+#include "Version.h"
 
 using namespace dawcast::ui;
 
@@ -30,7 +31,7 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.6.3";
+const char *kVersion = DAWBS_VERSION; // Version.h
 
 int captureIndexFor(const juce::String &mode) {
   // Screen first (it's the default), then DAW, Window, Camera.
