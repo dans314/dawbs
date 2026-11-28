@@ -30,7 +30,7 @@ constexpr int kBandW = 138;
 constexpr int kPad = 16;
 constexpr int kLabelW = 92;
 constexpr int kTabsH = 46;
-const char *kVersion = "v0.6.2";
+const char *kVersion = "v0.6.3";
 
 int captureIndexFor(const juce::String &mode) {
   // Screen first (it's the default), then DAW, Window, Camera.

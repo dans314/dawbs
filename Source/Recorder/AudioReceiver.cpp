@@ -17,6 +17,7 @@ struct AudioReceiver::Impl {
 
   // 各プロセスローカルの readPos。shm には書き込まない。
   int readPos = 0;
+  int64_t skipped = 0; ///< samples since record was pressed that were already gone at open
 };
 
 // ─── コンストラクタ / デストラクタ ─────────────────────────────────────────
@@ -51,11 +52,27 @@ bool AudioReceiver::open(const juce::String & /*shmName*/) {
   impl->shmMapPtr = ptr;
   impl->layout = static_cast<const DawCastShm::Layout *>(ptr);
 
-  // 現在の writePos から読み始める（接続前のデータはスキップ）
-  impl->readPos = impl->layout->writePos.load();
+  // Read from the sample where record was pressed (the plugin writes the ring
+  // from then on), not from "now": the recorder opens this a moment later,
+  // and its timestamps count from the record press.
+  const int wp = impl->layout->writePos.load();
+  impl->readPos = wp;
+  impl->skipped = 0;
+  int64_t backlog = 0;
+  if (impl->layout->recordingStartMachTime.load() != 0) {
+    const uint64_t total = impl->layout->totalWritten.load();
+    const uint64_t start = impl->layout->recordingStartTotal.load();
+    backlog = total >= start ? (int64_t)(total - start) : 0;
+    const int64_t keep = juce::jmin<int64_t>(backlog, DawCastShm::kCapacitySamples - 8192);
+    impl->skipped = backlog - keep; // older than the ring holds: gone, but counted
+    impl->readPos = (int)(((int64_t)wp - keep % DawCastShm::kCapacitySamples + DawCastShm::kCapacitySamples) %
+                          DawCastShm::kCapacitySamples);
+  }
 
-  juce::Logger::writeToLog("AudioReceiver: shared memory opened, readPos=" +
-                           juce::String(impl->readPos));
+  juce::Logger::writeToLog("AudioReceiver: shared memory opened, readPos=" + juce::String(impl->readPos) +
+                           ", " + juce::String(backlog) + " samples since record was pressed" +
+                           (impl->skipped > 0 ? " (" + juce::String(impl->skipped) + " too old, skipped)"
+                                              : juce::String()));
   return true;
 }
 
@@ -70,7 +87,10 @@ void AudioReceiver::close() {
   }
   impl->layout = nullptr;
   impl->readPos = 0;
+  impl->skipped = 0;
 }
+
+int64_t AudioReceiver::samplesSkippedAtOpen() const noexcept { return impl->skipped; }
 
 // ─── read ──────────────────────────────────────────────────────────────────
 

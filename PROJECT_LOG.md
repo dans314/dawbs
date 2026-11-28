@@ -2,7 +2,7 @@
 
 Read this first in a new chat. It holds everything needed to keep working on DawBS without the old conversations.
 
-_Last updated: 2026-11-27 · version v0.6.2 (v0.6.0 built and working on the Mac; v0.6.1/v0.6.2 = small tweaks; GitHub after the user runs the push script)_
+_Last updated: 2026-11-27 · version v0.6.3 (A/V sync fix; v0.6.0–0.6.2 built and working on the Mac; GitHub after the user runs the push script)_
 
 ---
 
@@ -253,6 +253,12 @@ DawBS ("DAW BS") is a macOS plug-in (VST3 / AU / CLAP) plus a companion app, **D
 
 - **v0.6.2:** EXTRA → SAFE ZONES Off/On (`QuickEdits::safeZones`, default on; start JSON `safeZones`). Off = `SafeZone{}` everywhere: `FramePreview::setSafeZones` (no layout zone, no guides), RecorderApp text / bubble / per-app layers and the lower third. The hint says the areas are estimates. BRAND KIT row 170 → 138. Harness scene `safe`.
 
+- **v0.6.3 — sound ran ~4 bars ahead of the picture (user report, every preset):**
+  - **Cause:** the plugin writes the shared audio ring from the moment you press record and stamps that moment (`recordingStartMachTime`). The recorder opened the ring later (after handling `start`: session name, muxers, …) and began reading at the *current* write position, but `AudioPumpThread` stamped the first sample it read as "record pressed". Everything in between was skipped, so the sound was early by however long the recorder took to start (seconds on a busy Mac).
+  - **Fix:** `SharedAudio.h` v3 (`dawbs_audio_shm_v3`): `totalWritten` and `recordingStartTotal` counters; ring 262144 → 1048576 samples (~21.8 s @ 48 kHz, 8 MB). `AudioReceiver::open` starts at the record press; if that's older than the ring holds, `samplesSkippedAtOpen()` counts the lost part and the pump starts its sample count there, so timestamps stay true. The muxer already drops audio from before the first video frame.
+  - **Test:** `Tests/late_start_sync_test.cpp` (LATE START PASS: ring opened 0 s, 3 s and 25 s late, the click lands on the flash frame). The v0.6.2 receiver fails it (click 3.000 s early). AUDIO STRESS, BRAND, SIDECHAIN still pass.
+  - The recorder now logs "audio opened N ms after record was pressed" to show how slow the start is.
+
 ## 6. How the trickier features work
 
 **DAW undo (v0.5.13)** lives in `PluginProcessor`: `pollEditHistory`, `undo`, `redo`, `parameterValueChanged`.
@@ -296,7 +302,7 @@ Everything needed to rebuild the rig is in the repo: `Tests/dev/` holds the harn
 
 ## 8. Open items / ideas
 
-- **Test v0.6.2 / v0.6.1 on the Mac** (TESTING.md "New in v0.6.2" and "New in v0.6.1"). v0.6.0 builds and runs on the Mac; the user saw the EXTRA features working (lower third, Vinyl, camera bubble).
+- **Test v0.6.3 on the Mac** (TESTING.md "New in v0.6.3": A/V sync), then v0.6.2 / v0.6.1 items. If the log shows the start takes seconds, find out why (could be worth making the start faster too). v0.6.0 builds and runs on the Mac; the user saw the EXTRA features working (lower third, Vinyl, camera bubble).
 - **EXTRA drop 2 (next):** REFRAME window in DawBSRecorder (reads `- MOUSE.json`, re-crops `- FULL SCREEN.mp4` into any shape, adds camera + voice), and auto captions (whisper.cpp "Fast" model, SRT + burn-in at reframe export, a review list to fix words).
 - **Test v0.5.15 on the Mac:**
   - MIC from a Bitwig track (sidechain chooser on DawBS's device; NOT ROUTED / ROUTED / SIGNAL).

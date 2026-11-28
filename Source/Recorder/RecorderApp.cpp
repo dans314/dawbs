@@ -47,7 +47,9 @@ struct RecorderApp::AudioPumpThread : public juce::Thread {
 
   void run() override {
     juce::AudioBuffer<float> buf(DawCastShm::kNumChannels, 1024);
-    int64_t samplesRead = 0; // 録画開始後に読み出した累積サンプル数
+    // Samples since the record press: the receiver starts at the press (v0.6.3),
+    // minus anything already too old for the ring.
+    int64_t samplesRead = receiver.samplesSkippedAtOpen();
 
     while (!threadShouldExit()) {
       const int got = receiver.read(buf, 1024);
@@ -1167,6 +1169,10 @@ void RecorderApp::beginCapture(const juce::var &json, int regionX, int regionY,
   // Plugin 側が setRecordingStart() を呼んだ後でないと 0.0 になるが、
   // 0.0 の場合は FFmpegMuxer 側で firstTs から相対時刻にフォールバックする。
   const double recStartSecs = audioReceiver->recordingStartSecs();
+  if (json.hasProperty("timestamp")) // how long the start took (the audio is lined up either way since v0.6.3)
+    juce::Logger::writeToLog("DawBSRecorder: audio opened " +
+                             juce::String(juce::Time::currentTimeMillis() - (juce::int64)json["timestamp"]) +
+                             " ms after record was pressed");
   // Optional mic: mixed into the take, with the master ducked while you talk.
   MicInput *micForTake = nullptr;
   if (const juce::String micName = json["micDevice"].toString(); micName.isNotEmpty()) {

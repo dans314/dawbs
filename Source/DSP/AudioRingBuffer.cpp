@@ -148,6 +148,7 @@ void AudioRingBuffer::write(const juce::AudioBuffer<float> &source,
   }
 
   layout->writePos.store((wp + numSamples) % DawCastShm::kCapacitySamples);
+  layout->totalWritten.fetch_add((uint64_t)numSamples);
 }
 
 int AudioRingBuffer::read(juce::AudioBuffer<float> &dest, int numSamples) {
@@ -209,6 +210,7 @@ void AudioRingBuffer::setRecordingStart() noexcept {
   // 物理クロック（arm64 ではディスプレイ・音声ハードウェア共通）。
   // これを共有メモリに書くことで Recorder 側が映像と同一原点で
   // 音声 PTS を計算できる。
+  layout->recordingStartTotal.store(layout->totalWritten.load());
   layout->recordingStartMachTime.store(mach_absolute_time());
 }
 

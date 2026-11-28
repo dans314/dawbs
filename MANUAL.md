@@ -1,6 +1,6 @@
 # DawBS Manual
 
-**Version 0.6.2** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
+**Version 0.6.3** · macOS 12.3+ on Apple Silicon · VST3 / AU / CLAP
 
 DawBS records your DAW's screen, master audio and (if you want) your voice straight into clips that are ready to post: TikTok, Instagram Reels and posts, YouTube Shorts and regular YouTube. Put it on your master channel, press record, and you get a finished video, with no screen recorder, virtual audio device or routing.
 
@@ -60,7 +60,7 @@ brew install cmake ffmpeg    # FFmpeg 7.1 or newer
 
 1. Rescan plug-ins in your DAW.
 2. Put **DawBS** on the **master channel**, as the last plug-in.
-3. Open its window. The footer should read **v0.6.2** and the dot on the right turns to **READY** once the recorder is running.
+3. Open its window. The footer should read **v0.6.3** and the dot on the right turns to **READY** once the recorder is running.
 4. The first time you record, macOS asks for **Screen Recording** permission for *DawBSRecorder*. Allow it in System Settings → Privacy & Security → Screen Recording, then press record again.
 
 ## 3. Your first clip in one minute

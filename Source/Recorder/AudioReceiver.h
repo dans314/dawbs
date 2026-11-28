@@ -26,6 +26,11 @@ public:
    */
   double recordingStartSecs() const noexcept;
 
+  /** Samples between the record press and the oldest one still in the ring
+   *  when open() ran (normally 0: the ring holds ~20 s). The first sample
+   *  read() returns is this many samples after the record press. */
+  int64_t samplesSkippedAtOpen() const noexcept;
+
   /** DAW transport extrapolated to host time `seconds` (same clock as the
    *  video). Returns false when the DAW isn't playing / reports no tempo. */
   bool transportAt(double seconds, double &bpm, double &beatPosition,

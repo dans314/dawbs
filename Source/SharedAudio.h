@@ -18,13 +18,14 @@
  */
 namespace DawCastShm {
 
-// v2: bigger ring. A new name so a recorder from an older build (old layout)
-// can never attach to it.
-constexpr char kName[] = "dawbs_audio_shm_v2";
+// v3 (v0.6.3): sample counters so the recorder starts reading at the sample
+// where you pressed record, and a bigger ring. A new name so a recorder from
+// an older build (old layout) can never attach to it.
+constexpr char kName[] = "dawbs_audio_shm_v3";
 constexpr int kNumChannels = 2;
-// ~5.5 s @ 48 kHz (2.7 s @ 96 kHz): the recorder can be held up that long (a
-// busy or swapping Mac) without losing audio. 2 MB of shared memory.
-constexpr int kCapacitySamples = 262144;
+// ~21.8 s @ 48 kHz (10.9 s @ 96 kHz): how far the recorder can fall behind
+// (slow start, a busy Mac) without losing audio. 8 MB of shared memory.
+constexpr int kCapacitySamples = 1048576;
 
 /**
  * 共有メモリ上に配置されるリングバッファのレイアウト。
@@ -56,6 +57,16 @@ struct Layout {
   std::atomic<int> playing{0};
   std::atomic<int> beatsPerBar{4};
   std::array<char, 32> _pad3{};
+
+  // Samples written since the ring was created (never wraps), and its value
+  // when record was pressed. The recorder opens the ring a moment after you
+  // press record; these tell it how much it missed so it reads from the
+  // start, and its timestamps stay true. (Before v0.6.3 it began at the
+  // current position but stamped that sample as "record pressed", so the
+  // sound ran early by however long the recorder took to start.)
+  std::atomic<uint64_t> totalWritten{0};
+  std::atomic<uint64_t> recordingStartTotal{0};
+  std::array<char, 48> _pad4{};
 
   std::array<std::array<float, kCapacitySamples>, kNumChannels> samples{};
 };
